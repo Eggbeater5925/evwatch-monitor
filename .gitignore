@@ -1,12 +1,16 @@
 # ── 本地数据 / 隐私（绝不入库）──
 session.json
+tower_session.json
 session.example.local.json
 battery.csv
+tower_charge.csv
 logs/
 .charge_state.json
+.tower_state.json
 
 # ── 抓包原文（含手机号、GPS、token）──
 [[0-9]*
+*_raw/
 out/
 
 # ── 小程序包与解包产物（哈啰版权代码，仓库里不放）──

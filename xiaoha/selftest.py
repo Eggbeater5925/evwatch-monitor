@@ -97,12 +97,200 @@ def part_b() -> bool:
     return ok_dec == total and ok_sign == len(reqs)
 
 
+def part_c() -> bool:
+    """C. 铁塔「电池停了就结束桩」的离线校验（不需要登录态）
+
+    - endCharge 请求体必须和抓包逐字节一致（多一个字段服务端就可能拒绝）
+    - start 报文的 chargeType：充满自停=0 / 按时长=5
+    - charging/detail 的 resData 能被压成快照
+    - 判据以电池端为准：chargeStatus 1→0 连续 N 次才停；刚插上（status=0）不能停
+    - 电池同一份缓存（report_ts 不变）不重复计数
+    - 电池数据缺失时回落到桩侧兜底
+    - 若有 `铁塔充电_raw/` 抓包，再拿真实响应体校验一遍
+    """
+    from xiaoha.tower import (CHARGE_TYPE_FULL, CHARGE_TYPE_TIME, StopDecider,
+                              end_charge_payload, snap_from_detail, start_payload)
+
+    ok = True
+
+    body = json.dumps(end_charge_payload(2536966, 'CDC000000000000000', True),
+                      separators=(',', ':'), ensure_ascii=False)
+    want = '{"plugId":2536966,"orderNum":"CDC000000000000000","openDoor":1}'
+    if body != want:
+        print(f'  ✗ endCharge 请求体不对：{body}')
+        ok = False
+
+    full = start_payload('2536966', full=True, pay_money=6)
+    timed = start_payload('2536966', full=False, hours=2, pay_money=1)
+    if full['chargeType'] != CHARGE_TYPE_FULL or full['time'] != 0:
+        print(f'  ✗ 充满自停报文不对：{full}')
+        ok = False
+    if timed['chargeType'] != CHARGE_TYPE_TIME or timed['time'] != 2:
+        print(f'  ✗ 按时长报文不对：{timed}')
+        ok = False
+
+    raw = os.path.join(ROOT, '铁塔充电_raw')
+    resp = os.path.join(raw, '[353] response_charge-api.chinatowercom.cn_message.txt')
+    if os.path.exists(resp):
+        cap = parse_capture(resp)
+        snap = snap_from_detail(json.loads(cap.body).get('data'))
+        if not snap or not (snap['plugNum'] or '').startswith('HBLF') or snap['orderNum'] is None:
+            print(f'  ✗ 真实响应解析失败：{snap}')
+            ok = False
+        else:
+            print(f"  真实抓包：{snap['plugNum']} {snap['current']}A/{snap['voltage']}V "
+                  f"chargeType={snap['chargeType']} 订单 {snap['orderNum']}")
+    else:
+        snap = snap_from_detail({'resData': {'orderNum': 'X', 'plugNum': 'P', 'plugId': 1,
+                                             'startTime': 1_700_000_000_000,
+                                             'currentTime': 1_700_000_600_000,
+                                             'current': 5.0, 'voltage': 220.0}})
+        if not snap or snap['elapsed'] != 600 or snap['current'] != 5.0:
+            print(f'  ✗ 快照归一化失败：{snap}')
+            ok = False
+
+    def pile(mins, cur=5.0):
+        return {'orderNum': 'T', 'current': cur, 'voltage': 220.0, 'elapsed': mins * 60.0}
+
+    # 电池从「充电中」变「未充电」→ 必须停
+    det = StopDecider(confirm=2, warmup_min=3)
+    seq = [(5, '1', 90, 5.0, 1000), (10, '1', 95, 5.0, 1060), (15, '1', 99, 5.0, 1120),
+           (20, '0', 100, 0.0, 1180), (21, '0', 100, 0.0, 1240)]
+    verdict_at = None
+    for i, (mins, st, soc, bcur, ts) in enumerate(seq):
+        v = det.feed(pile(mins), {'soc': soc, 'status': st, 'current': bcur, 'batt_ts': ts})
+        if v and verdict_at is None:
+            verdict_at = i + 1
+    if verdict_at != len(seq):
+        print(f'  ✗ 电池停充没在最后一拍触发（第 {verdict_at} 次）')
+        ok = False
+
+    # 刚插上：电池 status=0、桩还没起流 → 不能停
+    det2 = StopDecider(confirm=2, warmup_min=3)
+    early = None
+    for mins, ts in ((1, 1000), (2, 1060), (3, 1120), (4, 1180)):
+        early = early or det2.feed(pile(mins, 0.0), {'soc': 92, 'status': '0',
+                                                    'current': 0.0, 'batt_ts': ts})
+    if early:
+        print(f'  ✗ 刚插上就判停了：{early}')
+        ok = False
+
+    # 同一份缓存（batt_ts 不变）不累计连续次数
+    det3 = StopDecider(confirm=3, warmup_min=1)
+    det3.feed(pile(5), {'soc': 99, 'status': '1', 'current': 5.0, 'batt_ts': 1000})
+    stuck = None
+    for mins in range(6, 12):
+        stuck = det3.feed(pile(mins), {'soc': 100, 'status': '0', 'current': 0.0,
+                                       'batt_ts': 1000})
+    if stuck:
+        print('  ✗ 旧缓存被重复计数了')
+        ok = False
+
+    # 电池数据缺失 → 桩侧兜底仍要能停
+    det4 = StopDecider(confirm=2, warmup_min=3)
+    fb = None
+    for mins, cur in ((4, 5.0), (10, 5.0), (20, 3.0), (21, 0.4), (22, 0.4)):
+        fb = fb or det4.feed(pile(mins, cur), None)
+    if not fb or fb.get('source') != '桩侧兜底':
+        print(f'  ✗ 桩侧兜底没生效：{fb}')
+        ok = False
+
+    print(f'  铁塔判定：{"OK" if ok else "FAIL"}')
+    return ok
+
+
+def part_d() -> bool:
+    """D. 铁塔登录链路的离线校验
+
+    - 发码签名公式 md5(md5(phone)+timestamp) 的回归向量（假号码）
+    - 有登录抓包时，用抓包里的手机号/时间戳复算，必须与抓包 sign 一致
+    - 登录报文结构、RSA 密文长度（JSEncrypt 1024bit/PKCS1v15 → base64 172 字符）
+    """
+    from xiaoha.tower_login import _rsa, code_sign, login_payload, send_code_payload
+
+    ok = True
+    kat = code_sign('13800138000', 1_700_000_000_000)
+    if kat != '1dce0b2d367733d146fe28d91effbbf1':
+        print(f'  ✗ 发码签名与回归向量不一致：{kat}')
+        ok = False
+
+    body = send_code_payload('13800138000', 1_700_000_000_000)
+    if list(body) != ['cellphone', 'vailType', 'timestamp', 'sign'] or body['vailType'] != 1:
+        print(f'  ✗ 发码报文结构不对：{body}')
+        ok = False
+
+    payload = login_payload('13800138000', '1234', 'openid_placeholder')
+    need = ['cellphone', 'code', 'loginType', 'type', 'miniProgramOpenId',
+            'invitationCode', 'appId', 'coordinateY', 'coordinateX']
+    if list(payload) != need:
+        print(f'  ✗ 登录报文结构与抓包不一致：{list(payload)}')
+        ok = False
+    if len(payload['cellphone']) != 172 or len(payload['appId']) != 172:
+        print(f'  ✗ RSA 密文长度不对：{len(payload["cellphone"])}')
+        ok = False
+
+    # token 收件箱解析：手机端存什么格式都要能吃，且必须能带出 deviceId
+    from xiaoha.tower_login import parse_token, parse_token_file
+    tok = ('eyJhbGciOiJSUzI1NiJ9.eyJ1c2VyX25hbWUiOiJ0ZXN0IiwiZXhwIjo5OTk5OTk5OTk5fQ'
+           '.c2lnbmF0dXJlX3BsYWNlaG9sZGVy')
+    cases = [
+        f'{tok}',
+        f'Bearer {tok}',
+        f'Authorization: Bearer {tok}',
+        f"curl 'https://x' -H 'deviceId: abc123' -H 'Authorization: Bearer {tok}'",
+        f'POST /charge/core/toc/charging/list HTTP/1.1\ndeviceId: abc123\nAuthorization: Bearer {tok}\n\n{{}}',
+    ]
+    for text in cases:
+        got, dev = parse_token_file(text)
+        if got != tok:
+            print(f'  ✗ 收件箱解析失败：{text[:40]}… → {got}')
+            ok = False
+        if 'abc123' in text and dev != 'abc123':
+            print(f'  ✗ deviceId 没解析出来：{text[:40]}…')
+            ok = False
+    if parse_token('没有 token 的文本') is not None:
+        print('  ✗ 反例被误判成 token')
+        ok = False
+
+    # 有登录抓包就用真实数据复算（抓包不入库，没有就跳过）
+    raw = os.path.join(ROOT, '铁塔充电_raw')
+    hit = None
+    if os.path.isdir(raw):
+        for name in sorted(os.listdir(raw)):
+            if 'getValidateCode' not in name and not name.startswith('[611]'):
+                continue
+            cap = parse_capture(os.path.join(raw, name))
+            try:
+                obj = json.loads(cap.body)
+            except Exception:
+                continue
+            phone, ts, sign = obj.get('cellphone'), obj.get('timestamp'), obj.get('sign')
+            if phone and ts and sign:
+                got = code_sign(phone, ts)
+                if got != sign:
+                    print(f'  ✗ 与抓包签名不一致：算出 {got} / 抓包 {sign}')
+                    ok = False
+                else:
+                    print(f'  真实抓包：发码签名复算一致（{sign[:12]}…）')
+                hit = True
+                break
+    if not hit:
+        print('  未找到登录抓包，跳过真实签名校验（正常）')
+
+    print(f'  铁塔登录：{"OK" if ok else "FAIL"}')
+    return ok
+
+
 def main() -> int:
     print('A. 离线向量测试')
     ok_a = part_a()
     print('B. 真实抓包校验')
     ok_b = part_b()
-    good = ok_a and ok_b
+    print('C. 铁塔「电池停了就结束桩」')
+    ok_c = part_c()
+    print('D. 铁塔短信登录')
+    ok_d = part_d()
+    good = ok_a and ok_b and ok_c and ok_d
     print('结果:', 'PASS' if good else 'FAIL')
     return 0 if good else 1
 

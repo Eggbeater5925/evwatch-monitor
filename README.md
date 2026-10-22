@@ -4,6 +4,7 @@
 
 > 用 Python 轮询哈啰「小哈智电」换电电池的电量/充电状态，变化时推送到钉钉。
 > 附带完整协议分析：加密方式、签名算法、接口字段、充电状态机。
+> 另附一个独立小工具：**铁塔充电桩「电池停了就掐掉桩」**（见下文）。
 
 **⚠️ 请先读免责声明，再往下看。**
 
@@ -31,6 +32,7 @@
 - **登录态自动续期**：短信验证码登录（可配合 iPhone 快捷指令 + iCloud 文件自动取码）
 - **推送通道**：钉钉机器人（关键词/加签都支持）、企业微信机器人
 - **常驻运行**：macOS launchd，开机自启、崩溃重启、日志 + 心跳
+- **铁塔充电桩「电池停了就掐掉桩」**（独立工具，`xiaoha/tower.py`）：桩会继续吃服务费，所以以电池端为准提前结束
 
 ## 快速开始
 
@@ -73,10 +75,18 @@ python3 xiaoha/battery_watch.py watch --interval 90 --low 20
 bash deploy/install.sh                        # 装成 launchd 服务（开机自启）
 bash deploy/install.sh --relogin 13800138000  # 顺带开启登录态自动续期
 bash deploy/install.sh --interval 180         # 改轮询间隔
+bash deploy/install.sh --tower                # 另装一个「铁塔自动结束」服务（独立进程）
+bash deploy/install.sh --tower --dry-run      # 同上，但只判定不停（先观察一单）
+bash deploy/install.sh --tower --status       # 看铁塔服务的状态
+bash deploy/install.sh --tower --uninstall    # 只卸铁塔服务
 bash deploy/install.sh --status               # 状态 + 最近 5 行日志
 bash deploy/install.sh --fg                   # 前台跑（Ctrl+C 停）
 bash deploy/install.sh --uninstall
 ```
+
+> 电量监控和铁塔自动结束是**两个独立服务**（`com.xiaoha.battery` / `com.xiaoha.tower`），
+> 互不牵连：电量推送挂了不影响结束桩，铁塔 token 过期也不影响电量监控。
+> 铁塔那个只在**有桩侧订单时**才去读哈啰电池状态，空闲时只是每 2 分钟查一次桩，几乎不耗请求。
 
 > Linux/NAS 同理，把 launchd 换成 cron/systemd/`docker run --restart=always` 即可。
 
@@ -112,6 +122,79 @@ python3 xiaoha/login.py relogin --mobile 13800138000 \
 续期频率取决于 ticket 真实寿命（实测 ≥4 小时），比预想低得多；但发码接口有频控，
 **别把它当心跳**——确认 `ping` 报 103 了再续。
 
+## 铁塔充电桩：电池停了就掐掉桩（可选）
+
+电池插在**中国铁塔充电桩**上充电时，桩只按时长收费。桩自己的「充满自停」靠不住 ——
+**电池 BMS 已经报「不在充电」了，桩还在继续计时吃服务费**（实测多吃近一小时）。
+所以这一节做的事是：盯**电池端**（哈啰 BMS）的状态，电池一停就调 `endCharge` 把桩侧订单结束。
+
+```bash
+cp tower_session.example.json tower_session.json   # 填入抓包里的 Authorization
+python3 xiaoha/tower.py status                     # 在充吗？充到哪了
+python3 xiaoha/tower.py sim                        # 离线看判定过程（不需要登录态）
+python3 xiaoha/tower.py watch --dry-run            # 只判不停，先观察一单
+python3 xiaoha/tower.py watch --no-push            # 真跑，但不发推送
+python3 xiaoha/tower.py watch                      # 真跑：电池停 → 结束桩 → 推送
+python3 xiaoha/tower.py stop                       # 人工立刻结束当前这单
+```
+
+**判据：电池端说了算**
+
+| 判据 | 说明 |
+|---|---|
+| `chargeStatus` 1→0/-1 | 电池 BMS 从「充电中」变成「未充电/已断电」，连续 2 次 → 停 |
+| `batteryLife` = 100% 且电池电流≈0 | BMS 报满且不再进电（`--full-current` 默认 0.2A） |
+| 桩侧电流跌落 | 仅兜底（电池数据拿不到时），跌到峰值 25% 以下连续 2 次 |
+
+几道防误杀：开充 3 分钟内不判（`--warmup-min`）、**必须先见过 chargeStatus=1**（否则刚插上
+status 本来就是 0）、同一份电池缓存（`reportTime` 没前进）不重复计数。
+
+> 为什么不用桩侧电流当主判据：桩的 `current` 是桩自己算的，电池停了它照样显示在充、
+> 照样按小时计费 —— 这正是要解决的问题本身。
+
+**登录态：抓包优先，短信兜底**
+
+铁塔的 JWT `exp` 约半年，**一份抓包能用很久**；但它是**单点登录**，手机上再开一次小程序就会被挤掉
+（`code=303 账号已在其他设备登录`）。所以按这个优先级来：
+
+```bash
+# ① 首选：从最近一份抓包里抠 Authorization（先验证再写入，失效不会覆盖现有登录态）
+python3 xiaoha/tower_login.py use-capture
+
+# ①' iPhone 上抓包更顺手：存到 iCloud/xiaoha/tower_token.txt，Mac 自动接
+python3 xiaoha/tower_login.py token-inbox          # 只看
+python3 xiaoha/tower_login.py token-inbox --apply  # 验证通过后写入
+python3 xiaoha/tower.py watch                      # 跑着的时候会自动热替换，不用重启
+
+# ② 兜底：短信登录（验证码默认从 iCloud 快捷指令转发的文件里取）
+python3 xiaoha/tower_login.py relogin --mobile 13800138000
+python3 xiaoha/tower_login.py icloud-setup        # 生成手机端快捷指令配置说明
+
+# ③ 体检
+python3 xiaoha/tower_login.py whoami              # token 还剩多久、接口认不认
+```
+
+> ⚠️ **两个文件名都是固定的，不能随手起**（都在 `iCloud/xiaoha/` 里，目录还放着说明文件）：
+> 验证码 → `verify_code.txt`，token → `tower_token.txt`。旧版快捷指令写别的名字时，
+> 脚本才会退回「扫目录里最新的文件」，并且跳过 token 文件和说明文件。
+
+> ⚠️ **token 要和 deviceId 配对**：同一个 token 换一个 `deviceId` 请求头，服务端直接回
+> `303`。所以 iPhone 上存 token 时别只复制 `Authorization` —— 用 Proxyman 的
+> **「Copy as cURL」** 整段存下来最稳（`deviceId` 和 `Authorization` 都在里面），
+> 脚本会一起解析、一起热替换。
+
+`watch` 默认就带兜底：遇到 `303` 会自己发码续期（半小时最多一次），拿到新 token 继续盯；
+取不到码（快捷指令没配好）就只告警。要关掉用 `--no-relogin`。
+
+> **`use-capture` 和短信兜底不冲突**：它只改 `authorization` / `device_id`，不会动
+> `mobile` / `open_id`；如果 session 里缺这两项，它会顺手从抓包里补（手机号 +
+> `miniProgramOpenId`），所以「先抓包、被挤了再自动短信」这条链路是通的。
+
+> 登录后**别再开手机小程序**，否则又会被挤下线 —— 单会话。
+
+顺带：客户端确实有「充满自停」选项（`chargeType=0`，预扣站点 `fullStopMoney`），
+`start --full` 也能开，但它的「满」由桩判断、判得晚，别指望它。
+
 ## 技术要点
 
 | 项目 | 结论 |
@@ -136,6 +219,8 @@ xiaoha/
   battery_watch.py  主程序：轮询 / 充电状态机 / 推送 / CSV
   notify.py         钉钉 + 企业微信推送
   login.py          短信登录与自动续期
+  tower.py          铁塔充电：以电池端为准结束桩侧计费 / 自动结束 / 推送
+  tower_login.py    铁塔短信登录：换一份新的 Authorization（JWT）
   dump_all.py       批量解密抓包 → JSON
   selftest.py       自检：离线测试向量 +（有抓包时）真实数据校验
 deploy/install.sh   launchd 安装脚本
@@ -148,9 +233,23 @@ Python 输出到文件是块缓冲，本项目已开行缓冲并加了启动横�
 如果还是空，看 `logs/watch.err.log`。
 
 **后台服务一条请求都不成功，报 `SSL: CERTIFICATE_VERIFY_FAILED`？**
-launchd 不继承 shell 的代理设置，Python 也不读 macOS 系统代理。`net.py` 会自动探测
-`环境变量 → 系统代理 → 7890/1087/6152/9090 → 直连`；全都不通时会降级为不校验 TLS，
-日志里有醒目警告（设 `XIAOHA_TLS_STRICT=1` 可禁止降级）。
+launchd 不继承 shell 的代理设置，Python 也不读 macOS 系统代理。`net.py` 现在是**直连优先**：
+哈啰和铁塔都是国内域名，直连最干净；代理会把证书链换成它自己的 CA，Python 反而验不过
+（本机实测 9091 就是这样）。直连不通才会依次试 7890/1087/6152/9091/9090 和 shell 里的
+`HTTPS_PROXY`；全都失败才降级为不校验 TLS（日志有醒目警告，`XIAOHA_TLS_STRICT=1` 可禁止）。
+要强制走代理就设 `XIAOHA_PROXY=http://127.0.0.1:7890`。
+
+**后台服务隔一阵就 `[Errno 60] Operation timed out`，日志里「尝试过」那串一直不变？**
+`net.py` 以前会把「当时那个代理端口」缓存住，Clash 一重启端口变了，旧缓存就永远超时。
+现在缓存出口失败会自动丢弃并重新探测（发码/登录这类不幂等的 POST 除外，不会重复发短信）。
+
+**改完配置怎么让它生效？**
+`launchctl kickstart -k gui/501/com.xiaoha.battery` 能让**代码改动**生效（重启进程）；
+但**plist 本身变了**（换解释器/参数/环境变量）必须 `bootout` + `bootstrap` 重新读配置。
+
+**装完服务后 `--status` 显示「已配置，但还没加载」？**
+配置（plist）写好了但没注册到 launchd。在「终端」里 `bash deploy/install.sh --start`
+（或 `launchctl bootstrap gui/501 <plist>`）即可；`--start` 幂等，已在跑就直接返回。
 
 **微信里明明有刷新按钮，为什么我的数据还是旧的？**
 小程序的"刷新"就是 `battery.last` + `waitBatteryLifeCmdResultFlag`，它只是请服务端下发查询指令；
@@ -159,6 +258,11 @@ launchd 不继承 shell 的代理设置，Python 也不读 macOS 系统代理。
 **PC 微信打开小程序提示"版本过低"？**
 请求里的 `appVersion` 取的是微信客户端版本（手机是 8.x，PC 是 4.x），被判定过旧。
 与本项目无关，本项目固定 `8.0.79`。
+
+**`tower.py` 报 `code=303 账号已在其他设备登录`？**
+不是 token 过期，是单点登录被挤下：手机上又开了一次铁塔小程序。重新抓一次
+`Authorization`（任一 `charge-api.chinatowercom.cn` 请求头里的 `Bearer` 后面那串）填进
+`tower_session.json` 即可，`status` 会先告诉你这份还有多久到期。
 
 ## 许可
 

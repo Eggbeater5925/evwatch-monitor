@@ -78,8 +78,10 @@ ls -l "$HOME/Library/Mobile Documents/com~apple~CloudDocs/xiaoha"
 - iCloud 同步有 3~30 秒延迟，脚本默认最多等 180 秒，够用。
 - 如果 Mac 上看到 `code.txt.icloud` 这种**占位文件**，说明还没下载到本地：
   打开一次「访达 → iCloud 云盘 → xiaoha」即可，或让脚本多等一轮。
-- 目录里只放这一件事的文本，脚本取的是「发码之后被改动的**最新**文件」，
-  不依赖固定文件名，也不会误用上一次的旧验证码（会比对修改时间）。
+- 目录里现在不止这一件事：还有 `tower_token.txt`（铁塔 token）、`verify_code.txt`（铁塔验证码）
+  和几份 `说明*.md`。脚本扫目录时会**跳过**这些已知文件，不会把 JWT 里的数字当验证码。
+- 脚本取的是「发码之后被改动的**最新**文件」，不依赖固定文件名（哈啰这条链路留着的兼容行为），
+  也不会误用上一次的旧验证码（会比对修改时间）。
 """
 
 
@@ -99,7 +101,8 @@ def _post(action: str, payload: dict, env: str = 'pro') -> dict:
             'User-Agent': UA,
             'Referer': f'https://servicewechat.com/{APPID}/12/page-frame.html',
         })
-    with _urlopen(req, timeout=15) as r:
+    # 发码/登录都是「不幂等」的 POST（重放会再发一条短信），所以禁用出口失效重试
+    with _urlopen(req, timeout=15, stale_retry=False) as r:
         raw = r.read()
         if r.headers.get('Content-Encoding') == 'gzip':
             import gzip
@@ -145,8 +148,17 @@ def _extract_code(text: str) -> str | None:
     return cands[-1] if cands else None
 
 
-def _newest_file(d: str, since: float) -> str | None:
-    """目录里发码之后被写过的最新文件（避开 iCloud 未下载的 .icloud 占位符）"""
+DEFAULT_SKIP = ('tower_token.txt', 'verify_code.txt')
+
+
+def _newest_file(d: str, since: float, skip: set | tuple | None = None) -> str | None:
+    """目录里发码之后被写过的最新文件（避开 iCloud 未下载的 .icloud 占位符）
+
+    这个目录现在不只放验证码：还有 tower_token.txt（铁塔 token）和几份 说明*.md。
+    扫目录时必须跳过它们，否则会把 JWT 里某段数字当成验证码。
+    铁塔侧会传自己的 skip（只跳 token 文件），这样它自己的 verify_code.txt 还能被读到。
+    """
+    skip = DEFAULT_SKIP if skip is None else skip
     best: tuple[float, str] | None = None
     try:
         names = os.listdir(d)
@@ -154,6 +166,8 @@ def _newest_file(d: str, since: float) -> str | None:
         return None
     for name in names:
         if name.startswith('.') or name.endswith('.icloud'):
+            continue
+        if name in skip or name.startswith('说明') or name.endswith('.md'):
             continue
         p = os.path.join(d, name)
         if not os.path.isfile(p):
@@ -176,7 +190,7 @@ def wait_code(args, sent_at: float) -> str | None:
         deadline = time.time() + args.timeout
         print(f'等待验证码出现在 {args.code_dir} …（最多 {args.timeout}s）')
         while time.time() < deadline:
-            p = _newest_file(args.code_dir, sent_at)
+            p = _newest_file(args.code_dir, sent_at, getattr(args, 'code_skip', None))
             if p:
                 code = _extract_code(open(p, encoding='utf-8', errors='ignore').read())
                 if code:
