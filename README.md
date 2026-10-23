@@ -222,10 +222,17 @@ python3 xiaoha/tower_login.py whoami              # token 还剩多久、接口�
 ```bash
 cp pile.example.json pile.json                 # 填 token：抓 checkPhoneNumber 响应里的 data.token
 python3 xiaoha/pile_watch.py ping              # 验 token + 最近一单
-python3 xiaoha/pile_watch.py sim               # 离线看状态机会推什么（不联网不发消息）
+python3 xiaoha/pile_watch.py sim               # 离线看判满逻辑（不联网不发消息）
+python3 xiaoha/pile_watch.py status            # 现在在不在充
 python3 xiaoha/pile_watch.py watch --dry-run   # 真轮询但只打印，不推送
-python3 xiaoha/pile_watch.py watch --interval 300 --interval-active 60
+python3 xiaoha/pile_watch.py watch --interval 300 --interval-active 60 \
+    --max-hours 8 --max-money 10               # 到点/到额自动结束
 ```
+
+**它只监听、不发起充电。** 判满三档：桩报「充满自停」→ 功率从有载掉到空载持续 10 分钟
+→ `--max-hours` / `--max-money` 兜底；命中就调 `stopOrder` 结束计费。
+`--no-auto-stop` 可以退回纯监听。
+（开始充电没做：最后一步是微信支付分确认，要输支付密码，脚本做不到。）
 
 **token 会自动续**（JWT，`exp` 写死 7 天）：在 `pile.json` 里加一行 `"phone": "13800138000"`，
 `watch` 遇到失效就会自己重登。
@@ -233,13 +240,11 @@ python3 xiaoha/pile_watch.py watch --interval 300 --interval-active 60
 ```bash
 python3 xiaoha/pile_watch.py login --phone 13800138000   # 也可以手动立刻换一份
 python3 xiaoha/pile_watch.py status                      # 现在在不在充
-python3 xiaoha/pile_watch.py stop --confirm              # 远程结束（不加 --confirm 只试运行）
-python3 xiaoha/pile_watch.py start --unit 0119070000XX02 --hours 3   # 预检；真正启动仍要在微信里确认
+python3 xiaoha/pile_watch.py stop --confirm              # 手动远程结束（不加 --confirm 只试运行）
 ```
 
 `login` 用的是小程序自己的登录接口（手机号直接换 token，**没有验证码**，见分析文档 §7 P0），
-所以它只认你自己写在配置里的号码。`start` 只能做到预下单 —— 最后一步是微信支付分确认，
-要输密码，脚本不可能代劳。
+所以它只认你自己写在配置里的号码。
 
 接口细节、计费模型、安全问题见 **[麦希充-接口分析.md](麦希充-接口分析.md)**。
 
@@ -269,7 +274,9 @@ python3 xiaoha/pile_watch.py start --unit 0119070000XX02 --hours 3   # 预检；
 | token | JWT，签发 + 7 天到期；失效时 `code` 仍为 0，要看 `tokenState`（201=失效） |
 | 续期 | `checkPhoneNumber?phoneNumber=` 直接换新 token（无验证码），`watch` 里填 `phone` 即自动重登 |
 | 在充判定 | `getUsingOrderList` 有单 + `getOrderStatus` 不等于 `801`（801=已结束） |
-| 停 / 开 | `stopOrder` 可全自动；开始要 `getQRCode`→`createCreditPayOrder`→微信支付分确认，最后一步脚本做不到 |
+| 停 | `stopOrder` 全自动（自动判满 / 手动） |
+| 开 | **不做**：`createCreditPayOrder` 之后要微信支付分确认（输密码），脚本做不到 |
+| 判满 | 桩报充满自停 / 功率「有载→空载」持续 N 分钟 / 时长金额上限；功率判据必须先见过 ≥20W |
 
 完整的字段表、报文样例、踩坑记录见 **[小哈智电-接口分析.md](小哈智电-接口分析.md)**；
 麦希充的接口、计费模型与安全问题见 **[麦希充-接口分析.md](麦希充-接口分析.md)**。

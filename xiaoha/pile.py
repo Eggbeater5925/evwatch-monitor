@@ -160,20 +160,31 @@ def order_status(token: str, order_id: str) -> tuple[int, str]:
     return int(obj.get('code') or 0), obj.get('msg') or ''
 
 
-def qr_info(token: str, unit_id: str, phone: str) -> dict:
-    """扫码预检：设备、价格、这个插座是否正在充、父订单。unit_id 是插座号（deviceId 末两位）"""
-    return _post('getQRCode', {'token': token, 'QRCode': unit_id, 'qrType': 1, 'phoneNumber': phone})
+def order_progress(token: str, order_id: str) -> dict:
+    """充电进度。数据来源只有 getPushOrder 里的 order 段。
 
-
-def create_credit_order(token: str, unit_id: str, charge_time: float, parent_id: str) -> dict:
-    """微信支付分预下单（= 开始充电的第一步）。会生成子订单 + 返回 wx.requestPayment 参数。
-
-    ⚠️ 真正启动设备还差「微信里确认支付」这一步，只能在 miniprogram 里点，脚本做不到。
+    实测（2026-10-23 18:08-18:09 那一单，注意**当时没插车**）：
+      * power / elf 全程 0 —— 但这是因为没接负载，不能据此断定桩不提供
+      * totalPrice 是**实时累加**的（1.00 → 4.26），可当进度用
+      * startTime 在充电中就有，可以用来算真实已充时长
+      * status: 9 刚下单 / 0 充电中 / 1 已结束
     """
-    return _post('createCreditPayOrder', {
-        'token': token, 'deviceId': unit_id,
-        'chargeTime': charge_time, 'parentId': parent_id,
-    })
+    d = push_order(token, order_id)
+    o = d.get('order') or {}
+    out = {
+        'orderId': order_id,
+        'status': o.get('status'),
+        'totalPrice': _f(o.get('totalPrice')),
+        'realPrice': _f(o.get('realPrice')),
+        'usedTime': _f(o.get('usedTime')),
+        'usedElectric': _f(o.get('usedElectric')),
+        'startTime': o.get('startTime'),
+        'endTime': o.get('endTime'),
+        'power': _f(d.get('power')),
+        'endType': end_code(o.get('endType')),
+    }
+    out['endText'] = END_TYPES.get(out['endType'], out['endType'] or '')
+    return out
 
 
 def stop_order(token: str, order_id: str) -> dict:

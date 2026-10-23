@@ -6,7 +6,5 @@
   "_phone_说明": "本人手机号。填了它，token 失效时 watch 会自动调 checkPhoneNumber 重登（无验证码，仅限本人号码）",
   "order_id": "",
   "_order_id_说明": "留空 = 自动取最近一单（进行中优先）；填了就盯死这一单，调试用",
-  "unit": "",
-  "_unit_说明": "插座号，start 用；如 0119070000XX02（getUnitInfo 能列全）",
   "_dingtalk_说明": "不填也行：pile_watch 会从 session.json 借用 dingtalk_webhook / dingtalk_secret"
 }
