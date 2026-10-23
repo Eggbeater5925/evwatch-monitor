@@ -523,18 +523,30 @@ class ValueStop:
             return None
         soc_rate, cost_rate, span = r
 
+        # 到 100% 还要多久（SOC 在满电附近会跳变，外推必须用它截断，否则会算出 +40% 这种鬼话）
+        need = ((100.0 - soc) / soc_rate) if soc_rate > 0.01 else None
+
         if self.unit:
             # 整段计费：段内已经付过钱，继续充是「免费」的；只有临近边界才值得算跨段账
             left = self.unit - (mins % self.unit)
-            gain = max(0.0, soc_rate) * self.unit
+            if need is not None and need <= left:
+                # 本段内就能充满，继续（这段钱已经花了）
+                self.streak = 0
+                self.last_info = {'soc': soc, 'gain': round(100 - soc, 2), 'spend': 0.0,
+                                  'per_pct': 0.0, 'soc_rate': round(soc_rate, 3),
+                                  'window': round(span, 1), 'lookahead': round(left, 1),
+                                  'mode': 'block', 'unit': self.unit,
+                                  'left': round(left, 1)}
+                return None
+            gain = 100.0 - soc
             spend = self.block_cost if self.block_cost is not None \
                 else max(0.0, cost_rate) * self.unit
             window = left
         else:
             left = None
-            gain = max(0.0, soc_rate) * self.lookahead
-            spend = max(0.0, cost_rate) * self.lookahead
-            window = self.lookahead
+            window = min(self.lookahead, need) if need is not None else self.lookahead
+            gain = max(0.0, soc_rate) * window
+            spend = max(0.0, cost_rate) * window
 
         per_pct = (spend / gain) if gain > 0.05 else None
         info = {'soc': soc, 'gain': round(gain, 2), 'spend': round(spend, 2),
@@ -567,7 +579,7 @@ class ValueStop:
             head = (f'离 {self.unit} 分钟计费点还剩 {left:.0f} 分钟，跨过去要再付约 ¥{spend:.2f}，'
                     f'但按近 {span:.0f} 分钟的速度这一段只能再充 {gain:.1f}%')
         else:
-            head = (f'按近 {span:.0f} 分钟的速度，接下来 {self.lookahead:.0f} 分钟只能再充 {gain:.1f}%'
+            head = (f'按近 {span:.0f} 分钟的速度，剩下的 {gain:.1f}% 还要 {window:.0f} 分钟'
                     f'（约 ¥{spend:.2f}')
         if per_pct is not None:
             head += f'，{per_pct:.2f} 元/%'
