@@ -265,19 +265,47 @@ class PileState:
 
 # ────────────────────────── 主程序 ──────────────────────────
 def load_config(path: str, fallback: str | None = None) -> dict:
-    """主配置 pile.json；fallback 只借钉钉那两个键，避免把小哈的 token 误当充电桩 token"""
+    """主配置 pile.json；fallback（session.json）提供全局项：钉钉 + 手机号。
+
+    手机号全项目只存一处 —— session.json 的 mobile。pile.json 里**不再写 phone**：
+    两个文件各存一份，改一个忘一个；而且 pile.json 是充电桩专用文件，
+    没必要再带一份身份信息。
+
+    优先级（后面的覆盖前面的）：
+        session.json 的 mobile  →  pile.json 的 phone（旧配置兼容）  →  环境变量 XIAOHA_PHONE
+    """
     cfg: dict = {}
+    src = ''
+
     if fallback and os.path.exists(fallback):
         try:
             sess = json.load(open(fallback, encoding='utf-8'))
-            cfg.update({k: v for k, v in sess.items() if k.startswith('dingtalk')})
         except Exception as e:
             print(f'{fallback} 读不了：{e}')
+        else:
+            cfg.update({k: v for k, v in sess.items() if k.startswith('dingtalk')})
+            mobile = str(sess.get('mobile') or '').strip()
+            if mobile:
+                cfg['phone'] = mobile
+                src = f'{os.path.basename(fallback)} 的 mobile'
+
     if os.path.exists(path):
         try:
-            cfg.update(json.load(open(path, encoding='utf-8')))
+            own = json.load(open(path, encoding='utf-8'))
         except Exception as e:
             print(f'{path} 读不了：{e}')
+        else:
+            if str(own.get('phone') or '').strip():
+                src = f'{os.path.basename(path)} 的 phone（旧配置，建议挪到 session.json）'
+            cfg.update(own)
+
+    env_phone = os.environ.get('XIAOHA_PHONE', '').strip()
+    if env_phone:
+        cfg['phone'] = env_phone
+        src = '环境变量 XIAOHA_PHONE'
+
+    if src:
+        cfg['_phone_from'] = src
     return cfg
 
 
@@ -368,18 +396,37 @@ def cmd_sim(args) -> int:
 
 
 def cmd_login(args, cfg: dict) -> int:
-    """用手机号换一份新 token（小程序自身的登录接口，无验证码）"""
+    """用手机号换一份新 token（小程序自身的登录接口 checkPhoneNumber）
+
+    手机号不硬编码，也不单独存在 pile.json：
+      1. --phone 显式传入
+      2. session.json 的 "mobile"（全局配置，推荐）
+      3. 环境变量 XIAOHA_PHONE
+    """
     phone = (args.phone or cfg.get('phone') or '').strip()
     if not phone:
-        print('用法：pile_watch.py login --phone 13800138000')
-        print('这是小程序自己的登录接口，只能换你自己手机号的 token。')
+        print('找不到手机号。三选一：')
+        print('  1) session.json 里写 "mobile": "13800138000"   ← 全局配置，推荐')
+        print('  2) python xiaoha/pile_watch.py login --phone 13800138000')
+        print('  3) 环境变量 XIAOHA_PHONE=13800138000')
+        print('只能换你自己手机号的 token。')
         return 2
     if not args.phone:
-        print(f'用 pile.json 里记的手机号 {phone[:3]}****{phone[-4:]}')
+        print(f'用 {cfg.get("_phone_from") or "配置"} 里的手机号 '
+              f'{phone[:3]}****{phone[-4:]}')
     print('登录中…')
-    d = pile.login(phone)
+    try:
+        d = pile.login(phone)
+    except pile.PileError as e:
+        print(f'登录失败：{e}')
+        print('  手机号可能不对，或接口改了。没有写任何东西。')
+        return 1
     tok = d['token']
-    raw = save_token(args.config, tok, time.strftime('%Y-%m-%d %H:%M:%S'), phone)
+    try:
+        raw = save_token(args.config, tok, time.strftime('%Y-%m-%d %H:%M:%S'))
+    except Exception as e:
+        print(f'写 {args.config} 失败：{e}')
+        return 1
     print(f'已写入 {args.config}')
     print('token:', token_desc(raw))
     return 0
@@ -470,6 +517,28 @@ def _f(v):
         return None
 
 
+def save_token(path: str, token: str, obtained_at: str) -> dict:
+    """把 token 写进 pile.json —— 只动它自己的键。
+
+    load_config 会把 session.json 的钉钉配置和手机号并进来，原样写回等于
+    把全局配置复制一份到这个文件（踩过：webhook 被复制进 pile.json）。
+    手机号也**不写**：它只存 session.json 的 mobile 一处。
+    """
+    try:
+        raw = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+    except Exception:
+        raw = {}
+    raw.setdefault('_说明', '麦希充 token：抓包 checkPhoneNumber 响应里的 data.token')
+    raw['token'] = token
+    raw['obtained_at'] = obtained_at
+    for k in ('phone', '_phone_from'):
+        raw.pop(k, None)          # 旧版本写过，清掉；手机号以 session.json 为准
+    with open(path, 'w', encoding='utf-8') as fh:
+        json.dump(raw, fh, ensure_ascii=False, indent=2)
+        fh.write('\n')
+    return raw
+
+
 def cmd_settoken(args, cfg: dict) -> int:
     """把新抓的 token 写进 pile.json，并立刻验一次。
 
@@ -504,19 +573,8 @@ def cmd_settoken(args, cfg: dict) -> int:
             return 1
 
     issued = args.issued or time.strftime('%Y-%m-%d %H:%M:%S')
-    # 只写回 pile.json 自己的键：load_config 把 session.json 的钉钉配置也并进来了，
-    # 原样写回会把 webhook/secret 复制一份到这个文件里（踩过一次）
     try:
-        raw = json.load(open(args.config, encoding='utf-8')) if os.path.exists(args.config) else {}
-    except Exception:
-        raw = {}
-    raw.setdefault('_说明', '麦希充 token：抓包 checkPhoneNumber 响应里的 data.token')
-    raw['token'] = tok
-    raw['obtained_at'] = issued
-    try:
-        with open(args.config, 'w', encoding='utf-8') as fh:
-            json.dump(raw, fh, ensure_ascii=False, indent=2)
-            fh.write('\n')
+        raw = save_token(args.config, tok, issued)
     except Exception as e:
         print(f'写 {args.config} 失败：{e}')
         return 1
@@ -538,7 +596,7 @@ def main() -> int:
     ap.add_argument('value', nargs='?', help='settoken 用：新 token（也可以写成 --token）')
     ap.add_argument('--config', default='pile.json')
     ap.add_argument('--fallback-session', default='session.json',
-                    help='pile.json 没配钉钉时，从这里读 dingtalk_webhook / dingtalk_secret')
+                    help='全局配置：从这里读 dingtalk_webhook / dingtalk_secret / mobile')
     ap.add_argument('--interval', type=int, default=300, help='空闲轮询间隔（秒）')
     ap.add_argument('--interval-active', type=int, default=60, help='充电中轮询间隔（秒）')
     ap.add_argument('--noload-after', type=int, default=180, help='功率持续 0W 多少秒后告警')
@@ -553,7 +611,7 @@ def main() -> int:
     ap.add_argument('--token', help='settoken 用：新的 token（也可以直接用位置参数）')
     ap.add_argument('--issued', help='settoken 用：token 的签发时间，默认现在（格式 2026-10-23 17:20:50）')
     ap.add_argument('--force', action='store_true', help='settoken 用：网络验不过也强制写入')
-    ap.add_argument('--phone', help='login 用：手机号（默认读 pile.json 的 phone）')
+    ap.add_argument('--phone', help='login 用：手机号（默认读 session.json 的 mobile）')
     ap.add_argument('--order-id', help='stop 用：指定订单号（默认自动取在充订单）')
     ap.add_argument('--confirm', action='store_true', help='stop 用：真的执行（不加只试运行）')
     ap.add_argument('--max-hours', type=float, default=0, help='watch 用：充满 N 小时自动停（0=不限）')
@@ -570,18 +628,20 @@ def main() -> int:
         return cmd_sim(args)
 
     cfg = load_config(args.config, args.fallback_session)
+
+    # login / settoken 就是来「拿 token」的，不能因为还没有 token 被拦在门外
+    if args.cmd == 'settoken':
+        return cmd_settoken(args, cfg)
+
+    if args.cmd == 'login':
+        return cmd_login(args, cfg)
+
     token = cfg.get('token')
     if not token:
         print(f'找不到 token。要么 login 拿一份，要么建 {args.config}：')
         print('  {"token": "<抓包 checkPhoneNumber 响应里的 data.token>", '
               '"obtained_at": "2026-10-23 17:20:50"}')
         return 2
-
-    if args.cmd == 'settoken':
-        return cmd_settoken(args, cfg)
-
-    if args.cmd == 'login':
-        return cmd_login(args, cfg)
 
     if args.cmd == 'status':
         return cmd_status(args, cfg)
@@ -648,6 +708,12 @@ def main() -> int:
                                 else '只在桩报「充满自停」时停；没设金额/时长上限')))
     print(f'进度   : 每 {args.progress_min} 分钟一条' if args.progress_min else '进度   : 不推送')
     print(f'推送   : {"钉钉" if (args.dingtalk or cfg.get("dingtalk_webhook")) else "未配置"}')
+    _p = str(cfg.get('phone') or '').strip()
+    if _p:
+        print(f'续期   : {cfg.get("_phone_from") or "配置"} → {_p[:3]}****{_p[-4:]}'
+              f'（token 失效自动重登）')
+    else:
+        print('续期   : 未配手机号（session.json 的 mobile），token 失效不会自动重登')
     print(f'CSV    : {os.path.abspath(args.csv)}')
     print('        判满：有载(≥%gW) → 掉到空载(≤%gW) 持续 %g 分钟'
           % (args.load_watts, args.idle_watts, args.full_minutes)
@@ -791,15 +857,17 @@ def main() -> int:
                     try:
                         d = pile.login(phone)
                         token = d['token']
-                        save_token(args.config, token, time.strftime('%Y-%m-%d %H:%M:%S'), phone)
+                        save_token(args.config, token, time.strftime('%Y-%m-%d %H:%M:%S'))
                         cfg['token'] = token
                         login_alerted = False
-                        print(f"{time.strftime('%H:%M:%S')}  · 已用手机号自动续期（{token_desc(cfg)}）")
+                        print(f"{time.strftime('%H:%M:%S')}  · 已用手机号自动续期"
+                              f"（{cfg.get('_phone_from') or '配置'}，{token_desc(cfg)}）")
                         continue
                     except Exception as e2:
                         print(f'   自动续期失败：{e2}')
                 if not login_alerted:
-                    push(cfg, '【电池充电桩】监控中断：token 已失效，需重新抓包或 login', args)
+                    push(cfg, '【电池充电桩】监控中断：token 已失效，且没配手机号无法自动续期'
+                              '（在 session.json 里加 mobile）', args)
                     login_alerted = True
                 time.sleep(max(args.interval, 900))
                 continue

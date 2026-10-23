@@ -20,6 +20,8 @@
 3. 本仓库**不包含**：小程序安装包（`.wxapkg`）、反编译出的业务源码、原始抓包文件、任何真实账号凭据或个人信息。示例配置里的 token / ticket / 手机号 / webhook 全是占位符。
 4. 接口随时可能变更或失效；高频请求可能触发风控。**使用风险自负**，作者不对账号被封、数据错误、设备损坏负责。
 5. 请勿用于商业用途，请勿公开传播他人的登录凭据。
+6. 本项目是**个人自用工具**：不对外提供服务、不收取费用、不处理他人数据。
+   所有请求都只针对本人的账号、本人的电池与本人的充电订单。
 
 如果你不接受以上任一条，请不要使用本项目。
 
@@ -234,11 +236,12 @@ python3 xiaoha/pile_watch.py watch --interval 300 --interval-active 60 \
 `--no-auto-stop` 可以退回纯监听。
 （开始充电没做：最后一步是微信支付分确认，要输支付密码，脚本做不到。）
 
-**token 会自动续**（JWT，`exp` 写死 7 天）：在 `pile.json` 里加一行 `"phone": "13800138000"`，
+**token 会自动续**（JWT，`exp` 写死 7 天）：手机号只在 `session.json` 里存一处（`"mobile": "13800138000"`，电池监控本来就要填），`pile.json` 不需要再写一遍，
 `watch` 遇到失效就会自己重登。
 
 ```bash
-python3 xiaoha/pile_watch.py login --phone 13800138000   # 也可以手动立刻换一份
+python3 xiaoha/pile_watch.py login                     # 读 session.json 的 mobile
+python3 xiaoha/pile_watch.py login --phone 13800138000  # 临时覆盖（不会写入任何文件）
 python3 xiaoha/pile_watch.py status                      # 现在在不在充
 python3 xiaoha/pile_watch.py stop --confirm              # 手动远程结束（不加 --confirm 只试运行）
 ```
