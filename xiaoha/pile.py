@@ -77,20 +77,15 @@ def token_invalid(e: Exception) -> bool:
     return False
 
 
-def _post(path: str, fields: dict, timeout: float = 15) -> dict:
-    """表单 POST，返回 data 段；code!=0 抛 PileError"""
-    body = urllib.parse.urlencode({k: v for k, v in fields.items() if v is not None}).encode()
-    req = urllib.request.Request(
-        f'{BASE}/{path}',
-        data=body,
-        method='POST',
-        headers={
-            'content-type': 'application/x-www-form-urlencoded',
-            'User-Agent': UA,
-            'Referer': f'https://servicewechat.com/{APPID}/{MP_VERSION}/page-frame.html',
-            'Accept': '*/*',
-        },
-    )
+HEADERS = {
+    'User-Agent': UA,
+    'Referer': f'https://servicewechat.com/{APPID}/{MP_VERSION}/page-frame.html',
+    'Accept': '*/*',
+}
+
+
+def _send(req, timeout: float = 15) -> dict:
+    """发请求 + 解 JSON + 合并 data 层；code!=0 抛 PileError"""
     with _urlopen(req, timeout=timeout) as r:
         raw = r.read()
         if r.headers.get('Content-Encoding') == 'gzip':
@@ -104,6 +99,86 @@ def _post(path: str, fields: dict, timeout: float = 15) -> dict:
     state = obj.get('tokenState')
     if obj.get('code') != 0:
         raise PileError(obj.get('code'), obj.get('msg'), state)
+    data = obj.get('data')
+    if state is None and isinstance(data, dict):
+        state = data.get('tokenState')
+    if state is not None and state != 200:
+        raise PileError(obj.get('code', 0), f'token 已失效（tokenState={state}）', state)
+    if isinstance(data, dict):
+        merged = dict(obj)
+        merged.update(data)
+        return merged
+    return obj
+
+
+def _post(path: str, fields: dict, timeout: float = 15, raw: bool = False) -> dict:
+    """表单 POST。raw=True 时不检查 code（getOrderStatus 用 801 表示「已结束」）"""
+    body = urllib.parse.urlencode({k: v for k, v in fields.items() if v is not None}).encode()
+    req = urllib.request.Request(
+        f'{BASE}/{path}', data=body, method='POST',
+        headers={**HEADERS, 'content-type': 'application/x-www-form-urlencoded'},
+    )
+    if raw:
+        with _urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode('utf-8', 'replace'))
+    return _send(req, timeout)
+
+
+def _get(path: str, params: dict, timeout: float = 15) -> dict:
+    qs = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
+    req = urllib.request.Request(f'{BASE}/{path}?{qs}', method='GET', headers=HEADERS)
+    return _send(req, timeout)
+
+
+# ───────────────── 登录 / 在充 / 启停（2026-10-23 18:10 新抓包补上） ─────────────────
+
+def login(phone: str) -> dict:
+    """小程序自身的登录接口：GET checkPhoneNumber?phoneNumber=，返回新 token。
+
+    ⚠️ 它**没有验证码**（见分析文档 §7 P0），所以本函数只在你显式给出本人手机号时才会被调用，
+    用来替代「7 天手动抓包」。不要拿它去换别人的手机号。
+    """
+    d = _get('checkPhoneNumber', {'phoneNumber': phone})
+    if not d.get('token'):
+        raise PileError(-1, '登录响应里没有 token')
+    return d
+
+
+def using_orders(token: str) -> list[dict]:
+    """进行中的订单列表（比 getPersonalInfo 轻，专门用来判断「现在在不在充」）"""
+    d = _post('getUsingOrderList', {'token': token})
+    return d.get('orderList') or []
+
+
+# getOrderStatus 的业务码：801 = 订单已结束
+ORDER_ENDED = 801
+
+
+def order_status(token: str, order_id: str) -> tuple[int, str]:
+    """订单实时状态。返回 (code, msg)；801 表示已结束，不是错误。"""
+    obj = _post('getOrderStatus', {'token': token, 'orderId': order_id}, raw=True)
+    return int(obj.get('code') or 0), obj.get('msg') or ''
+
+
+def qr_info(token: str, unit_id: str, phone: str) -> dict:
+    """扫码预检：设备、价格、这个插座是否正在充、父订单。unit_id 是插座号（deviceId 末两位）"""
+    return _post('getQRCode', {'token': token, 'QRCode': unit_id, 'qrType': 1, 'phoneNumber': phone})
+
+
+def create_credit_order(token: str, unit_id: str, charge_time: float, parent_id: str) -> dict:
+    """微信支付分预下单（= 开始充电的第一步）。会生成子订单 + 返回 wx.requestPayment 参数。
+
+    ⚠️ 真正启动设备还差「微信里确认支付」这一步，只能在 miniprogram 里点，脚本做不到。
+    """
+    return _post('createCreditPayOrder', {
+        'token': token, 'deviceId': unit_id,
+        'chargeTime': charge_time, 'parentId': parent_id,
+    })
+
+
+def stop_order(token: str, order_id: str) -> dict:
+    """远程结束充电。返回 {first,last}（电量读数快照）"""
+    return _post('stopOrder', {'token': token, 'orderId': order_id})
     data = obj.get('data')
     if state is None and isinstance(data, dict):
         state = data.get('tokenState')

@@ -227,15 +227,19 @@ python3 xiaoha/pile_watch.py watch --dry-run   # 真轮询但只打印，不推�
 python3 xiaoha/pile_watch.py watch --interval 300 --interval-active 60
 ```
 
-**每 7 天续一次**（token 是 JWT，`exp` 写死 7 天）：重抓一次，然后
+**token 会自动续**（JWT，`exp` 写死 7 天）：在 `pile.json` 里加一行 `"phone": "13800138000"`，
+`watch` 遇到失效就会自己重登。
 
 ```bash
-python3 xiaoha/pile_watch.py settoken "eyJ0eXAiOiJKV1Qi..."
+python3 xiaoha/pile_watch.py login --phone 13800138000   # 也可以手动立刻换一份
+python3 xiaoha/pile_watch.py status                      # 现在在不在充
+python3 xiaoha/pile_watch.py stop --confirm              # 远程结束（不加 --confirm 只试运行）
+python3 xiaoha/pile_watch.py start --unit 0119070000XX02 --hours 3   # 预检；真正启动仍要在微信里确认
 ```
 
-它会自动填 `obtained_at`、当场验证、打印新的到期时间；**正在跑的 `watch` 会热加载，不用重启**。
-`ping` 随时能看到还剩几天。（小程序里看着「永不过期」，是因为它每次冷启动都静默换一次新 token，
-见分析文档 §2.2。）
+`login` 用的是小程序自己的登录接口（手机号直接换 token，**没有验证码**，见分析文档 §7 P0），
+所以它只认你自己写在配置里的号码。`start` 只能做到预下单 —— 最后一步是微信支付分确认，
+要输密码，脚本不可能代劳。
 
 接口细节、计费模型、安全问题见 **[麦希充-接口分析.md](麦希充-接口分析.md)**。
 
@@ -263,6 +267,9 @@ python3 xiaoha/pile_watch.py settoken "eyJ0eXAiOiJKV1Qi..."
 | 价格 | 电费 1.108 元/度 + 按功率分档服务费 0.34/0.45/0.58/0.70（会员统一 0.10） |
 | 响应结构 | `getPersonalInfo` 摊在顶层，其余塞在 `data` —— 合并后才统一 |
 | token | JWT，签发 + 7 天到期；失效时 `code` 仍为 0，要看 `tokenState`（201=失效） |
+| 续期 | `checkPhoneNumber?phoneNumber=` 直接换新 token（无验证码），`watch` 里填 `phone` 即自动重登 |
+| 在充判定 | `getUsingOrderList` 有单 + `getOrderStatus` 不等于 `801`（801=已结束） |
+| 停 / 开 | `stopOrder` 可全自动；开始要 `getQRCode`→`createCreditPayOrder`→微信支付分确认，最后一步脚本做不到 |
 
 完整的字段表、报文样例、踩坑记录见 **[小哈智电-接口分析.md](小哈智电-接口分析.md)**；
 麦希充的接口、计费模型与安全问题见 **[麦希充-接口分析.md](麦希充-接口分析.md)**。

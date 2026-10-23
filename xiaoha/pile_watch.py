@@ -294,6 +294,147 @@ def cmd_sim(args) -> int:
     return 0
 
 
+def save_token(path: str, token: str, issued: str, phone: str | None = None) -> dict:
+    """只把 token / obtained_at / phone 写回 pile.json，不动其它键"""
+    try:
+        raw = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+    except Exception:
+        raw = {}
+    raw.setdefault('_说明', '麦希充 token：抓包 checkPhoneNumber 响应里的 data.token')
+    raw['token'] = token
+    raw['obtained_at'] = issued
+    if phone:
+        raw['phone'] = phone
+    with open(path, 'w', encoding='utf-8') as fh:
+        json.dump(raw, fh, ensure_ascii=False, indent=2)
+        fh.write('\n')
+    return raw
+
+
+def require_typed_confirm(action: str) -> bool:
+    """写操作要人在终端里逐字打 CONFIRM —— 和下单一个规矩"""
+    if not sys.stdin.isatty():
+        print('非交互环境，拒绝执行写操作。请在终端里手动跑并输入 CONFIRM。')
+        return False
+    print(f'\n⚠️  {action} 会真的操作设备并产生费用。确认请输入 CONFIRM：')
+    try:
+        return input('> ').strip() == 'CONFIRM'
+    except (EOFError, KeyboardInterrupt):
+        print('\n已取消')
+        return False
+
+
+def cmd_login(args, cfg: dict) -> int:
+    """用手机号换一份新 token（小程序自身的登录接口，无验证码）"""
+    phone = (args.phone or cfg.get('phone') or '').strip()
+    if not phone:
+        print('用法：pile_watch.py login --phone 13800138000')
+        print('这是小程序自己的登录接口，只能换你自己手机号的 token。')
+        return 2
+    if not args.phone:
+        print(f'用 pile.json 里记的手机号 {phone[:3]}****{phone[-4:]}')
+    print('登录中…')
+    d = pile.login(phone)
+    tok = d['token']
+    raw = save_token(args.config, tok, time.strftime('%Y-%m-%d %H:%M:%S'), phone)
+    print(f'已写入 {args.config}')
+    print('token:', token_desc(raw))
+    return 0
+
+
+def cmd_status(args, cfg: dict) -> int:
+    """现在在不在充 / 这一单什么状态"""
+    tok = cfg['token']
+    olist = pile.using_orders(tok)
+    if not olist:
+        print('进行中订单：无')
+        rows = pile.orders(tok, page_size=3)
+        if rows:
+            r = rows[0]
+            end = pile.END_TYPES.get(str(r.get('endType') or ''), r.get('endType'))
+            print(f"最近一单  {r.get('orderId')}  {_money(r.get('totalPrice'))}  {end}")
+        return 0
+    for o in olist:
+        oid = o.get('orderId')
+        print(f'在充订单 {oid}')
+        for k, v in o.items():
+            if k not in ('params', 'tableNames'):
+                print(f'  {k}: {v}')
+        code, msg = pile.order_status(tok, oid)
+        tail = '（已结束）' if code == pile.ORDER_ENDED else ''
+        print(f'  getOrderStatus: {code} {msg}{tail}')
+    return 0
+
+
+def cmd_stop(args, cfg: dict) -> int:
+    """远程结束充电"""
+    tok = cfg['token']
+    oid = args.order_id
+    if not oid:
+        olist = pile.using_orders(tok)
+        if not olist:
+            print('当前没有在充订单，无需停止。')
+            return 0
+        oid = olist[0].get('orderId')
+    code, msg = pile.order_status(tok, oid)
+    print(f'订单 {oid}   状态 {code} {msg}')
+    if code == pile.ORDER_ENDED:
+        print('这单已经结束了。')
+        return 0
+    print('将要执行：POST /app/business/stopOrder  →  远程结束这单')
+    if not args.confirm:
+        print('\n（试运行，没有发送。确认要停就加 --confirm）')
+        return 0
+    d = pile.stop_order(tok, oid)
+    print('已下发：' + json.dumps(d, ensure_ascii=False))
+    time.sleep(3)
+    code2, msg2 = pile.order_status(tok, oid)
+    print(f'复查：{code2} {msg2}' + ('  → 已停止' if code2 == pile.ORDER_ENDED else '  → 还没结束，等一轮再看'))
+    return 0
+
+
+def cmd_start(args, cfg: dict) -> int:
+    """开始充电：先预检，确认后预下单（最后一步仍要在微信里点确认）"""
+    tok = cfg['token']
+    unit = (args.unit or cfg.get('unit') or '').strip()
+    phone = (args.phone or cfg.get('phone') or '').strip()
+    if not unit:
+        print('用法：pile_watch.py start --unit 0119070000XX02 --hours 3 [--confirm]')
+        print('unit 是插座号：getUnitInfo 能列出这个设备下所有插座')
+        return 2
+    info = pile.qr_info(tok, unit, phone)
+    dev = info.get('device') or {}
+    prod = info.get('product') or {}
+    print(f"插座   : {unit}   {dev.get('deviceName') or ''} {dev.get('deviceAddress') or ''}")
+    print(f"电费   : {prod.get('timePrice')} 元/度   最短 {prod.get('minUsetime')} 小时")
+    print(f"状态   : {'正在充电' if info.get('isCharging') else '空闲'}   "
+          f"信用付 {'支持' if info.get('supportCreditPay') else '不支持'}   余额可用 {info.get('useWallet')}")
+    if info.get('isCharging'):
+        print('这个插座已经在充，换一个插座。')
+        return 1
+    parent = (info.get('order') or {}).get('orderId')
+    if not parent:
+        print('拿不到父订单号，无法预下单（通常得先在小程序里扫码进入该插座页面）。')
+        return 1
+    print(f'父订单 : {parent}')
+    print(f'计划   : 充 {args.hours} 小时')
+    if not args.confirm:
+        print('\n（预检模式，没有下单。确认要开始就加 --confirm）')
+        return 0
+    if not require_typed_confirm(f'开始充电：插座 {unit}，{args.hours} 小时'):
+        return 1
+    d = pile.create_credit_order(tok, unit, args.hours, parent)
+    extra = d.get('extraData') or {}
+    o = d.get('order') or {}
+    print('子订单 :', o.get('orderId'))
+    print('微信支付参数 :', json.dumps({k: extra.get(k) for k in
+                                   ('mch_id', 'out_order_no', 'timestamp', 'nonce_str', 'sign_type')},
+                                  ensure_ascii=False))
+    print('\n⚠️ 设备还没启动：最后一步是微信支付分确认（wx.requestPayment），只能在手机小程序里点。')
+    print('   脚本到「预下单」为止，剩下的请在微信里完成。')
+    return 0
+
+
 def cmd_settoken(args, cfg: dict) -> int:
     """把新抓的 token 写进 pile.json，并立刻验一次。
 
@@ -357,7 +498,8 @@ def main() -> int:
             pass
 
     ap = argparse.ArgumentParser()
-    ap.add_argument('cmd', choices=['ping', 'orders', 'once', 'watch', 'sim', 'settoken'])
+    ap.add_argument('cmd', choices=['ping', 'orders', 'once', 'watch', 'sim', 'settoken',
+                                    'login', 'status', 'stop', 'start'])
     ap.add_argument('value', nargs='?', help='settoken 用：新 token（也可以写成 --token）')
     ap.add_argument('--config', default='pile.json')
     ap.add_argument('--fallback-session', default='session.json',
@@ -376,6 +518,11 @@ def main() -> int:
     ap.add_argument('--token', help='settoken 用：新的 token（也可以直接用位置参数）')
     ap.add_argument('--issued', help='settoken 用：token 的签发时间，默认现在（格式 2026-10-23 17:20:50）')
     ap.add_argument('--force', action='store_true', help='settoken 用：网络验不过也强制写入')
+    ap.add_argument('--phone', help='login / start 用：手机号（默认读 pile.json 的 phone）')
+    ap.add_argument('--unit', help='start 用：插座号，如 0119070000XX02')
+    ap.add_argument('--hours', type=float, default=3.0, help='start 用：充几小时（默认 3）')
+    ap.add_argument('--order-id', help='stop 用：指定订单号（默认自动取在充订单）')
+    ap.add_argument('--confirm', action='store_true', help='stop/start 用：真的执行（不加只试运行）')
     args = ap.parse_args()
 
     if args.cmd == 'sim':
@@ -384,13 +531,25 @@ def main() -> int:
     cfg = load_config(args.config, args.fallback_session)
     token = cfg.get('token')
     if not token:
-        print(f'找不到 token。建一个 {args.config}：')
+        print(f'找不到 token。要么 login 拿一份，要么建 {args.config}：')
         print('  {"token": "<抓包 checkPhoneNumber 响应里的 data.token>", '
               '"obtained_at": "2026-10-23 17:20:50"}')
         return 2
 
     if args.cmd == 'settoken':
         return cmd_settoken(args, cfg)
+
+    if args.cmd == 'login':
+        return cmd_login(args, cfg)
+
+    if args.cmd == 'status':
+        return cmd_status(args, cfg)
+
+    if args.cmd == 'stop':
+        return cmd_stop(args, cfg)
+
+    if args.cmd == 'start':
+        return cmd_start(args, cfg)
 
     if args.cmd == 'ping':
         print(f'token: {token_desc(cfg)}')
@@ -518,6 +677,18 @@ def main() -> int:
             if pile.token_invalid(e):
                 print(f'[{time.strftime("%H:%M:%S")}] token 失效 ({e})')
                 log_token_expiry(cfg)
+                phone = (cfg.get('phone') or '').strip()
+                if phone:
+                    try:
+                        d = pile.login(phone)
+                        token = d['token']
+                        save_token(args.config, token, time.strftime('%Y-%m-%d %H:%M:%S'), phone)
+                        cfg['token'] = token
+                        login_alerted = False
+                        print(f"{time.strftime('%H:%M:%S')}  · 已用手机号自动续期（{token_desc(cfg)}）")
+                        continue
+                    except Exception as e2:
+                        print(f'   自动续期失败：{e2}')
                 if not login_alerted:
                     push(cfg, '【电池充电桩】监控中断：token 已失效，需重新抓包更新 pile.json', args)
                     login_alerted = True

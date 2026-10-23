@@ -1,8 +1,12 @@
 {
-  "_说明": "麦希充（深圳北电云充电桩）。token 从抓包 checkPhoneNumber 的响应里取 data.token；obtained_at 填抓到它的时间，用来算还能用几天（JWT 实测 7 天）",
+  "_说明": "麦希充（深圳北电云充电桩）。token 从抓包 checkPhoneNumber 的响应里取 data.token；填了 phone 之后 watch 会自动续期，obtained_at 只用于显示",
   "token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJwaG9uZU51bWJlciI6IjEzODAwMTM4MDAwIiwiZXhwIjoxNzkzMzUyMDUwfQ.REPLACE_WITH_YOURS",
   "obtained_at": "2025-01-01 00:00:00",
+  "phone": "",
+  "_phone_说明": "本人手机号。填了它，token 失效时 watch 会自动调 checkPhoneNumber 重登（无验证码，仅限本人号码）",
   "order_id": "",
   "_order_id_说明": "留空 = 自动取最近一单（进行中优先）；填了就盯死这一单，调试用",
+  "unit": "",
+  "_unit_说明": "插座号，start 用；如 0119070000XX02（getUnitInfo 能列全）",
   "_dingtalk_说明": "不填也行：pile_watch 会从 session.json 借用 dingtalk_webhook / dingtalk_secret"
 }
