@@ -7,6 +7,7 @@
 #   bash deploy/install.sh --tower                  安装「铁塔充满自动结束」服务（独立进程）
 #   bash deploy/install.sh --tower --dry-run        同上，但只判定不停（先观察一单）
 #   bash deploy/install.sh --tower --start          只加载已生成的配置（注册/启动服务）
+#   bash deploy/install.sh --pile                   安装「麦希充充电桩功率监控」服务（独立进程）
 #   bash deploy/install.sh --status                 看状态（是否在跑 / 是否开了续期）
 #   bash deploy/install.sh --fg                     前台跑，Ctrl+C 停（带 caffeinate 防睡眠）
 #   bash deploy/install.sh --uninstall              停止并移除
@@ -17,14 +18,14 @@
 #   --code-cmd CMD    用命令取码（邮件/Bark/机器人等）
 #   --mobile MOBILE   等同于 --relogin
 #
-# 两个服务是分开的（com.xiaoha.battery / com.xiaoha.tower），互不影响：
-#   电量监控挂了不影响铁塔结束，铁塔 token 过期也不影响电量推送。
+# 三个服务是分开的（com.xiaoha.battery / .tower / .pile），互不影响：
+#   电量监控挂了不影响铁塔结束，铁塔 token 过期也不影响电量推送，充电桩同理。
 #
 # 注意：需要在「终端」里执行（某些受沙箱限制的环境里 launchctl bootstrap 会报 EIO）
 
 set -uo pipefail
 
-TARGET="battery"        # battery | tower（--tower 切换）
+TARGET="battery"        # battery | tower | pile（--tower / --pile 切换）
 DRY_RUN=""              # tower 专用：只判定不停
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 UID_NUM="$(id -u)"
@@ -86,6 +87,7 @@ while [ $# -gt 0 ]; do
     --start)     MODE=start;     shift ;;
     --fg)        MODE=fg;        shift ;;
     --tower)     TARGET=tower;   shift ;;
+    --pile)      TARGET=pile;    shift ;;
     --dry-run)   DRY_RUN="--dry-run"; shift ;;
     --print-args) MODE=print-args; shift ;;
     --relogin|--mobile) RELOGIN_MOBILE="$2"; shift 2 ;;
@@ -103,15 +105,20 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if [ "$TARGET" = tower ]; then
-  LABEL="com.xiaoha.tower"
-  LOG_FILE="$DIR/logs/tower.log"
-  ERR_FILE="$DIR/logs/tower.err.log"
-else
-  LABEL="com.xiaoha.battery"
-  LOG_FILE="$DIR/logs/watch.log"
-  ERR_FILE="$DIR/logs/watch.err.log"
-fi
+case "$TARGET" in
+  tower) LABEL="com.xiaoha.tower"
+         LOG_FILE="$DIR/logs/tower.log"
+         ERR_FILE="$DIR/logs/tower.err.log" ;;
+  pile)  LABEL="com.xiaoha.pile"
+         LOG_FILE="$DIR/logs/pile.log"
+         ERR_FILE="$DIR/logs/pile.err.log" ;;
+  *)     LABEL="com.xiaoha.battery"
+         LOG_FILE="$DIR/logs/watch.log"
+         ERR_FILE="$DIR/logs/watch.err.log" ;;
+esac
+# --start / --status 的提示语里要带上切换参数
+TARGET_FLAG=""
+[ "$TARGET" != battery ] && TARGET_FLAG=" --$TARGET"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 # 旧 plist 里的参数读出来（防止「只想改个代理/间隔」却把自动续期参数弄丢）
@@ -150,6 +157,13 @@ if [ "$TARGET" = tower ]; then
       ARGS+=(--code-dir "$CODE_DIR")
     fi   # 都不给就用脚本默认：iCloud/verify_code.txt
   fi
+elif [ "$TARGET" = pile ]; then
+  # 麦希充：只读轮询；token 是 7 天 JWT，靠 settoken 手动续，这里不传续期参数
+  ARGS=("$DIR/xiaoha/pile_watch.py" watch
+        --config "$DIR/pile.json"
+        --csv "$DIR/pile.csv"
+        --state "$DIR/.pile_state.json"
+        --interval 300 --interval-active 60)
 else
   ARGS=("$DIR/xiaoha/battery_watch.py" watch
         --session "$DIR/session.json"
@@ -179,7 +193,7 @@ case "$MODE" in
   start|--start)
     if [ ! -f "$PLIST" ]; then
       echo "还没有配置文件：$PLIST"
-      echo "先跑：bash deploy/install.sh$([ "$TARGET" = tower ] && echo ' --tower')"
+      echo "先跑：bash deploy/install.sh$TARGET_FLAG"
       exit 2
     fi
     if launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1; then
@@ -204,7 +218,7 @@ case "$MODE" in
       echo "服务：已配置，但**还没加载**（在「终端」里执行下面这条才会跑起来）"
       echo "    launchctl bootstrap gui/$UID_NUM \"$PLIST\""
     else
-      echo "服务：未安装（先跑 bash deploy/install.sh$([ "$TARGET" = tower ] && echo ' --tower')）"
+      echo "服务：未安装（先跑 bash deploy/install.sh$TARGET_FLAG）"
     fi
     if [ -f "$PLIST" ]; then
       if [ "$TARGET" = tower ]; then
@@ -225,6 +239,12 @@ case "$MODE" in
           src_desc="无"
         fi
         echo "手机号：${local_mobile:-（空）}（来源：${src_desc}）"
+      elif [ "$TARGET" = pile ]; then
+        echo "自动续期：无（token 是 7 天 JWT；抓包后跑 pile_watch.py settoken 手动续，进程会热加载）"
+        if [ -f "$DIR/pile.json" ]; then
+          echo "token   ：$("$PY" -c 'import json,sys,datetime
+d=json.load(open(sys.argv[1])); print("obtained_at=" + str(d.get("obtained_at")))' "$DIR/pile.json" 2>/dev/null || echo '?')"
+        fi
       elif grep -q "relogin-mobile" "$PLIST"; then
         echo "自动续期：已开启（$(grep -A1 'relogin-mobile' "$PLIST" | tail -1 | sed 's/.*<string>\(.*\)<\/string>.*/\1/')）"
       else
@@ -298,6 +318,10 @@ if [ -n "$RELOGIN_MOBILE" ]; then
 else
   if [ "$TARGET" = tower ]; then
     echo "自动续期：用 session 里的 phone/open_id（303 时自动发码；取不到码只告警）"
+  elif [ "$TARGET" = pile ]; then
+    echo "自动续期：无。token 是 7 天 JWT：抓包后跑"
+    echo "  $PY $DIR/xiaoha/pile_watch.py settoken \"<token>\""
+    echo "  写 pile.json 即可，正在跑的进程会热加载，不用重启。"
   else
     echo "自动续期：未开启（要开：bash deploy/install.sh --relogin 你的手机号）"
   fi
@@ -328,6 +352,6 @@ else
   echo "⚠️  launchctl 拒绝加载（多半是当前环境受沙箱限制）。请在「终端」里执行："
   echo "    launchctl bootstrap gui/$UID_NUM \"$PLIST\""
   echo "  或者先这样跑起来看效果："
-  echo "    bash $DIR/deploy/install.sh --fg$([ "$TARGET" = tower ] && echo ' --tower')${RELOGIN_MOBILE:+ --relogin $RELOGIN_MOBILE}"
+  echo "    bash $DIR/deploy/install.sh --fg$TARGET_FLAG${RELOGIN_MOBILE:+ --relogin $RELOGIN_MOBILE}"
   exit 1
 fi

@@ -36,14 +36,7 @@
 - **推送通道**：钉钉机器人（关键词/加签都支持）、企业微信机器人
 - **常驻运行**：macOS launchd，开机自启、崩溃重启、日志 + 心跳
 - **铁塔充电桩「电池停了就掐掉桩」**（独立工具，`xiaoha/tower.py`）：桩会继续吃服务费，所以以电池端为准提前结束
-
-### 第二数据源：麦希充充电桩
-
-- **充电单监控**：实时功率、已充时长、用电量、金额（充电桩不给 SOC，只能看功率）
-- **「计费了但没充上电」告警**：功率持续 0W 超过 3 分钟就推 —— 抓包那天就是这么白花 ¥1 的
-- **结束原因全解析**：28 条字典，13 条故障类单独标「异常结束」，不和「充满自停」混
-- **钱可能白花**：付了钱但 0 度电且未退款，单独提醒一次
-- **同一套推送**：复用钉钉/企业微信配置，独立进程、独立 CSV、独立状态文件
+- **麦希充充电桩「计费了但没充上电」告警**（独立工具，`xiaoha/pile_watch.py`）：功率 0W 还在计费就立刻推
 
 ## 快速开始
 
@@ -80,26 +73,6 @@ python3 xiaoha/battery_watch.py once     # 一份完整快照
 python3 xiaoha/battery_watch.py watch --interval 90 --low 20
 ```
 
-### 4. 充电桩（可选，第二数据源）
-
-```bash
-cp pile.example.json pile.json     # 填 token：抓 checkPhoneNumber 响应里的 data.token
-python3 xiaoha/pile_watch.py ping              # 验 token + 最近一单
-python3 xiaoha/pile_watch.py sim               # 离线看状态机会推什么（不联网不发消息）
-python3 xiaoha/pile_watch.py watch --dry-run   # 真轮询但只打印，不推送
-python3 xiaoha/pile_watch.py watch --interval 300 --interval-active 60
-```
-
-**每 7 天续一次**（token 是 JWT，`exp` 写死 7 天）：重抓一次，然后
-
-```bash
-python3 xiaoha/pile_watch.py settoken "eyJ0eXAiOiJKV1Qi..."
-```
-
-它会自动填 `obtained_at`、当场验证、打印新的到期时间；**正在跑的 `watch` 会热加载，不用重启**。
-`ping` 随时能看到还剩几天。（小程序里看着「永不过期」，是因为它每次冷启动都静默换一次新 token，
-见分析文档 §2.2。）
-
 ## 常驻运行（macOS）
 
 ```bash
@@ -114,12 +87,11 @@ bash deploy/install.sh --status               # 状态 + 最近 5 行日志
 bash deploy/install.sh --fg                   # 前台跑（Ctrl+C 停）
 bash deploy/install.sh --uninstall
 
-# 充电桩（独立服务，与上面并存，互不影响）
-bash deploy/install-pile.sh                   # 装成 com.xiaoha.pile
-bash deploy/install-pile.sh --interval 120    # 空闲轮询
-bash deploy/install-pile.sh --status
-bash deploy/install-pile.sh --fg
-bash deploy/install-pile.sh --uninstall
+# 充电桩（独立服务 com.xiaoha.pile，与上面并存，互不影响）
+bash deploy/install.sh --pile                 # 装成独立服务
+bash deploy/install.sh --pile --status        # 状态 + token 取得时间
+bash deploy/install.sh --pile --fg            # 前台跑
+bash deploy/install.sh --pile --uninstall     # 停掉移除
 ```
 
 > 电量监控和铁塔自动结束是**两个独立服务**（`com.xiaoha.battery` / `com.xiaoha.tower`），
@@ -233,6 +205,40 @@ python3 xiaoha/tower_login.py whoami              # token 还剩多久、接口�
 顺带：客户端确实有「充满自停」选项（`chargeType=0`，预扣站点 `fullStopMoney`），
 `start --full` 也能开，但它的「满」由桩判断、判得晚，别指望它。
 
+## 麦希充充电桩：计费了但没充上电（可选）
+
+电动车插在**麦希充充电桩**上充一晚，人不在现场，最容易出的事是：桩已经计费了，
+但充电器没插好 / 被拔掉 / 电池不接负载 —— 到点一看，钱花了，一度电没充上。
+
+这一节盯的就是这个。充电桩接口不给你 SOC，但给**实时功率**：功率长期 0W 而订单还在跑，
+立刻推一条。
+
+- **充电单监控**：实时功率、已充时长、用电量、金额
+- **「计费了但没充上电」告警**：功率持续 0W 超过 3 分钟就推 —— 抓包那天就是这么白花 ¥1 的
+- **结束原因全解析**：28 条字典，13 条故障类单独标「异常结束」，不和「充满自停」混
+- **钱可能白花**：付了钱但 0 度电且未退款，单独提醒一次
+- **同一套推送**：复用钉钉/企业微信配置，独立进程、独立 CSV、独立状态文件
+
+```bash
+cp pile.example.json pile.json                 # 填 token：抓 checkPhoneNumber 响应里的 data.token
+python3 xiaoha/pile_watch.py ping              # 验 token + 最近一单
+python3 xiaoha/pile_watch.py sim               # 离线看状态机会推什么（不联网不发消息）
+python3 xiaoha/pile_watch.py watch --dry-run   # 真轮询但只打印，不推送
+python3 xiaoha/pile_watch.py watch --interval 300 --interval-active 60
+```
+
+**每 7 天续一次**（token 是 JWT，`exp` 写死 7 天）：重抓一次，然后
+
+```bash
+python3 xiaoha/pile_watch.py settoken "eyJ0eXAiOiJKV1Qi..."
+```
+
+它会自动填 `obtained_at`、当场验证、打印新的到期时间；**正在跑的 `watch` 会热加载，不用重启**。
+`ping` 随时能看到还剩几天。（小程序里看着「永不过期」，是因为它每次冷启动都静默换一次新 token，
+见分析文档 §2.2。）
+
+接口细节、计费模型、安全问题见 **[麦希充-接口分析.md](麦希充-接口分析.md)**。
+
 ## 技术要点
 
 | 项目 | 结论 |
@@ -256,10 +262,10 @@ python3 xiaoha/tower_login.py whoami              # token 还剩多久、接口�
 | 结束原因 | 28 条字典；列表给代码 `0c`，详情给中文「没接负载」，比较前先归一 |
 | 价格 | 电费 1.108 元/度 + 按功率分档服务费 0.34/0.45/0.58/0.70（会员统一 0.10） |
 | 响应结构 | `getPersonalInfo` 摊在顶层，其余塞在 `data` —— 合并后才统一 |
+| token | JWT，签发 + 7 天到期；失效时 `code` 仍为 0，要看 `tokenState`（201=失效） |
 
-完整的字段表、报文样例、安全问题清单见 **[麦希充-接口分析.md](麦希充-接口分析.md)**。
-
-完整的字段表、报文样例、踩坑记录见 **[小哈智电-接口分析.md](小哈智电-接口分析.md)**。
+完整的字段表、报文样例、踩坑记录见 **[小哈智电-接口分析.md](小哈智电-接口分析.md)**；
+麦希充的接口、计费模型与安全问题见 **[麦希充-接口分析.md](麦希充-接口分析.md)**。
 
 ## 目录结构
 
@@ -278,8 +284,8 @@ xiaoha/
   pile.py           麦希充充电桩：接口封装 / 价格解析 / 结束原因字典
   pile_watch.py     充电桩主程序：功率轮询 / 「没充上电」告警 / 推送 / CSV
 deploy/
-  install.sh        launchd 安装脚本（电池）
-  install-pile.sh   launchd 安装脚本（充电桩，独立 com.xiaoha.pile）
+  install.sh        launchd 安装脚本（--tower / --pile 切换目标）
+
 ```
 
 ## 常见问题
