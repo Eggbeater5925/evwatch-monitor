@@ -438,12 +438,18 @@ class ChargeState:
         return out
 
 
+def mask_phone(p: str) -> str:
+    """日志里不出现完整手机号：134****5358"""
+    p = str(p or '')
+    return p[:3] + '****' + p[-4:] if len(p) >= 7 else p
+
+
 def auto_relogin(session: dict, args, session_path: str) -> bool:
     """登录态失效后自动短信续期。需要 --relogin-mobile + (--code-file | --code-cmd)。"""
     from xiaoha.login import login_sms, make_ssid, save_session, send_code, wait_code
 
     ssid = make_ssid()
-    print(f'   → 自动续期：向 {args.relogin_mobile} 发验证码…')
+    print(f'   → 自动续期：向 {mask_phone(args.relogin_mobile)} 发验证码…')
     t0 = time.time()
     send_code(args.relogin_mobile, ssid)
     code = wait_code(args, t0)
@@ -584,7 +590,7 @@ def main() -> int:
     print(f'轮询   : 静默 {args.interval}s / 活跃 {active_default}s   '
           f'低电阈值: {args.low}%   里程碑: {milestones}')
     print(f'推送   : {"钉钉" if (args.dingtalk or session.get("dingtalk_webhook")) else "未配置"}'
-          f'   续期: {"开启 " + args.relogin_mobile if args.relogin_mobile else "关闭"}')
+          f'   续期: {"开启 " + mask_phone(args.relogin_mobile) if args.relogin_mobile else "关闭"}')
     print(f'CSV    : {os.path.abspath(args.csv)}')
 
     sink = CsvSink(args.csv, CSV_HEADER)
