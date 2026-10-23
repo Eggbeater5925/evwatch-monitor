@@ -294,6 +294,61 @@ def cmd_sim(args) -> int:
     return 0
 
 
+def cmd_settoken(args, cfg: dict) -> int:
+    """把新抓的 token 写进 pile.json，并立刻验一次。
+
+    每 7 天续一次用这个，比手动编辑 JSON 少踩两个坑：
+      * 自动填 obtained_at（不然剩余天数算不准）
+      * 写完立刻打一发 getPersonalInfo，token 贴错当场就知道
+    """
+    tok = (args.token or args.value or '').strip().strip('"').strip("'")
+    if not tok:
+        print('用法：python xiaoha/pile_watch.py settoken "<token>"')
+        print('token 在哪：抓包里 checkPhoneNumber 响应的 data.token 字段')
+        return 2
+    if tok.count('.') != 2:
+        print(f'⚠️  这不像 JWT（点号 {tok.count(".")} 个），仍会尝试写入')
+    exp = pile.token_exp(tok)
+    if exp:
+        import datetime
+        print('新 token 到期：' + datetime.datetime.fromtimestamp(exp).strftime('%Y-%m-%d %H:%M:%S'))
+
+    print('验证中…')
+    try:
+        rows = pile.orders(tok)
+        print(f'验证通过：订单 {len(rows)} 条')
+    except pile.PileError as e:
+        print(f'验证失败：{e}')
+        print('  没有写入。token 可能贴错、或已经过期。')
+        return 1
+    except Exception as e:
+        print(f'网络异常：{e}')
+        print('  没验成，但 token 语法没问题。加 --force 强制写入。')
+        if not args.force:
+            return 1
+
+    issued = args.issued or time.strftime('%Y-%m-%d %H:%M:%S')
+    # 只写回 pile.json 自己的键：load_config 把 session.json 的钉钉配置也并进来了，
+    # 原样写回会把 webhook/secret 复制一份到这个文件里（踩过一次）
+    try:
+        raw = json.load(open(args.config, encoding='utf-8')) if os.path.exists(args.config) else {}
+    except Exception:
+        raw = {}
+    raw.setdefault('_说明', '麦希充 token：抓包 checkPhoneNumber 响应里的 data.token')
+    raw['token'] = tok
+    raw['obtained_at'] = issued
+    try:
+        with open(args.config, 'w', encoding='utf-8') as fh:
+            json.dump(raw, fh, ensure_ascii=False, indent=2)
+            fh.write('\n')
+    except Exception as e:
+        print(f'写 {args.config} 失败：{e}')
+        return 1
+    print(f'已写入 {args.config}（obtained_at={issued}）')
+    print(f'token: {token_desc(raw)}')
+    return 0
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -302,7 +357,8 @@ def main() -> int:
             pass
 
     ap = argparse.ArgumentParser()
-    ap.add_argument('cmd', choices=['ping', 'orders', 'once', 'watch', 'sim'])
+    ap.add_argument('cmd', choices=['ping', 'orders', 'once', 'watch', 'sim', 'settoken'])
+    ap.add_argument('value', nargs='?', help='settoken 用：新 token（也可以写成 --token）')
     ap.add_argument('--config', default='pile.json')
     ap.add_argument('--fallback-session', default='session.json',
                     help='pile.json 没配钉钉时，从这里读 dingtalk_webhook / dingtalk_secret')
@@ -317,6 +373,9 @@ def main() -> int:
     ap.add_argument('--webhook')
     ap.add_argument('--send', action='store_true')
     ap.add_argument('--dry-run', action='store_true', help='只打印不推送（调试用，避免手滑发群）')
+    ap.add_argument('--token', help='settoken 用：新的 token（也可以直接用位置参数）')
+    ap.add_argument('--issued', help='settoken 用：token 的签发时间，默认现在（格式 2026-10-23 17:20:50）')
+    ap.add_argument('--force', action='store_true', help='settoken 用：网络验不过也强制写入')
     args = ap.parse_args()
 
     if args.cmd == 'sim':
@@ -329,6 +388,9 @@ def main() -> int:
         print('  {"token": "<抓包 checkPhoneNumber 响应里的 data.token>", '
               '"obtained_at": "2026-10-23 17:20:50"}')
         return 2
+
+    if args.cmd == 'settoken':
+        return cmd_settoken(args, cfg)
 
     if args.cmd == 'ping':
         print(f'token: {token_desc(cfg)}')
@@ -380,7 +442,12 @@ def main() -> int:
           f'0W 告警: {args.noload_after}s')
     print(f'推送   : {"钉钉" if (args.dingtalk or cfg.get("dingtalk_webhook")) else "未配置"}')
     print(f'CSV    : {os.path.abspath(args.csv)}')
+    print('        （续 token 只需 settoken 写 pile.json，进程会自动热加载，不用重启）')
 
+    try:
+        cfg_mtime = os.path.getmtime(args.config)
+    except OSError:
+        cfg_mtime = 0
     last_print = None
     last_beat = time.time()
     login_alerted = False
@@ -395,6 +462,23 @@ def main() -> int:
     while True:
         nap = args.interval
         try:
+            # 热加载：settoken 改了 pile.json 就切过去，不用重启服务
+            try:
+                m = os.path.getmtime(args.config)
+                if m != cfg_mtime:
+                    cfg_mtime = m
+                    fresh = load_config(args.config, args.fallback_session)
+                    if fresh.get('token') and fresh['token'] != token:
+                        token = fresh['token']
+                        cfg['token'] = token
+                        cfg['obtained_at'] = fresh.get('obtained_at')
+                        expiry_warned = False
+                        print(f"{time.strftime('%H:%M:%S')}  · pile.json 已更新，切到新 token"
+                              f"（{token_desc(cfg)}）")
+                        push(cfg, '【电池充电桩】token 已热更新，监控继续', args)
+            except OSError:
+                pass
+
             s = pile.snapshot(token, cfg.get('order_id') or None)
             login_alerted = False
             fail = 0

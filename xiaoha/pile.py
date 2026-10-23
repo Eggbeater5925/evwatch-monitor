@@ -108,7 +108,7 @@ def _post(path: str, fields: dict, timeout: float = 15) -> dict:
     if state is None and isinstance(data, dict):
         state = data.get('tokenState')
     if state is not None and state != 200:
-        raise PileError(obj.get('code', 0), 'token 已失效', state)
+        raise PileError(obj.get('code', 0), f'token 已失效（tokenState={state}）', state)
     # 这个后端的两个风格并存：
     #   getPersonalInfo 把 total/rows 摊在顶层，getPushOrder/orderDetail/deduntInfo 塞在 data 里
     # 统一合并成一层，调用方不用关心
