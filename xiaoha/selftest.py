@@ -228,6 +228,70 @@ def part_c() -> bool:
         print(f'  ✗ 满电浮充没判停：{tri}')
         ok = False
 
+    # 价值判停（2026-10-23 需求）：本段涨不了几个点就别再占一段
+    from xiaoha.tower import ValueStop
+
+    def vfeed(vs, mins, soc, cost=None):
+        return vs.feed({'orderNum': 'V', 'elapsed': mins * 60.0,
+                        'cost': cost if cost is not None else round(mins * 0.03, 2)},
+                       {'soc': soc, 'status': '1', 'current': 17.0})
+
+    vs = ValueStop()
+    vres = None
+    for mins, soc in ((95, 95), (105, 95), (110, 96), (115, 96)):
+        vres = vfeed(vs, mins, soc) or vres
+    if not vres or vres.get('source') != '价值判停':
+        print(f'  ✗ 1h55m 只剩几个点却没止损：{vres}')
+        ok = False
+
+    vs2 = ValueStop()          # 中段 1%/分：不该停
+    v2 = None
+    for mins, soc in ((10, 60), (20, 70), (30, 80), (40, 90)):
+        v2 = vfeed(vs2, mins, soc) or v2
+    if v2:
+        print(f'  ✗ 中段正常充电却被价值判停：{v2}')
+        ok = False
+
+    vs3 = ValueStop()          # 95%+ 但本段能充满：不该拦
+    v3 = None
+    for mins, soc in ((10, 60), (20, 75), (30, 88), (40, 94), (50, 97)):
+        v3 = vfeed(vs3, mins, soc) or v3
+    if v3:
+        print(f'  ✗ 本段能充满却被拦：{v3}')
+        ok = False
+
+    vs4 = ValueStop()          # 电量低 + 涓流：不许停
+    v4 = None
+    for mins, soc in ((40, 58), (50, 59), (60, 59), (70, 60)):
+        v4 = vfeed(vs4, mins, soc) or v4
+    if v4:
+        print(f'  ✗ 低电量时被价值判停：{v4}')
+        ok = False
+
+    # 整段计费（按 30 分钟）：识别 + 只在临近边界才判跨段
+    vs5 = ValueStop()
+    v5 = None
+    for mins in range(0, 90):
+        soc = min(96, int(50 + mins * 0.77))
+        cost = 0.0 if mins < 30 else (1.0 if mins < 60 else 2.0)   # 30/60 分钟各跳一整段
+        v5 = vfeed(vs5, mins, soc, cost) or v5
+    if vs5.unit != 30 or not vs5.block_cost:
+        print(f'  ✗ 没识别出 30 分钟整段计费（unit={vs5.unit}）')
+        ok = False
+    elif not v5 or v5.get('source') != '价值判停':
+        print(f'  ✗ 整段计费临近边界却没止损：{v5}')
+        ok = False
+    elif vs5.last_info and vs5.last_info['mode'] != 'block':
+        print('  ✗ 整段计费模式下 info.mode 不对')
+        ok = False
+
+    vs6 = ValueStop()          # 实时计费：跳变间隔 1 分钟，不能被误判成整段
+    for mins in range(30, 60):
+        vfeed(vs6, mins, min(90, 50 + mins), round(mins * 0.03, 2))
+    if vs6.unit:
+        print(f'  ✗ 实时计费被误判成整段（unit={vs6.unit}）')
+        ok = False
+
     print(f'  铁塔判定：{"OK" if ok else "FAIL"}')
     return ok
 
