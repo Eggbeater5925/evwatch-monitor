@@ -14,7 +14,6 @@ battery_watch.py — 小哈智电 电池电量实时轮询
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import os
 import sys
@@ -23,7 +22,8 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from xiaoha.xh_crypto import HOST, UA, APPID, CRYPTO_HINT, AES as _AES, encrypt, sign, decrypt  # noqa: E402
-from xiaoha.notify import dingtalk  # noqa: E402
+from xiaoha.notify import push as push_any  # noqa: E402
+from xiaoha.csvsink import CsvSink  # noqa: E402
 from xiaoha.net import urlopen as _urlopen, describe as net_describe  # noqa: E402
 
 DEFAULTS = {
@@ -34,6 +34,9 @@ DEFAULTS = {
     'city_code': '0755',
     'chaos_env': 'pro-1.1.3-beta.1',
 }
+
+CSV_HEADER = ['ts', 'batteryNo', 'soc', 'chargeStatus', 'current', 'volt',
+              'remainCapacity', 'endurance', 'reportTime']
 
 # code=103 = 登录信息已失效, 请重新登录（实测：token 或 ticket 任一被改动都会返回它）
 LOGIN_EXPIRED = 103
@@ -340,28 +343,12 @@ def log_ticket_expiry(session: dict) -> None:
 
 def push(session: dict, text: str, args) -> bool:
     """推送：钉钉优先，其次企业微信；两个都没配就只打日志"""
-    ok = False
-    hook = args.dingtalk or session.get('dingtalk_webhook')
-    if hook:
-        try:
-            dingtalk(text, webhook=hook, secret=args.dingtalk_secret or session.get('dingtalk_secret'))
-            print('   钉钉已推送')
-            ok = True
-        except Exception as e:
-            print('   钉钉推送失败:', e)
-    if args.webhook:
-        try:
-            _urlopen(urllib.request.Request(
-                args.webhook,
-                data=json.dumps({'msgtype': 'text', 'text': {'content': text}}).encode(),
-                headers={'Content-Type': 'application/json'}), timeout=10)
-            print('   企业微信已推送')
-            ok = True
-        except Exception as e:
-            print('   企业微信推送失败:', e)
-    if not ok:
-        print('   (未配置推送通道，仅本地输出)')
-    return ok
+    return push_any(
+        text,
+        dingtalk_webhook=args.dingtalk or session.get('dingtalk_webhook'),
+        dingtalk_secret=args.dingtalk_secret or session.get('dingtalk_secret'),
+        wecom_webhook=args.webhook,
+    )
 
 
 class ChargeState:
@@ -586,7 +573,6 @@ def main() -> int:
             return 1
         return 0
 
-    new = not os.path.exists(args.csv)
     st = ChargeState(args.low, milestones, state_path=args.state,
                      start_push=not args.no_start_push)
 
@@ -601,94 +587,94 @@ def main() -> int:
           f'   续期: {"开启 " + args.relogin_mobile if args.relogin_mobile else "关闭"}')
     print(f'CSV    : {os.path.abspath(args.csv)}')
 
-    with open(args.csv, 'a', newline='', encoding='utf-8') as fh:
-        w = csv.writer(fh)
-        if new:
-            w.writerow(['ts', 'batteryNo', 'soc', 'chargeStatus', 'current', 'volt',
-                        'remainCapacity', 'endurance', 'reportTime'])
-        login_alerted = False
-        last_print = None
-        last_relogin = 0.0
-        last_beat = time.time()
-        last_change = time.time()
-        idle_nap = args.interval
-        active_nap = args.interval_active or max(30, args.interval // 3)
-        nap = idle_nap
-        mode = None
+    sink = CsvSink(args.csv, CSV_HEADER)
+    login_alerted = False
+    last_print = None
+    last_relogin = 0.0
+    last_beat = time.time()
+    last_change = time.time()
+    idle_nap = args.interval
+    active_nap = args.interval_active or max(30, args.interval // 3)
+    nap = idle_nap
+    mode = None
 
-        while True:
-            try:
-                s = snapshot(session, detail=True, force=not args.no_force)
-                login_alerted = False
-                w.writerow([s['ts'], s['batteryNo'], s['soc'], cs(s), s.get('current'),
-                            s.get('volt'), s.get('remainCapacity'), s.get('endurance'),
-                            s.get('reportTime')])
-                fh.flush()
+    while True:
+        try:
+            s = snapshot(session, detail=True, force=not args.no_force)
+            login_alerted = False
+            rt = s.get('reportTime')
+            if isinstance(rt, float):
+                rt = int(rt)                       # 别让 1.7927E+12 进 CSV
+            if sink.write([s['ts'], s['batteryNo'], s['soc'], cs(s), s.get('current'),
+                           s.get('volt'), s.get('remainCapacity'), s.get('endurance'), rt]):
+                # 文件被外部替换（换名/清空/重写）— 2026-10-23 静默丢了 9h44m 数据
+                print(f'{time.strftime("%H:%M:%S")}  · CSV 被外部替换，已重开（数据不再丢）')
+                push(session, '【电池】CSV 文件被外部替换，已自动重开，数据未丢', args)
 
-                # 有电流/在充电 -> 电池醒着、上报密，轮询也加密；静置就降频
-                cur = s.get('current') or 0
-                active = is_charging(s) or abs(cur) > 0.05
-                new_mode = 'active' if active else 'idle'
-                if new_mode != mode:
-                    mode = new_mode
-                    nap = active_nap if active else idle_nap
-                    print(f"{time.strftime('%H:%M:%S')}  · 轮询切换为"
-                          f"{'活跃' if active else '静默'}模式（{nap}s）")
+            # 有电流/在充电 -> 电池醒着、上报密，轮询也加密；静置就降频
+            cur = s.get('current') or 0
+            active = is_charging(s) or abs(cur) > 0.05
+            new_mode = 'active' if active else 'idle'
+            if new_mode != mode:
+                mode = new_mode
                 nap = active_nap if active else idle_nap
+                print(f"{time.strftime('%H:%M:%S')}  · 轮询切换为"
+                      f"{'活跃' if active else '静默'}模式（{nap}s）")
+            nap = active_nap if active else idle_nap
 
-                key = (s['soc'], cs(s))
-                if key != last_print:
-                    print(f"{time.strftime('%H:%M:%S')}  {s['batteryNo']}  {s['soc']}%  "
-                          f"{state_text(s)}"
-                          + (f"  电流 {s['current']}A / {s['volt']}V" if s.get('current') is not None else '')
-                          + (f"  {s['envTemp']:.0f}℃" if s.get('envTemp') is not None else ''))
-                    last_print = key
-                    last_change = time.time()
+            key = (s['soc'], cs(s))
+            if key != last_print:
+                print(f"{time.strftime('%H:%M:%S')}  {s['batteryNo']}  {s['soc']}%  "
+                      f"{state_text(s)}"
+                      + (f"  电流 {s['current']}A / {s['volt']}V" if s.get('current') is not None else '')
+                      + (f"  {s['envTemp']:.0f}℃" if s.get('envTemp') is not None else ''))
+                last_print = key
+                last_change = time.time()
 
-                # 心跳：哪怕电量没变，也定期证明进程活着
-                if args.heartbeat and time.time() - last_beat >= args.heartbeat * 60:
-                    last_beat = time.time()
-                    quiet = int((time.time() - last_change) / 60)
-                    print(f"{time.strftime('%H:%M:%S')}  · 心跳  soc={s['soc']}%  "
-                          f"{state_text(s)}"
-                          + (f"  电流 {s['current']}A" if s.get('current') is not None else '')
-                          + f"  （已 {quiet} 分钟无变化）")
+            # 心跳：哪怕电量没变，也定期证明进程活着
+            if args.heartbeat and time.time() - last_beat >= args.heartbeat * 60:
+                last_beat = time.time()
+                quiet = int((time.time() - last_change) / 60)
+                print(f"{time.strftime('%H:%M:%S')}  · 心跳  soc={s['soc']}%  "
+                      f"{state_text(s)}"
+                      + (f"  电流 {s['current']}A" if s.get('current') is not None else '')
+                      + f"  （已 {quiet} 分钟无变化）")
 
-                for msg in st.feed(s):
-                    print('   -> ' + msg)
-                    push(session, msg, args)
+            for msg in st.feed(s):
+                print('   -> ' + msg)
+                push(session, msg, args)
 
-            except ApiError as e:
-                if e.code == 401001:      # 用户未绑定电池：换电/归还期间会持续出现
-                    session.pop('battery_no', None)   # 丢掉缓存，下次重新取列表
-                    print(f'[{time.strftime("%H:%M:%S")}] 当前没有绑定电池（已归还/到期），等待中…')
-                elif e.code == LOGIN_EXPIRED:
-                    print(f'[{time.strftime("%H:%M:%S")}] 登录态失效 (code=103)')
-                    log_ticket_expiry(session)
-                    if args.relogin_mobile and (args.code_file or args.code_dir or args.code_cmd) \
-                            and time.time() - last_relogin > 1800:      # 半小时最多试一次，别刷短信
-                        last_relogin = time.time()
-                        if auto_relogin(session, args, args.session):
-                            continue
-                    if not login_alerted:
-                        push(session, '【电池监控中断】小哈登录态已失效（code=103），'
-                                      '需重新抓包更新 token/ticket', args)
-                        login_alerted = True
-                    time.sleep(max(args.interval, 900))
-                    continue
-                else:
-                    print(f'[{time.strftime("%H:%M:%S")}] 接口报错: {e}')
-            except KeyboardInterrupt:
-                print('\n已停止')
-                return 0
-            except Exception as e:
-                print(f'[{time.strftime("%H:%M:%S")}] 失败: {e}')
-                print(f'   [net] 尝试过：{net_describe()}')
-            try:
-                time.sleep(nap)
-            except KeyboardInterrupt:
-                print('\n已停止')
-                return 0
+        except ApiError as e:
+            if e.code == 401001:      # 用户未绑定电池：换电/归还期间会持续出现
+                session.pop('battery_no', None)   # 丢掉缓存，下次重新取列表
+                print(f'[{time.strftime("%H:%M:%S")}] 当前没有绑定电池（已归还/到期），等待中…')
+            elif e.code == LOGIN_EXPIRED:
+                print(f'[{time.strftime("%H:%M:%S")}] 登录态失效 (code=103)')
+                log_ticket_expiry(session)
+                if args.relogin_mobile and (args.code_file or args.code_dir or args.code_cmd) \
+                        and time.time() - last_relogin > 1800:      # 半小时最多试一次，别刷短信
+                    last_relogin = time.time()
+                    if auto_relogin(session, args, args.session):
+                        continue
+                if not login_alerted:
+                    push(session, '【电池监控中断】小哈登录态已失效（code=103），'
+                                  '需重新抓包更新 token/ticket', args)
+                    login_alerted = True
+                time.sleep(max(args.interval, 900))
+                continue
+            else:
+                print(f'[{time.strftime("%H:%M:%S")}] 接口报错: {e}')
+        except KeyboardInterrupt:
+            print('\n已停止')
+            return 0
+        except Exception as e:
+            print(f'[{time.strftime("%H:%M:%S")}] 失败: {e}')
+            print(f'   [net] 尝试过：{net_describe()}')
+        try:
+            time.sleep(nap)
+        except KeyboardInterrupt:
+            print('\n已停止')
+            return 0
 
 
 if __name__ == '__main__':

@@ -57,3 +57,32 @@ def dingtalk(text: str, webhook: str | None = None, secret: str | None = None,
     if res.get('errcode') != 0:
         raise RuntimeError(f"钉钉拒收: errcode={res.get('errcode')} errmsg={res.get('errmsg')}")
     return res
+
+
+def push(text: str, dingtalk_webhook: str | None = None, dingtalk_secret: str | None = None,
+         wecom_webhook: str | None = None) -> bool:
+    """钉钉优先，其次企业微信机器人；都没配就只打日志。
+
+    两个 watcher（电池 / 充电桩）共用这一份，避免各写一遍。
+    """
+    ok = False
+    if dingtalk_webhook:
+        try:
+            dingtalk(text, webhook=dingtalk_webhook, secret=dingtalk_secret)
+            print('   钉钉已推送')
+            ok = True
+        except Exception as e:
+            print('   钉钉推送失败:', e)
+    if wecom_webhook:
+        try:
+            _urlopen(urllib.request.Request(
+                wecom_webhook,
+                data=json.dumps({'msgtype': 'text', 'text': {'content': text}}).encode(),
+                headers={'Content-Type': 'application/json'}), timeout=10)
+            print('   企业微信已推送')
+            ok = True
+        except Exception as e:
+            print('   企业微信推送失败:', e)
+    if not ok:
+        print('   (未配置推送通道，仅本地输出)')
+    return ok

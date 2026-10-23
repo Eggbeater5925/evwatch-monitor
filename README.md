@@ -4,7 +4,9 @@
 
 > 用 Python 轮询哈啰「小哈智电」换电电池的电量/充电状态，变化时推送到钉钉。
 > 附带完整协议分析：加密方式、签名算法、接口字段、充电状态机。
-> 另附一个独立小工具：**铁塔充电桩「电池停了就掐掉桩」**（见下文）。
+> 另附两个独立工具：**铁塔充电桩「电池停了就掐掉桩」**（见下文），以及
+> **麦希充充电桩功率监控**（`pile_watch.py`）—— 盯「这一单到底有没有在充」，
+> 计费了但功率为 0 会立刻告警。详见 [麦希充-接口分析.md](麦希充-接口分析.md)。
 
 **⚠️ 请先读免责声明，再往下看。**
 
@@ -12,8 +14,9 @@
 
 ## ⚠️ 免责声明
 
-1. **仅限本人账号、本人电池。** 本项目不含任何绕过登录、批量获取他人数据、破解付费功能的能力，也不接受这类 PR。
-2. **协议信息来自对公开客户端（微信小程序）的静态分析**，用于学习 HTTP 协议设计与自己数据的自动化。小程序的著作权归上海哈啰普惠科技有限公司所有。
+1. **仅限本人账号、本人电池/订单。** 本项目不含任何绕过登录、批量获取他人数据、破解付费功能的能力，也不接受这类 PR。
+2. **协议信息来自对公开客户端（微信小程序）的静态分析**，用于学习 HTTP 协议设计与自己数据的自动化。
+   小程序的著作权归上海哈啰普惠科技有限公司 / 深圳北电云（麦希充）所有。
 3. 本仓库**不包含**：小程序安装包（`.wxapkg`）、反编译出的业务源码、原始抓包文件、任何真实账号凭据或个人信息。示例配置里的 token / ticket / 手机号 / webhook 全是占位符。
 4. 接口随时可能变更或失效；高频请求可能触发风控。**使用风险自负**，作者不对账号被封、数据错误、设备损坏负责。
 5. 请勿用于商业用途，请勿公开传播他人的登录凭据。
@@ -33,6 +36,14 @@
 - **推送通道**：钉钉机器人（关键词/加签都支持）、企业微信机器人
 - **常驻运行**：macOS launchd，开机自启、崩溃重启、日志 + 心跳
 - **铁塔充电桩「电池停了就掐掉桩」**（独立工具，`xiaoha/tower.py`）：桩会继续吃服务费，所以以电池端为准提前结束
+
+### 第二数据源：麦希充充电桩
+
+- **充电单监控**：实时功率、已充时长、用电量、金额（充电桩不给 SOC，只能看功率）
+- **「计费了但没充上电」告警**：功率持续 0W 超过 3 分钟就推 —— 抓包那天就是这么白花 ¥1 的
+- **结束原因全解析**：28 条字典，13 条故障类单独标「异常结束」，不和「充满自停」混
+- **钱可能白花**：付了钱但 0 度电且未退款，单独提醒一次
+- **同一套推送**：复用钉钉/企业微信配置，独立进程、独立 CSV、独立状态文件
 
 ## 快速开始
 
@@ -69,6 +80,19 @@ python3 xiaoha/battery_watch.py once     # 一份完整快照
 python3 xiaoha/battery_watch.py watch --interval 90 --low 20
 ```
 
+### 4. 充电桩（可选，第二数据源）
+
+```bash
+cp pile.example.json pile.json     # 填 token：抓 checkPhoneNumber 响应里的 data.token
+python3 xiaoha/pile_watch.py ping              # 验 token + 最近一单
+python3 xiaoha/pile_watch.py sim               # 离线看状态机会推什么（不联网不发消息）
+python3 xiaoha/pile_watch.py watch --dry-run   # 真轮询但只打印，不推送
+python3 xiaoha/pile_watch.py watch --interval 300 --interval-active 60
+```
+
+麦希充的 token 是 JWT、**7 天过期，本工具不自动续期**（那条续期路径是平台的鉴权缺陷，
+不写进仓库）。到期 `ping` 会直说，重新抓一次即可。
+
 ## 常驻运行（macOS）
 
 ```bash
@@ -82,6 +106,13 @@ bash deploy/install.sh --tower --uninstall    # 只卸铁塔服务
 bash deploy/install.sh --status               # 状态 + 最近 5 行日志
 bash deploy/install.sh --fg                   # 前台跑（Ctrl+C 停）
 bash deploy/install.sh --uninstall
+
+# 充电桩（独立服务，与上面并存，互不影响）
+bash deploy/install-pile.sh                   # 装成 com.xiaoha.pile
+bash deploy/install-pile.sh --interval 120    # 空闲轮询
+bash deploy/install-pile.sh --status
+bash deploy/install-pile.sh --fg
+bash deploy/install-pile.sh --uninstall
 ```
 
 > 电量监控和铁塔自动结束是**两个独立服务**（`com.xiaoha.battery` / `com.xiaoha.tower`），
@@ -208,6 +239,19 @@ python3 xiaoha/tower_login.py whoami              # token 还剩多久、接口�
 | 健康度 | `swp.li.user.battery.detail` → `soh` / `remainCapacity` / `endurance` / `chargeCount` |
 | `chargeStatus` | `1` 充电中 / `-1` 已断电 / `0` 未充电（`last` 里是字符串，`detail` 里是数字，比较前先 `str()`） |
 
+麦希充（充电桩，明文接口）：
+
+| 项目 | 结论 |
+|---|---|
+| 报文 | 明文 `application/x-www-form-urlencoded`，无加密无签名 |
+| 身份 | 表单里的 `token`；响应 `tokenState: 200` 表示有效 |
+| 进行中判定 | **`endType == "00"`**（别只看 `endTime`，列表接口不返回它，会误判成"充电中"） |
+| 结束原因 | 28 条字典；列表给代码 `0c`，详情给中文「没接负载」，比较前先归一 |
+| 价格 | 电费 1.108 元/度 + 按功率分档服务费 0.34/0.45/0.58/0.70（会员统一 0.10） |
+| 响应结构 | `getPersonalInfo` 摊在顶层，其余塞在 `data` —— 合并后才统一 |
+
+完整的字段表、报文样例、安全问题清单见 **[麦希充-接口分析.md](麦希充-接口分析.md)**。
+
 完整的字段表、报文样例、踩坑记录见 **[小哈智电-接口分析.md](小哈智电-接口分析.md)**。
 
 ## 目录结构
@@ -216,14 +260,19 @@ python3 xiaoha/tower_login.py whoami              # token 还剩多久、接口�
 xiaoha/
   xh_crypto.py      加解密 / 签名 / 抓包解析
   net.py            代理与 TLS 自动探测（解决 launchd 无代理环境的问题）
+  notify.py         钉钉 + 企业微信推送（两个 watcher 共用）
+  csvsink.py        追加写 CSV + inode 守卫（文件被外部替换时自动重开）
   battery_watch.py  主程序：轮询 / 充电状态机 / 推送 / CSV
-  notify.py         钉钉 + 企业微信推送
   login.py          短信登录与自动续期
   tower.py          铁塔充电：以电池端为准结束桩侧计费 / 自动结束 / 推送
   tower_login.py    铁塔短信登录：换一份新的 Authorization（JWT）
   dump_all.py       批量解密抓包 → JSON
   selftest.py       自检：离线测试向量 +（有抓包时）真实数据校验
-deploy/install.sh   launchd 安装脚本
+  pile.py           麦希充充电桩：接口封装 / 价格解析 / 结束原因字典
+  pile_watch.py     充电桩主程序：功率轮询 / 「没充上电」告警 / 推送 / CSV
+deploy/
+  install.sh        launchd 安装脚本（电池）
+  install-pile.sh   launchd 安装脚本（充电桩，独立 com.xiaoha.pile）
 ```
 
 ## 常见问题
@@ -263,6 +312,15 @@ launchd 不继承 shell 的代理设置，Python 也不读 macOS 系统代理。
 不是 token 过期，是单点登录被挤下：手机上又开了一次铁塔小程序。重新抓一次
 `Authorization`（任一 `charge-api.chinatowercom.cn` 请求头里的 `Bearer` 后面那串）填进
 `tower_session.json` 即可，`status` 会先告诉你这份还有多久到期。
+
+**`battery.csv` 以前会莫名停写？**
+已修。2026-10-23 实际发生过一次：外部进程把 `battery.csv` 换成了同名新文件，进程的 fd 还指向
+已被 unlink 的旧 inode，于是心跳、日志、状态机全正常，CSV 却静默丢了 9 小时 44 分数据。
+现在 `csvsink.py` 每次写之前比一次 inode，被替换就重开并推一条告警。
+
+**用 Excel 打开 `reportTime` 列显示成 `1.79E+12`？**
+那是毫秒时间戳，Excel 自动转科学计数法。文件里的值是完整的（写入前已 `int()` 化），
+要看时间就在 Excel 里把该列设为「数值、0 位小数」，或改用 Numbers/`csvlook`。
 
 ## 许可
 

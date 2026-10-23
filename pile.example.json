@@ -1,0 +1,8 @@
+{
+  "_说明": "麦希充（深圳北电云充电桩）。token 从抓包 checkPhoneNumber 的响应里取 data.token；obtained_at 填抓到它的时间，用来算还能用几天（JWT 实测 7 天）",
+  "token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJwaG9uZU51bWJlciI6IjEzODAwMTM4MDAwIiwiZXhwIjoxNzkzMzUyMDUwfQ.REPLACE_WITH_YOURS",
+  "obtained_at": "2025-01-01 00:00:00",
+  "order_id": "",
+  "_order_id_说明": "留空 = 自动取最近一单（进行中优先）；填了就盯死这一单，调试用",
+  "_dingtalk_说明": "不填也行：pile_watch 会从 session.json 借用 dingtalk_webhook / dingtalk_secret"
+}

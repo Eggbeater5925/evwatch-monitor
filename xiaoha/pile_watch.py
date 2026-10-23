@@ -1,0 +1,413 @@
+"""
+pile_watch.py — 麦希充充电桩监控（第二数据源，与小哈电池监控并行）
+
+它盯的是「这一单到底有没有在充」，而不是电池电量 —— 充电桩接口不给你 SOC，
+但给你实时功率。所以判据是功率，不是百分比。
+
+三种值得推的情况（都来自实盘踩坑）：
+  1. 开始充电         —— 带当前功率、档位、单价
+  2. 功率长时间为 0   —— 桩已计费但没接负载（2026-10-23 实测：¥1 白花、0 度电）
+  3. 充电结束         —— 结束原因（28 条字典全解析）+ 用电量 + 实付；故障类原因单独标注
+
+用法：
+  python xiaoha/pile_watch.py ping                 # 验 token + 最近一单
+  python xiaoha/pile_watch.py orders               # 订单列表
+  python xiaoha/pile_watch.py once                 # 一份完整快照
+  python xiaoha/pile_watch.py watch --interval 300 --interval-active 60
+  python xiaoha/pile_watch.py sim                  # 离线演示状态机，不联网
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from xiaoha import pile  # noqa: E402
+from xiaoha.csvsink import CsvSink  # noqa: E402
+from xiaoha.net import describe as net_describe  # noqa: E402
+from xiaoha.notify import push as push_any  # noqa: E402
+from xiaoha.net import urlopen as _urlopen  # noqa: E402
+import urllib.request  # noqa: E402
+
+HEADER = ['ts', 'orderId', 'active', 'power', 'region', 'usedTime',
+          'usedElectric', 'totalPrice', 'realPrice', 'endType']
+
+
+# ────────────────────────── 推送 ──────────────────────────
+def push(session: dict, text: str, args) -> bool:
+    """推送：钉钉优先，其次企业微信（与 battery_watch 同一实现）"""
+    if getattr(args, 'dry_run', False):
+        print('   [dry-run] 不发送')
+        return False
+    return push_any(
+        text,
+        dingtalk_webhook=args.dingtalk or session.get('dingtalk_webhook'),
+        dingtalk_secret=args.dingtalk_secret or session.get('dingtalk_secret'),
+        wecom_webhook=args.webhook,
+    )
+
+
+# ────────────────────────── 文案 ──────────────────────────
+def _money(v) -> str:
+    return f'¥{v:.2f}' if isinstance(v, (int, float)) else '未知'
+
+
+def start_text(s: dict) -> str:
+    bits = [f"订单 {s['orderId']}"]
+    if s.get('deviceName'):
+        bits.append(s['deviceName'])
+    tail = []
+    if s.get('power') is not None:
+        tail.append(f'当前 {s["power"]:.0f}W')
+    if s.get('region'):
+        tail.append(s['region'])
+    if s.get('priceHint'):
+        tail.append(s['priceHint'])
+    return '【电池充电桩】开始充电：' + '，'.join(bits) + ('（' + '，'.join(tail) + '）' if tail else '')
+
+
+def idle_power_text(s: dict) -> str:
+    return (f"【电池充电桩】已计费但没充上电：订单 {s['orderId']} 功率 0W，"
+            f"已过 {pile.fmt_dur(s.get('usedTime'))}。检查充电器是否插好/是否被拔，"
+            f"否则会像 10-23 那单一样 ¥1 换 0 度电。")
+
+
+def end_text(s: dict) -> str:
+    head = '【电池充电桩】充电结束'
+    if (s.get('endType') or '') in pile.BAD_ENDS:
+        head = '【电池充电桩】充电异常结束'
+    bits = [f"订单 {s['orderId']}", f"原因：{s.get('endText') or '未知'}"]
+    if s.get('usedTime') is not None:
+        bits.append(f"时长 {pile.fmt_dur(s['usedTime'])}")
+    if s.get('usedElectric') is not None:
+        bits.append(f"用电 {s['usedElectric']:.2f} 度")
+    bits.append(f"订单金额 {_money(s.get('totalPrice'))}")
+    if s.get('realPrice') is not None:
+        bits.append(f"实扣 {_money(s['realPrice'])}")
+    return head + '：' + '，'.join(bits)
+
+
+def refund_hint(s: dict) -> str | None:
+    """付了钱但一度电没充到 —— 值得单独提醒一句去核退款"""
+    total, used = s.get('totalPrice'), s.get('usedElectric')
+    if total and total > 0 and used is not None and used <= 0 and s.get('refundStatus') == 0:
+        return (f"【电池充电桩】钱可能白花：订单 {s['orderId']} 付了 {_money(total)}，"
+                f"用电 0 度，退款状态 0（未退）。去小程序「我的-订单」申请退款或找客服。")
+    return None
+
+
+# ────────────────────────── 状态机 ──────────────────────────
+class PileState:
+    """喂快照，吐该推什么。状态落盘，重启不重推。"""
+
+    def __init__(self, state_path: str | None = None, noload_after: int = 180):
+        self.active: bool | None = None
+        self.order_id: str | None = None
+        self.started_at: int | None = None
+        self.noload_alerted = False
+        self.last_end_id: str | None = None
+        self.state_path = state_path
+        self.noload_after = noload_after
+        self._load()
+
+    def _load(self):
+        if not self.state_path or not os.path.exists(self.state_path):
+            return
+        try:
+            d = json.load(open(self.state_path, encoding='utf-8'))
+            self.active = d.get('active')
+            self.order_id = d.get('order_id')
+            self.started_at = d.get('started_at')
+            self.noload_alerted = bool(d.get('noload_alerted'))
+            self.last_end_id = d.get('last_end_id')
+        except Exception:
+            pass
+
+    def save(self):
+        if not self.state_path:
+            return
+        try:
+            json.dump({'active': self.active, 'order_id': self.order_id,
+                       'started_at': self.started_at, 'noload_alerted': self.noload_alerted,
+                       'last_end_id': self.last_end_id},
+                      open(self.state_path, 'w', encoding='utf-8'), ensure_ascii=False)
+        except Exception:
+            pass
+
+    def feed(self, s: dict) -> list[str]:
+        out: list[str] = []
+
+        if s.get('idle'):
+            self.active = False
+            self.save()
+            return out
+
+        now_active = bool(s.get('active'))
+        oid = s.get('orderId')
+
+        # 换了一单（新订单）→ 重置本轮标志
+        if oid and oid != self.order_id:
+            self.order_id = oid
+            self.started_at = s['ts'] if now_active else None
+            self.noload_alerted = False
+
+        # 开始充电
+        if now_active and not self.active and oid != self.last_end_id:
+            self.started_at = s['ts']
+            self.noload_alerted = False
+            out.append(start_text(s))
+
+        # 计费了但功率长期为 0
+        if now_active and not self.noload_alerted:
+            power = s.get('power')
+            base = self.started_at or s['ts']
+            if power is not None and power <= 0 and s['ts'] - base >= self.noload_after:
+                out.append(idle_power_text(s))
+                self.noload_alerted = True
+
+        # 充电结束
+        if not now_active and oid and oid != self.last_end_id:
+            if self.active:
+                # 正常跳变：结束通知 + 可能的退款提示
+                out.append(end_text(s))
+                hint = refund_hint(s)
+                if hint:
+                    out.append(hint)
+            else:
+                # 启动时这一单就已经结束了：不刷结束通知，但「钱花了没充上」值得补一条
+                hint = refund_hint(s)
+                if hint:
+                    out.append(hint)
+            self.last_end_id = oid
+
+        self.active = now_active
+        self.save()
+        return out
+
+
+# ────────────────────────── 主程序 ──────────────────────────
+def load_config(path: str, fallback: str | None = None) -> dict:
+    """主配置 pile.json；fallback 只借钉钉那两个键，避免把小哈的 token 误当充电桩 token"""
+    cfg: dict = {}
+    if fallback and os.path.exists(fallback):
+        try:
+            sess = json.load(open(fallback, encoding='utf-8'))
+            cfg.update({k: v for k, v in sess.items() if k.startswith('dingtalk')})
+        except Exception as e:
+            print(f'{fallback} 读不了：{e}')
+    if os.path.exists(path):
+        try:
+            cfg.update(json.load(open(path, encoding='utf-8')))
+        except Exception as e:
+            print(f'{path} 读不了：{e}')
+    return cfg
+
+
+def token_age(cfg: dict) -> str:
+    t = cfg.get('obtained_at')
+    if not t:
+        return '未记录'
+    try:
+        ts = time.mktime(time.strptime(t, '%Y-%m-%d %H:%M:%S'))
+        return f'{t}（已用 {(time.time() - ts) / 86400:.1f} 天）'
+    except Exception:
+        return str(t)
+
+
+def print_snapshot(s: dict) -> None:
+    if s.get('idle'):
+        print('当前没有订单')
+        return
+    print(f"订单 {s['orderId']}  {'充电中' if s.get('active') else '已结束'}")
+    if s.get('deviceName'):
+        print(f"  设备   : {s['deviceName']}  {s.get('deviceAddress') or ''}")
+    if s.get('power') is not None:
+        print(f"  功率   : {s['power']:.0f}W  {s.get('region') or ''}")
+    if s.get('priceHint'):
+        print(f"  单价   : {s['priceHint']}")
+    print(f"  时长   : {pile.fmt_dur(s.get('usedTime'))}")
+    if s.get('usedElectric') is not None:
+        print(f"  用电   : {s['usedElectric']:.2f} 度")
+    print(f"  金额   : {_money(s.get('totalPrice'))}" +
+          (f"  实扣 {_money(s.get('realPrice'))}" if s.get('realPrice') is not None else ''))
+    if not s.get('active'):
+        print(f"  结束   : {s.get('endText') or '未知'}  ({s.get('endType')})")
+
+
+def cmd_sim(args) -> int:
+    st = PileState(None, noload_after=args.noload_after)
+    t0 = int(time.time()) - 900
+    seq = [
+        {'ts': t0, 'orderId': None, 'idle': True},
+        {'ts': t0 + 60, 'orderId': 'DEMO0001', 'active': True, 'power': 0, 'region': '0-150W',
+         'usedTime': 60, 'totalPrice': 1.0, 'priceHint': '电费 1.108 元/度 + 服务费 0.34 元/度'},
+        {'ts': t0 + 300, 'orderId': 'DEMO0001', 'active': True, 'power': 0, 'region': '0-150W',
+         'usedTime': 300, 'totalPrice': 1.0},
+        {'ts': t0 + 480, 'orderId': 'DEMO0001', 'active': False, 'power': 0,
+         'usedTime': 720, 'usedElectric': 0.0, 'totalPrice': 1.0, 'realPrice': 0.0,
+         'endType': '0c', 'endText': '没接负载', 'refundStatus': 0},
+        {'ts': t0 + 900, 'orderId': 'DEMO0002', 'active': True, 'power': 132, 'region': '0-150W',
+         'usedTime': 90, 'totalPrice': 2.0},
+        {'ts': t0 + 3000, 'orderId': 'DEMO0002', 'active': False, 'power': 0,
+         'usedTime': 2100, 'usedElectric': 0.78, 'totalPrice': 2.0, 'realPrice': 1.94,
+         'endType': '06', 'endText': '充满自停', 'refundStatus': 0},
+    ]
+    for s in seq:
+        for msg in st.feed(s):
+            print(msg)
+            if args.send:
+                push({}, msg, args)
+    print('\n（模拟结束：以上是实际会推送的消息，未发送）' if not args.send else '\n（已真实发送）')
+    return 0
+
+
+def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(line_buffering=True)
+        except Exception:
+            pass
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument('cmd', choices=['ping', 'orders', 'once', 'watch', 'sim'])
+    ap.add_argument('--config', default='pile.json')
+    ap.add_argument('--fallback-session', default='session.json',
+                    help='pile.json 没配钉钉时，从这里读 dingtalk_webhook / dingtalk_secret')
+    ap.add_argument('--interval', type=int, default=300, help='空闲轮询间隔（秒）')
+    ap.add_argument('--interval-active', type=int, default=60, help='充电中轮询间隔（秒）')
+    ap.add_argument('--noload-after', type=int, default=180, help='功率持续 0W 多少秒后告警')
+    ap.add_argument('--csv', default='pile.csv')
+    ap.add_argument('--state', default='.pile_state.json')
+    ap.add_argument('--heartbeat', type=int, default=30, help='每 N 分钟打一行心跳（0=关闭）')
+    ap.add_argument('--dingtalk')
+    ap.add_argument('--dingtalk-secret')
+    ap.add_argument('--webhook')
+    ap.add_argument('--send', action='store_true')
+    ap.add_argument('--dry-run', action='store_true', help='只打印不推送（调试用，避免手滑发群）')
+    args = ap.parse_args()
+
+    if args.cmd == 'sim':
+        return cmd_sim(args)
+
+    cfg = load_config(args.config, args.fallback_session)
+    token = cfg.get('token')
+    if not token:
+        print(f'找不到 token。建一个 {args.config}：')
+        print('  {"token": "<抓包 checkPhoneNumber 响应里的 data.token>", '
+              '"obtained_at": "2026-10-23 17:20:50"}')
+        return 2
+
+    if args.cmd == 'ping':
+        print(f'token 取得时间: {token_age(cfg)}')
+        try:
+            rows = pile.orders(token)
+            print(f'token: 有效；订单 {len(rows)} 条')
+            if rows:
+                r = pile.pick_order(rows)
+                s = pile.snapshot(token, r.get('orderId'), order_row=r)
+                print_snapshot(s)
+            else:
+                print('  还没有订单')
+            w = pile.wallet(token)
+            print(f"钱包: 余额 {_money(w.get('money'))}  累计支付 {_money(w.get('totalPay'))}")
+        except pile.PileError as e:
+            if pile.token_invalid(e):
+                print(f'token: 已失效 ({e})')
+                print('  处理：手机重开小程序，抓 checkPhoneNumber 的响应，把 data.token 换进 pile.json')
+            else:
+                print(f'失败: {e}')
+            return 1
+        return 0
+
+    if args.cmd == 'orders':
+        try:
+            for r in pile.orders(token):
+                print(json.dumps(r, ensure_ascii=False))
+        except pile.PileError as e:
+            print(f'失败: {e}')
+            return 1
+        return 0
+
+    if args.cmd == 'once':
+        try:
+            print(json.dumps(pile.snapshot(token, cfg.get('order_id') or None),
+                             ensure_ascii=False, indent=2))
+        except pile.PileError as e:
+            print(f'失败: {e}')
+            return 1
+        return 0
+
+    # watch
+    st = PileState(args.state, noload_after=args.noload_after)
+    sink = CsvSink(args.csv, HEADER)
+    print(f'===== {time.strftime("%Y-%m-%d %H:%M:%S")} 充电桩监控启动 =====')
+    print(f'解释器 : {sys.executable}')
+    print(f'token  : {token_age(cfg)}')
+    print(f'轮询   : 空闲 {args.interval}s / 充电 {args.interval_active}s   '
+          f'0W 告警: {args.noload_after}s')
+    print(f'推送   : {"钉钉" if (args.dingtalk or cfg.get("dingtalk_webhook")) else "未配置"}')
+    print(f'CSV    : {os.path.abspath(args.csv)}')
+
+    last_print = None
+    last_beat = time.time()
+    login_alerted = False
+    fail = 0
+    while True:
+        nap = args.interval
+        try:
+            s = pile.snapshot(token, cfg.get('order_id') or None)
+            login_alerted = False
+            fail = 0
+            if sink.write([s['ts'], s.get('orderId'), int(bool(s.get('active'))), s.get('power'),
+                           s.get('region'), s.get('usedTime'), s.get('usedElectric'),
+                           s.get('totalPrice'), s.get('realPrice'), s.get('endType')]):
+                print(f'{time.strftime("%H:%M:%S")}  · CSV 被外部替换，已重开（数据不再丢）')
+                push(cfg, '【电池充电桩】CSV 文件被外部替换，已自动重开，数据未丢', args)
+
+            key = (s.get('orderId'), s.get('active'), s.get('power'))
+            if key != last_print:
+                print(f"{time.strftime('%H:%M:%S')}  "
+                      + (f"订单 {s['orderId']}  " + ('充电中' if s.get('active') else '已结束')
+                         + (f"  {s['power']:.0f}W" if s.get('power') is not None else '')
+                         if not s.get('idle') else '空闲'))
+                last_print = key
+
+            if args.heartbeat and time.time() - last_beat >= args.heartbeat * 60:
+                last_beat = time.time()
+                print(f"{time.strftime('%H:%M:%S')}  · 心跳  "
+                      + ('充电中 ' + f"{s.get('power') or 0:.0f}W" if s.get('active') else '空闲'))
+
+            for msg in st.feed(s):
+                print('   -> ' + msg)
+                push(cfg, msg, args)
+
+            nap = args.interval_active if s.get('active') else args.interval
+        except pile.PileError as e:
+            if pile.token_invalid(e):
+                print(f'[{time.strftime("%H:%M:%S")}] token 失效 ({e})')
+                if not login_alerted:
+                    push(cfg, '【电池充电桩】监控中断：token 已失效，需重新抓包更新 pile.json', args)
+                    login_alerted = True
+                time.sleep(max(args.interval, 900))
+                continue
+            print(f'[{time.strftime("%H:%M:%S")}] 接口报错: {e}')
+        except KeyboardInterrupt:
+            print('\n已停止')
+            return 0
+        except Exception as e:
+            fail += 1
+            print(f'[{time.strftime("%H:%M:%S")}] 失败: {e}')
+            print(f'   [net] 尝试过：{net_describe()}')
+            nap = min(args.interval * (2 ** min(fail, 4)), 3600)
+        try:
+            time.sleep(nap)
+        except KeyboardInterrupt:
+            print('\n已停止')
+            return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
