@@ -195,6 +195,39 @@ def part_c() -> bool:
         print(f'  ✗ 桩侧兜底没生效：{fb}')
         ok = False
 
+    # 2026-10-23 实盘：桩不上报读数/度数时，不能把它们当实测值
+    from xiaoha.tower import full_text, snap_text
+    noshow = snap_from_detail({'resData': {'orderNum': 'X', 'plugNum': 'DTMF00000000', 'plugId': 1,
+                                           'startTime': 1_700_000_000_000,
+                                           'currentTime': 1_700_001_000_000,
+                                           'current': 5.37, 'voltage': 220.0, 'power': 1180.3,
+                                           'chargingDegree': 0, 'costMoney': 0.4, 'paymentMoney': 60.5},
+                               'isReadCurrent': False, 'isDisplayDegree': False})
+    if not noshow or noshow['read_current'] or noshow['has_degree']:
+        print(f'  ✗ isReadCurrent/isDisplayDegree 没解析出来：{noshow}')
+        ok = False
+    txt = snap_text(noshow)
+    if '5.37A' in txt or '0.00度' in txt:
+        print(f'  ✗ 桩没上报时仍在展示假读数：{txt}')
+        ok = False
+    if '1.18kW' not in txt:
+        print(f'  ✗ 桩上报的功率没被展示：{txt}')
+        ok = False
+    ftxt = full_text(noshow, {'source': '电池端', 'reason': '测试', 'soc': 100})
+    if '充入' in ftxt and '度' in ftxt.split('充入')[1][:8]:
+        print(f'  ✗ 推送里仍在编造度数：{ftxt}')
+        ok = False
+
+    # SOC 100% 但仍报 status=1、电流 0.5A（浮充）→ 也要判停
+    det5 = StopDecider(confirm=2, warmup_min=3)
+    tri = None
+    for i, (mins, soc, cur) in enumerate(((5, 99, 16.9), (6, 100, 0.5), (7, 100, 0.45))):
+        tri = tri or det5.feed(pile(mins), {'soc': soc, 'status': '1', 'current': cur,
+                                            'batt_ts': 5000 + i})
+    if not tri or tri.get('source') != '电池端':
+        print(f'  ✗ 满电浮充没判停：{tri}')
+        ok = False
+
     print(f'  铁塔判定：{"OK" if ok else "FAIL"}')
     return ok
 
