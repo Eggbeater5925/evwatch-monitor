@@ -18,6 +18,7 @@ pile.py — 麦希充充电桩数据源（深圳北电云 chargeplatformapp）
 """
 from __future__ import annotations
 
+import base64
 import json
 import time
 import urllib.parse
@@ -149,6 +150,35 @@ def wallet(token: str) -> dict:
 def order_detail(order_id: str) -> dict:
     """订单详情。这个接口抓包里没带 token，只传 orderId。"""
     return _post('orderDetail', {'orderId': order_id})
+
+
+def jwt_payload(token: str) -> dict:
+    """解 JWT 的 payload。
+
+    抓包里那两个 token 看着不一样（一个 eyJ0eXAi... 开头，一个是 eyW9iAHv...），
+    但**两个都是标准 JWT**，payload 都是 {"phoneNumber": "...", "exp": ...}。
+    eyW9iAHv 只是 base64 出来长得不像 JSON 而已，别被表象骗了（第一版就判断错了）。
+    """
+    try:
+        seg = token.split('.')[1]
+        seg += '=' * (-len(seg) % 4)
+        return json.loads(base64.urlsafe_b64decode(seg))
+    except Exception:
+        return {}
+
+
+def token_exp(token: str) -> int | None:
+    """到期时间戳（秒）；解不出返回 None"""
+    try:
+        return int(jwt_payload(token).get('exp'))
+    except (TypeError, ValueError):
+        return None
+
+
+def token_left(token: str) -> float | None:
+    """还剩多少秒到期（负数=已过期）；解不出返回 None"""
+    exp = token_exp(token)
+    return None if exp is None else exp - time.time()
 
 
 def _f(v):

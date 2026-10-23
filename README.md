@@ -90,8 +90,10 @@ python3 xiaoha/pile_watch.py watch --dry-run   # 真轮询但只打印，不推�
 python3 xiaoha/pile_watch.py watch --interval 300 --interval-active 60
 ```
 
-麦希充的 token 是 JWT、**7 天过期，本工具不自动续期**（那条续期路径是平台的鉴权缺陷，
-不写进仓库）。到期 `ping` 会直说，重新抓一次即可。
+麦希充的 token 是 JWT，**签发 + 7 天到期**（`ping` 会打印到期时间与剩余天数，不用猜）。
+小程序看着「永不过期」，是因为它每次冷启动都用手机号重打一次 `checkPhoneNumber` 换新 token ——
+而那条接口是无验证码的（见分析文档 §7 P0），不写进仓库。
+要做全自动续期，走**短信登录**更干净，但需要补一次登录链路的抓包。
 
 ## 常驻运行（macOS）
 

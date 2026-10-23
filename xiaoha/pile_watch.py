@@ -217,6 +217,36 @@ def token_age(cfg: dict) -> str:
         return str(t)
 
 
+def token_desc(cfg: dict) -> str:
+    """token 还剩多久 —— JWT 里写着 exp，不用猜"""
+    exp = pile.token_exp(cfg.get('token') or '')
+    if not exp:
+        return f'取得 {token_age(cfg)}（有效期未知）'
+    left = exp - time.time()
+    end = time.strftime('%Y-%m-%d %H:%M', time.localtime(exp))
+    if left <= 0:
+        return f'{end} 已过期（{-left / 3600:.1f} 小时前），要重新抓包'
+    return f'{end} 到期，还剩 {left / 86400:.2f} 天'
+
+
+def log_token_expiry(cfg: dict) -> None:
+    """失效时记一笔，积累真实寿命（和 battery 的 ticket_expiry.log 一个思路）"""
+    t = cfg.get('obtained_at')
+    if not t:
+        return
+    try:
+        t0 = time.mktime(time.strptime(t, '%Y-%m-%d %H:%M:%S'))
+    except Exception:
+        return
+    try:
+        os.makedirs('logs', exist_ok=True)
+        with open('logs/pile_token.log', 'a', encoding='utf-8') as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},issued={t},"
+                     f"lived_h={(time.time() - t0) / 3600:.2f}\n")
+    except Exception:
+        pass
+
+
 def print_snapshot(s: dict) -> None:
     if s.get('idle'):
         print('当前没有订单')
@@ -301,7 +331,7 @@ def main() -> int:
         return 2
 
     if args.cmd == 'ping':
-        print(f'token 取得时间: {token_age(cfg)}')
+        print(f'token: {token_desc(cfg)}')
         try:
             rows = pile.orders(token)
             print(f'token: 有效；订单 {len(rows)} 条')
@@ -345,7 +375,7 @@ def main() -> int:
     sink = CsvSink(args.csv, HEADER)
     print(f'===== {time.strftime("%Y-%m-%d %H:%M:%S")} 充电桩监控启动 =====')
     print(f'解释器 : {sys.executable}')
-    print(f'token  : {token_age(cfg)}')
+    print(f'token  : {token_desc(cfg)}')
     print(f'轮询   : 空闲 {args.interval}s / 充电 {args.interval_active}s   '
           f'0W 告警: {args.noload_after}s')
     print(f'推送   : {"钉钉" if (args.dingtalk or cfg.get("dingtalk_webhook")) else "未配置"}')
@@ -354,6 +384,13 @@ def main() -> int:
     last_print = None
     last_beat = time.time()
     login_alerted = False
+    expiry_warned = False
+    left = pile.token_left(cfg.get('token') or '')
+    if left is not None and left < 86400:
+        expiry_warned = True
+        print(f'   ⚠️ token 剩余不足 1 天（{left / 3600:.1f} 小时），记得重新抓包')
+        push(cfg, f'【电池充电桩】token 将于 {time.strftime("%m-%d %H:%M", time.localtime(time.time() + left))} '
+                  f'过期，之后监控会中断，需重新抓包更新 pile.json', args)
     fail = 0
     while True:
         nap = args.interval
@@ -384,10 +421,19 @@ def main() -> int:
                 print('   -> ' + msg)
                 push(cfg, msg, args)
 
+            if not expiry_warned:
+                left = pile.token_left(cfg.get('token') or '')
+                if left is not None and left < 86400:
+                    expiry_warned = True
+                    print(f'   ⚠️ token 剩余不足 1 天（{left / 3600:.1f} 小时）')
+                    push(cfg, f'【电池充电桩】token 将在 {left / 3600:.1f} 小时后过期，'
+                              f'之后监控中断，需重新抓包更新 pile.json', args)
+
             nap = args.interval_active if s.get('active') else args.interval
         except pile.PileError as e:
             if pile.token_invalid(e):
                 print(f'[{time.strftime("%H:%M:%S")}] token 失效 ({e})')
+                log_token_expiry(cfg)
                 if not login_alerted:
                     push(cfg, '【电池充电桩】监控中断：token 已失效，需重新抓包更新 pile.json', args)
                     login_alerted = True
