@@ -325,8 +325,10 @@ python3 xiaoha/huiming_watch.py watch --dry-run
 python3 xiaoha/huiming_watch.py watch --interval-active 60
 ```
 
-- **判满**：功率「有载 → 空载」持续 10 分钟（必须先见过 ≥20W）、到购买时长、`--max-hours` 兜底
+- **判满三选一**：SOC ≥ 90%（直接读 `battery.csv`）、功率从峰值降 10% 持续 2 分钟、
+  购买时长剩 60 秒（吃满但不超时）
 - **命中就调 `closeCharge`**，3 秒后复查状态；`--no-auto-stop` 退回纯监听
+- 计费与策略细节见 **[荟铭-充电策略.md](荟铭-充电策略.md)**
 - **token 是 UUID，没有 exp，也没有登录接口** —— 失效只能重新抓包：
 
 ```bash

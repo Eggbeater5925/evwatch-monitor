@@ -94,6 +94,7 @@ class HmState:
         self.order_id = None
         self.peak_power = 0.0
         self.quiet_since = None
+        self.droop_since = None      # 功率开始往下掉的起点
         self.noload_alerted = False
         self.last_end_id = None
         self.load()
@@ -107,6 +108,7 @@ class HmState:
             self.order_id = d.get('order_id')
             self.peak_power = float(d.get('peak_power') or 0)
             self.quiet_since = d.get('quiet_since')
+            self.droop_since = d.get('droop_since')
             self.noload_alerted = bool(d.get('noload_alerted'))
             self.last_end_id = d.get('last_end_id')
         except Exception:
@@ -118,6 +120,7 @@ class HmState:
         try:
             json.dump({'active': self.active, 'order_id': self.order_id,
                        'peak_power': self.peak_power, 'quiet_since': self.quiet_since,
+                       'droop_since': self.droop_since,
                        'noload_alerted': self.noload_alerted,
                        'last_end_id': self.last_end_id},
                       open(self.path, 'w', encoding='utf-8'), ensure_ascii=False)
@@ -138,6 +141,7 @@ class HmState:
             self.order_id = oid
             self.peak_power = 0.0
             self.quiet_since = None
+            self.droop_since = None
             self.noload_alerted = False
 
         power = float(s.get('power') or 0)
@@ -233,19 +237,117 @@ def noload_text(s: dict) -> str:
 
 # ────────────────────────── 判满
 
+def battery_state(args) -> dict | None:
+    """从小哈电池日志（battery.csv）读当前 SOC / 功率。
+
+    这台车充的就是小哈那块电池 —— 实测日志里 66.84V × 12.23A = 817W，
+    和充电桩上报的 825W 只差 1%（线路损耗），所以 SOC 可以直接读，不用估。
+
+    返回 {soc, charging, power, ts}；文件不存在或数据太旧返回 None。
+    """
+    path = str(getattr(args, 'battery_csv', '') or '')
+    if not path or not os.path.exists(path):
+        return None
+    max_age = float(getattr(args, 'battery_max_age', 300) or 300)
+    try:
+        with open(path, encoding='utf-8') as fh:
+            lines = fh.readlines()[-40:]
+    except OSError:
+        return None
+    for line in reversed(lines):
+        p = line.strip().split(',')
+        if len(p) < 6 or p[0] == 'ts':
+            continue
+        try:
+            ts = int(float(p[0]))
+            soc = float(p[2])
+            charging = int(float(p[3])) == 1
+            cur = float(p[4]) if p[4] else 0.0
+            volt = float(p[5]) if p[5] else 0.0
+        except (ValueError, IndexError):
+            continue
+        if time.time() - ts > max_age:
+            return None
+        return {'soc': soc, 'charging': charging, 'power': cur * volt, 'ts': ts,
+                'volt': volt, 'current': cur}
+    return None
+
+
+def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
+    """估算当前 SOC，返回 (百分比, 依据)。
+
+    这家**不提供电池 SOC**，只能猜。两条路：
+
+    1. 电量法（需要 --capacity-kwh）：
+           soc = start_soc + 已充电量 / 容量 × (100 - start_soc)
+       容量填电池标称值（比如 72V 40Ah ≈ 2.88 度）。start_soc 是你插上时大概剩多少。
+
+    2. 功率法（不用配置，但只对「会进入恒压」的电池有效）：
+       恒流段功率几乎不掉 → 判 80%；进入恒压后功率往下走，
+       掉到峰值的 15% → 判 98%。中间线性插值。
+
+    实测这辆车 3.52 小时 2.55 度时功率还有 722W（峰值 820W），全程恒流没进恒压，
+    所以功率法对它**判不出 90%**，只能靠电量法。
+    """
+    b = battery_state(args)
+    if b and b.get('charging'):
+        mins = (time.time() - b['ts']) / 60
+        return b['soc'], (f'电池日志 {b["soc"]:.0f}%'
+                          f'（{b["volt"]:.1f}V × {b["current"]:.1f}A = {b["power"]:.0f}W，'
+                          f'{mins:.0f} 分钟前）')
+
+    capacity = float(getattr(args, 'capacity_kwh', 0) or 0)
+    energy = float(s.get('energy') or 0)
+
+    if capacity > 0:
+        start = max(0.0, min(100.0, float(getattr(args, 'start_soc', 0) or 0)))
+        soc = start + energy / capacity * (100.0 - start)
+        return min(100.0, soc), f'{capacity:g} 度电池、起始 {start:g}%'
+
+    peak = float(st.peak_power or 0)
+    power = float(s.get('power') or 0)
+    if peak >= float(getattr(args, 'load_watts', 20) or 20) and power > 0:
+        ratio = power / peak
+        if ratio >= 0.85:
+            return 80.0, f'功率仍为峰值 {ratio * 100:.0f}%（按 80% 估）'
+        if ratio <= 0.15:
+            return 98.0, f'功率降到峰值 {ratio * 100:.0f}%（按 98% 估）'
+        return 80.0 + (0.85 - ratio) / 0.70 * 18.0, f'功率 {ratio * 100:.0f}% × 插值'
+    return None, '功率不足，无法估算'
+
+
 def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | None:
     """返回判满理由；None = 继续充。
 
-    三档：
-      1. 功率「有载 → 空载」持续 full_minutes（必须先见过 peak ≥ load_watts）
-      2. 已到购买时长 hour
-      3. 状态变成 666（由 feed 处理结束，这里不重复判）
+    四档（从上到下）：
+      1. SOC 估算 ≥ soc_target（电量法 / 功率法，见 soc_estimate）
+      2. 功率「有载 → 空载」持续 full_minutes
+      3. 已到购买时长 hour
+      4. --max-hours 上限
     """
     now = now or time.time()
     if not s.get('active'):
         return None
 
     power = float(s.get('power') or 0)
+
+    soc, basis = soc_estimate(s, st, args)
+    if args.soc_target > 0 and soc is not None and soc >= args.soc_target:
+        return (f'SOC {soc:.0f}% ≥ {args.soc_target:g}%'
+                f'（{basis}，已充 {s.get("energy", 0):.3f} 度）')
+
+    # 降压：功率从峰值掉下来，说明进入恒压尾声（也可能桩在限功率）。
+    # 这一段每度电服务费最便宜，但耗时最长 —— 不值得等。
+    if args.droop_ratio > 0 and st.peak_power >= args.load_watts and power > 0:
+        if power <= st.peak_power * args.droop_ratio:
+            if st.droop_since is None:
+                st.droop_since = now
+            elif now - float(st.droop_since) >= args.droop_hold * 60:
+                pct = power / st.peak_power * 100
+                return (f'功率从 {st.peak_power:.0f}W 降到 {power:.0f}W'
+                        f'（峰值 {pct:.0f}%），已持续 {args.droop_hold:g} 分钟 —— 进入降压段，不再等')
+        else:
+            st.droop_since = None
 
     if args.full_minutes > 0 and st.peak_power >= args.load_watts:
         if power <= args.idle_watts:
@@ -261,8 +363,10 @@ def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | N
     hour = s.get('hour') or 0
     if args.max_hours > 0 and elapsed >= args.max_hours * 3600:
         return f'已充 {args.max_hours:g} 小时（--max-hours 上限）'
-    if hour and elapsed >= hour * 3600:
-        return f'已到购买时长 {hour:g} 小时'
+    if hour and elapsed >= hour * 3600 - args.stop_before_end:
+        left = hour * 3600 - elapsed
+        return (f'购买 {hour:g} 小时已用到 {elapsed / 60:.0f} 分钟，'
+                f'剩 {max(0, left) / 60:.0f} 分钟 —— 按策略收尾，不为最后几个百分点续费')
 
     return None
 
@@ -288,7 +392,7 @@ def push(cfg: dict, text: str, args) -> bool:
 
 # ────────────────────────── 命令
 
-def print_snapshot(s: dict) -> None:
+def print_snapshot(s: dict, st: HmState | None = None, args=None) -> None:
     if s.get('idle'):
         print('当前：没有订单')
         return
@@ -307,11 +411,22 @@ def print_snapshot(s: dict) -> None:
     price = hm.price_hint(s)
     if price:
         print(f'电价  : {price}')
+    if st is not None and args is not None and s.get('active'):
+        soc, basis = soc_estimate(s, st, args)
+        if soc is None:
+            print(f'SOC   : 无法估算（{basis}）')
+        else:
+            print(f'SOC   : 约 {soc:.0f}%（{basis}）')
+            if args.soc_target > 0:
+                print(f'目标  : {args.soc_target:g}%'
+                      + ('  → 可以结束了' if soc >= args.soc_target else '  → 继续充'))
 
 
 def cmd_sim(args) -> int:
     """离线演示：0W → 790W → 掉到 3W → 判满"""
     print('离线演示（不发请求、不推送）\n')
+    # 演示用假数据，不能去读真实的 battery.csv，否则 SOC 会被换成当前实际值
+    args.battery_csv = ''
     st = HmState()          # 不传 path，不读本地状态
     fake = [
         (0, 0.0, 0.000, 0.00, '刚下单'),
@@ -357,7 +472,9 @@ def cmd_ping(args, cfg: dict) -> int:
 
 def cmd_status(args, cfg: dict) -> int:
     s = hm.snapshot(cfg['token'], order_id_of(args, cfg))
-    print_snapshot(s)
+    st = HmState(args.state)
+    st.peak_power = max(st.peak_power, float(s.get('power') or 0))
+    print_snapshot(s, st, args)
     return 0
 
 
@@ -373,7 +490,9 @@ def cmd_orders(args, cfg: dict) -> int:
 
 def cmd_once(args, cfg: dict) -> int:
     s = hm.snapshot(cfg['token'], order_id_of(args, cfg))
-    print_snapshot(s)
+    st = HmState(args.state)
+    st.peak_power = max(st.peak_power, float(s.get('power') or 0))
+    print_snapshot(s, st, args)
     return 0
 
 
@@ -443,8 +562,18 @@ def cmd_watch(args, cfg: dict) -> int:
     print(f'token  : {token_desc(cfg)}')
     print(f'轮询   : 空闲 {args.interval}s / 充电中 {args.interval_active}s')
     print(f'自动停 : {"关闭（只监听）" if args.no_auto_stop else "开启"}'
-          f'   判满：有载(≥{args.load_watts:g}W) → 空载(≤{args.idle_watts:g}W) '
-          f'持续 {args.full_minutes:g} 分钟')
+          f'   判满：SOC≥{args.soc_target:g}% / 有载→空载 {args.full_minutes:g} 分钟 / 到时长')
+    _b = battery_state(args)
+    if _b:
+        print(f'SOC    : 直接读电池日志 {_b["soc"]:.0f}%'
+              f'（{_b["volt"]:.1f}V × {_b["current"]:.1f}A = {_b["power"]:.0f}W）')
+    elif args.capacity_kwh > 0:
+        print(f'SOC    : 按 {args.capacity_kwh:g} 度电池、起始 {args.start_soc:g}% 估算')
+    else:
+        print('SOC    : 没读到电池日志，也没配 --capacity-kwh，只能靠功率插值')
+    print(f'降压   : 功率降到峰值 {args.droop_ratio * 100:.0f}% 持续 {args.droop_hold:g} 分钟就结束'
+          + ('' if args.droop_ratio > 0 else '（已关闭）'))
+    print(f'时长   : 购买时长剩 {args.stop_before_end:g} 秒就收尾（吃满但不超时）')
     print(f'推送   : {"钉钉" if (args.dingtalk or cfg.get("dingtalk_webhook")) else "未配置"}')
     print(f'CSV    : {os.path.abspath(args.csv)}')
 
@@ -472,9 +601,11 @@ def cmd_watch(args, cfg: dict) -> int:
                     print(f'{time.strftime("%H:%M:%S")}  · 又检测到在充（可能换了一单）')
                     stopped = False
 
+                _soc, _basis = soc_estimate(s, st, args)
+                _soc_txt = f'  SOC≈{_soc:.0f}%' if _soc is not None else ''
                 print(f'[{time.strftime("%H:%M:%S")}] 充电中 {_dur(s.get("elapsed"))}  '
                       f'{s.get("power", 0):.0f}W  {s.get("energy", 0):.3f} 度  '
-                      f'{_money(s.get("money"))}')
+                      f'{_money(s.get("money"))}{_soc_txt}')
 
                 sink.write([s['ts'], s.get('orderId'), 1, s.get('status'),
                             s.get('power'), s.get('energy'), s.get('money'),
@@ -572,6 +703,22 @@ def main() -> int:
     ap.add_argument('--load-watts', type=float, default=20, help='有载判定：≥N 瓦算在充')
     ap.add_argument('--idle-watts', type=float, default=8, help='空载判定：≤N 瓦算没充')
     ap.add_argument('--full-minutes', type=float, default=10, help='空载持续 N 分钟判满（0=关）')
+    ap.add_argument('--capacity-kwh', type=float, default=0,
+                    help='电池容量（度），如 72V40Ah≈2.88；填了才能按电量估 SOC')
+    ap.add_argument('--start-soc', type=float, default=0,
+                    help='插上时大概剩多少电（0-100），配合 --capacity-kwh')
+    ap.add_argument('--soc-target', type=float, default=90,
+                    help='SOC 到 N%% 就结束（0=关闭这个判据）')
+    ap.add_argument('--battery-csv', default='battery.csv',
+                    help='小哈电池日志；读得到就直接用真实 SOC（0=不读）')
+    ap.add_argument('--battery-max-age', type=float, default=300,
+                    help='电池日志超过 N 秒就当过期，不采用')
+    ap.add_argument('--droop-ratio', type=float, default=0.9,
+                    help='功率降到峰值的 N 倍就判「开始降压」（0=关闭）')
+    ap.add_argument('--droop-hold', type=float, default=2,
+                    help='降压持续 N 分钟才结束，避免抖动误判')
+    ap.add_argument('--stop-before-end', type=float, default=60,
+                    help='购买时长剩 N 秒就收尾（默认 60，即 1 小时 59 分停）')
     ap.add_argument('--max-hours', type=float, default=0, help='超过 N 小时强制停（0=不限）')
     ap.add_argument('--no-auto-stop', action='store_true', help='只监听，永不自动停')
     ap.add_argument('--dry-run', action='store_true', help='不推送、不发停止请求')
