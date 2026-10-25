@@ -780,10 +780,23 @@ def cmd_watch(args, cfg: dict) -> int:
                     else:
                         try:
                             hm.close_charge(token, s['orderId'])
-                            print('   → 已发送结束请求')
-                            push(cfg, f'【充电桩·荟铭】已自动结束\n{_where(s)}\n{reason}\n'
-                                      f'{_dur(s.get("elapsed"))} · {s.get("energy", 0):.3f} 度 · '
-                                      f'{_money(s.get("money"))}', args)
+                            print('   → 已发送结束请求，3 秒后复查')
+                            time.sleep(3)
+                            try:
+                                chk = hm.details(token, s['orderId'])
+                                st_now = int(chk.get('status') or 0)
+                                done = st_now == hm.FINISHED or bool(chk.get('finish_time'))
+                            except Exception as e2:
+                                st_now, done = -1, None
+                                print(f'   → 复查失败：{e2}')
+
+                            head = (f'【充电桩·荟铭】已自动结束' if done is True
+                                    else '【充电桩·荟铭】结束请求已发，但状态没变')
+                            tail = (f'{_dur(s.get("elapsed"))} · {s.get("energy", 0):.3f} 度 · '
+                                    f'{_money(s.get("money"))}')
+                            if done is False:
+                                tail += f'\n复查状态：{hm.status_text(st_now)}，请手动确认'
+                            push(cfg, f'{head}\n{_where(s)}\n{reason}\n{tail}', args)
                         except hm.HmError as e:
                             print(f'   → 结束失败：{e}')
                             push(cfg, f'【充电桩·荟铭】自动结束失败：{e}\n请手动处理', args)
