@@ -110,6 +110,7 @@ class HmState:
         self.droop_since = None      # 功率开始往下掉的起点
         self.noload_alerted = False
         self.last_end_id = None
+        self.last_soc = None        # 上一轮的 SOC，用来判断跨过哪个里程碑
         self.load()
 
     def load(self):
@@ -124,6 +125,7 @@ class HmState:
             self.droop_since = d.get('droop_since')
             self.noload_alerted = bool(d.get('noload_alerted'))
             self.last_end_id = d.get('last_end_id')
+            self.last_soc = d.get('last_soc')
         except Exception:
             pass
 
@@ -135,7 +137,8 @@ class HmState:
                        'peak_power': self.peak_power, 'quiet_since': self.quiet_since,
                        'droop_since': self.droop_since,
                        'noload_alerted': self.noload_alerted,
-                       'last_end_id': self.last_end_id},
+                       'last_end_id': self.last_end_id,
+                       'last_soc': self.last_soc},
                       open(self.path, 'w', encoding='utf-8'), ensure_ascii=False)
         except Exception:
             pass
@@ -240,6 +243,19 @@ def short_money_hint(s: dict) -> str | None:
                 f'{_where(s)} 扣了 {_money(money)}，电量 {energy:.3f} 度\n'
                 f'建议先在 App 里确认这笔怎么算的。')
     return None
+
+
+def milestone_text(s: dict, soc: float, mark: float, args) -> str:
+    """跨过一个 SOC 里程碑时推的短消息"""
+    bits = [f'【充电桩·荟铭】已充到 {mark:g}%', _where(s)]
+    bits.append(f'功率 {s.get("power", 0):.0f}W · {s.get("energy", 0):.3f} 度 · '
+                f'{_dur(s.get("elapsed"))}')
+    if args.soc_target > mark:
+        left = args.soc_target - soc
+        bits.append(f'当前约 {soc:.0f}%，距 {args.soc_target:g}% 还差 {left:.0f}%')
+    else:
+        bits.append(f'当前约 {soc:.0f}%，已到目标 {args.soc_target:g}%')
+    return '\n'.join(bits)
 
 
 def noload_text(s: dict) -> str:
@@ -690,6 +706,8 @@ def cmd_watch(args, cfg: dict) -> int:
     print(f'降压   : 功率降到峰值 {args.droop_ratio * 100:.0f}% 持续 {args.droop_hold:g} 分钟就结束'
           + ('' if args.droop_ratio > 0 else '（已关闭）'))
     print(f'时长   : 购买时长剩 {args.stop_before_end:g} 秒就收尾（吃满但不超时）')
+    print(f'通知   : SOC 里程碑 {args.soc_milestones or "(关闭)"}'
+          + (f'，另每 {args.progress_min} 分钟一条进度' if args.progress_min else ''))
     print(f'推送   : {"钉钉" if (args.dingtalk or cfg.get("dingtalk_webhook")) else "未配置"}')
     print(f'CSV    : {os.path.abspath(args.csv)}')
 
@@ -734,7 +752,19 @@ def cmd_watch(args, cfg: dict) -> int:
                         print('   -> 计费了但没充上（功率 0W）')
                         push(cfg, noload_text(s), args)
 
-                # 进度
+                # SOC 里程碑：只在「跨过」时推，重启也不会补推历史节点
+                _soc, _ = soc_estimate(s, st, args)
+                if _soc is not None and args.soc_milestones:
+                    marks = [float(x) for x in str(args.soc_milestones).split(',')
+                             if x.strip()]
+                    if st.last_soc is not None:
+                        for m in sorted(marks):
+                            if st.last_soc < m <= _soc:
+                                print(f'   -> 里程碑 {m:g}%（{st.last_soc:.0f}% → {_soc:.0f}%）')
+                                push(cfg, milestone_text(s, _soc, m, args), args)
+                    st.last_soc = _soc
+
+                # 时间进度（默认关闭，留着给不想按 SOC 推的场景）
                 if args.progress_min and now - last_progress >= args.progress_min * 60:
                     last_progress = now
                     push(cfg, progress_text(s), args)
@@ -814,7 +844,10 @@ def main() -> int:
     ap.add_argument('--interval', type=int, default=300, help='空闲轮询（秒）')
     ap.add_argument('--interval-active', type=int, default=60, help='充电中轮询（秒）')
     ap.add_argument('--heartbeat', type=int, default=30, help='每 N 分钟一行心跳（0=关）')
-    ap.add_argument('--progress-min', type=int, default=30, help='每 N 分钟推一条进度（0=不推）')
+    ap.add_argument('--progress-min', type=int, default=0,
+                    help='每 N 分钟推一条进度（0=不推，默认靠 SOC 里程碑）')
+    ap.add_argument('--soc-milestones', default='50,70,90',
+                    help='SOC 每跨过一个值就推一条，逗号分隔（空=关闭）')
     ap.add_argument('--noload-after', type=int, default=180, help='开始 N 秒后功率仍 0W 就告警')
     ap.add_argument('--load-watts', type=float, default=20, help='有载判定：≥N 瓦算在充')
     ap.add_argument('--idle-watts', type=float, default=8, help='空载判定：≤N 瓦算没充')
