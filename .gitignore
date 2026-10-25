@@ -31,3 +31,6 @@ __pycache__/
 pile.json
 pile.csv
 .pile_state.json
+huiming.json
+huiming.csv
+.huiming_state.json

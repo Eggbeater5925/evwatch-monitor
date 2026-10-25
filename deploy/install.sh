@@ -8,6 +8,7 @@
 #   bash deploy/install.sh --tower --dry-run        同上，但只判定不停（先观察一单）
 #   bash deploy/install.sh --tower --start          只加载已生成的配置（注册/启动服务）
 #   bash deploy/install.sh --pile                   安装「麦希充充电桩功率监控」服务（独立进程）
+#   bash deploy/install.sh --huiming                安装「荟铭充电桩监听 + 充满自动停」服务（独立进程）
 #   bash deploy/install.sh --status                 看状态（是否在跑 / 是否开了续期）
 #   bash deploy/install.sh --fg                     前台跑，Ctrl+C 停（带 caffeinate 防睡眠）
 #   bash deploy/install.sh --uninstall              停止并移除
@@ -18,14 +19,14 @@
 #   --code-cmd CMD    用命令取码（邮件/Bark/机器人等）
 #   --mobile MOBILE   等同于 --relogin
 #
-# 三个服务是分开的（com.xiaoha.battery / .tower / .pile），互不影响：
+# 四个服务是分开的（com.xiaoha.battery / .tower / .pile / .huiming），互不影响：
 #   电量监控挂了不影响铁塔结束，铁塔 token 过期也不影响电量推送，充电桩同理。
 #
 # 注意：需要在「终端」里执行（某些受沙箱限制的环境里 launchctl bootstrap 会报 EIO）
 
 set -uo pipefail
 
-TARGET="battery"        # battery | tower | pile（--tower / --pile 切换）
+TARGET="battery"        # battery | tower | pile | huiming（--tower / --pile / --huiming 切换）
 DRY_RUN=""              # tower 专用：只判定不停
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 UID_NUM="$(id -u)"
@@ -88,6 +89,7 @@ while [ $# -gt 0 ]; do
     --fg)        MODE=fg;        shift ;;
     --tower)     TARGET=tower;   shift ;;
     --pile)      TARGET=pile;    shift ;;
+    --huiming)   TARGET=huiming; shift ;;
     --dry-run)   DRY_RUN="--dry-run"; shift ;;
     --print-args) MODE=print-args; shift ;;
     --relogin|--mobile) RELOGIN_MOBILE="$2"; shift 2 ;;
@@ -112,6 +114,9 @@ case "$TARGET" in
   pile)  LABEL="com.xiaoha.pile"
          LOG_FILE="$DIR/logs/pile.log"
          ERR_FILE="$DIR/logs/pile.err.log" ;;
+  huiming) LABEL="com.xiaoha.huiming"
+         LOG_FILE="$DIR/logs/huiming.log"
+         ERR_FILE="$DIR/logs/huiming.err.log" ;;
   *)     LABEL="com.xiaoha.battery"
          LOG_FILE="$DIR/logs/watch.log"
          ERR_FILE="$DIR/logs/watch.err.log" ;;
@@ -163,6 +168,13 @@ elif [ "$TARGET" = pile ]; then
         --config "$DIR/pile.json"
         --csv "$DIR/pile.csv"
         --state "$DIR/.pile_state.json"
+        --interval 300 --interval-active 60)
+elif [ "$TARGET" = huiming ]; then
+  # 荟铭：监听 + 功率判满 + closeCharge 自动结束；token 是 UUID，settoken 后需重启
+  ARGS=("$DIR/xiaoha/huiming_watch.py" watch
+        --config "$DIR/huiming.json"
+        --csv "$DIR/huiming.csv"
+        --state "$DIR/.huiming_state.json"
         --interval 300 --interval-active 60)
 else
   ARGS=("$DIR/xiaoha/battery_watch.py" watch
@@ -239,6 +251,12 @@ case "$MODE" in
           src_desc="无"
         fi
         echo "手机号：${local_mobile:-（空）}（来源：${src_desc}）"
+      elif [ "$TARGET" = huiming ]; then
+        echo "自动续期：无（token 是 UUID，没有 exp；失效后重新抓包 settoken，需重启服务）"
+        if [ -f "$DIR/huiming.json" ]; then
+          echo "token   ：$("$PY" -c 'import json,sys
+d=json.load(open(sys.argv[1])); print("obtained_at=" + str(d.get("obtained_at")))' "$DIR/huiming.json" 2>/dev/null || echo '?')"
+        fi
       elif [ "$TARGET" = pile ]; then
         echo "自动续期：无（token 是 7 天 JWT；抓包后跑 pile_watch.py settoken 手动续，进程会热加载）"
         if [ -f "$DIR/pile.json" ]; then
@@ -318,6 +336,10 @@ if [ -n "$RELOGIN_MOBILE" ]; then
 else
   if [ "$TARGET" = tower ]; then
     echo "自动续期：用 session 里的 phone/open_id（303 时自动发码；取不到码只告警）"
+  elif [ "$TARGET" = huiming ]; then
+    echo "自动续期：无。token 是 UUID：抓包后跑"
+    echo "  $PY $DIR/xiaoha/huiming_watch.py settoken \"<token>\""
+    echo "  写 huiming.json；这个进程不会热加载，改完重启服务。"
   elif [ "$TARGET" = pile ]; then
     echo "自动续期：无。token 是 7 天 JWT：抓包后跑"
     echo "  $PY $DIR/xiaoha/pile_watch.py settoken \"<token>\""

@@ -4,9 +4,10 @@
 
 > 用 Python 轮询哈啰「小哈智电」换电电池的电量/充电状态，变化时推送到钉钉。
 > 附带完整协议分析：加密方式、签名算法、接口字段、充电状态机。
-> 另附两个独立工具：**铁塔充电桩「电池停了就掐掉桩」**（见下文），以及
+> 另附三个独立工具：**铁塔充电桩「电池停了就掐掉桩」**（见下文）、
 > **麦希充充电桩功率监控**（`pile_watch.py`）—— 盯「这一单到底有没有在充」，
-> 计费了但功率为 0 会立刻告警。详见 [麦希充-接口分析.md](麦希充-接口分析.md)。
+> 计费了但功率为 0 会立刻告警；以及 **荟铭充电桩监听 + 充满自动停**（`huiming_watch.py`）。
+> 详见 [麦希充-接口分析.md](麦希充-接口分析.md) 与 [荟铭-接口分析.md](荟铭-接口分析.md)。
 
 **⚠️ 请先读免责声明，再往下看。**
 
@@ -251,6 +252,36 @@ python3 xiaoha/pile_watch.py stop --confirm              # 手动远程结束（
 
 接口细节、计费模型、安全问题见 **[麦希充-接口分析.md](麦希充-接口分析.md)**。
 
+## 荟铭充电桩：监听 + 充满自动停（可选）
+
+另一个充电平台（`wx.szhuilaidian.com`，深圳市荟铭科技）。和麦希充的定位一样：
+**只监听、判满、远程结束**，不发起充电。
+
+它比麦希充多给两样东西：**实时功率**（实测 790W）和**已充电量**（0.145 度），
+所以判满主要靠功率，不用只靠时长兜底。
+
+```bash
+cp huiming.example.json huiming.json          # 填 token：profile 响应里的 data.userinfo.token
+python3 xiaoha/huiming_watch.py ping          # 验 token + 账号 + 在不在充
+python3 xiaoha/huiming_watch.py status        # 当前这一单：功率/电量/金额/时长
+python3 xiaoha/huiming_watch.py sim           # 离线演示判满，不联网
+python3 xiaoha/huiming_watch.py watch --dry-run
+python3 xiaoha/huiming_watch.py watch --interval-active 60
+```
+
+- **判满**：功率「有载 → 空载」持续 10 分钟（必须先见过 ≥20W）、到购买时长、`--max-hours` 兜底
+- **命中就调 `closeCharge`**，3 秒后复查状态；`--no-auto-stop` 退回纯监听
+- **token 是 UUID，没有 exp，也没有登录接口** —— 失效只能重新抓包：
+
+```bash
+python3 xiaoha/huiming_watch.py settoken "<profile 响应里的 data.userinfo.token>"
+bash deploy/install.sh --huiming --restart     # 这个进程不热加载，改完要重启
+```
+
+注意：这家的 `orders_money` 在充电中一直是 0.00，结束后才结算，
+所以进度推送里的金额显示 ¥0.00 是正常的。接口细节、计费模型见
+**[荟铭-接口分析.md](荟铭-接口分析.md)**。
+
 ## 技术要点
 
 | 项目 | 结论 |
@@ -300,8 +331,10 @@ xiaoha/
   selftest.py       自检：离线测试向量 +（有抓包时）真实数据校验
   pile.py           麦希充充电桩：接口封装 / 价格解析 / 结束原因字典
   pile_watch.py     充电桩主程序：功率轮询 / 「没充上电」告警 / 推送 / CSV
+  huiming.py        荟铭充电桩：接口封装（form-urlencoded，成功码 code==1）
+  huiming_watch.py  荟铭充电桩主程序：实时功率 / 电量 / 判满 / closeCharge
 deploy/
-  install.sh        launchd 安装脚本（--tower / --pile 切换目标）
+  install.sh        launchd 安装脚本（--tower / --pile / --huiming 切换目标）
 
 ```
 
