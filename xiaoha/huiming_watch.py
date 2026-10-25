@@ -518,6 +518,7 @@ def cmd_current(args, cfg: dict) -> int:
         pmin, pmax = float(t['min']), float(t['max'])
         fee = float(t['price'])
         i = int(pmax * args.safety // v)      # 该档允许的最大整数电流
+        i = min(i, int(args.max_current))     # 硬件上限（实测 BMS/充电器最大 13A）
         if i <= 0:
             continue
         power = i * v
@@ -547,7 +548,7 @@ def cmd_current(args, cfg: dict) -> int:
         # 同档位能提到多少
         for t in tiers:
             if float(t['min']) <= cur_power < float(t['max']):
-                i_max = int(float(t['max']) * args.safety // v)
+                i_max = min(int(float(t['max']) * args.safety // v), int(args.max_current))
                 if i_max > cur_i:
                     gain = (i_max * v / cur_power - 1) * 100
                     print(f'同档位: 可提到 {i_max}A = {i_max * v:.0f}W，'
@@ -850,6 +851,8 @@ def main() -> int:
     ap.add_argument('--hours-left', type=float, default=0, help='current 用：还剩多少小时')
     ap.add_argument('--safety', type=float, default=0.98,
                     help='占档位上限的比例（默认 0.98，留 2%% 余量）')
+    ap.add_argument('--max-current', type=float, default=13,
+                    help='硬上限：电池/充电器能吃到的最大电流（实测 13A，14A 会断开）')
     ap.add_argument('--confirm', action='store_true', help='stop 用：真执行')
     args = ap.parse_args()
 
