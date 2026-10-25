@@ -520,6 +520,8 @@ def cmd_current(args, cfg: dict) -> int:
     print(f'电压  : {v:.1f}V'
           + ('（电池日志实测）' if b else '（默认，可用 --voltage 指定）')
           + f'   满电约 {v * 1.004:.1f}V')
+    print(f'电流  : 充电器 {args.min_current:g}~{args.max_current:g}A'
+          '（上限受桩 1000W 限制，14A 实测会断开）')
     if need > 0:
         print(f'还需  : {need:.3f} 度（到 {args.soc_target:g}%）')
     if hours_left > 0:
@@ -534,8 +536,8 @@ def cmd_current(args, cfg: dict) -> int:
         pmin, pmax = float(t['min']), float(t['max'])
         fee = float(t['price'])
         i = int(pmax * args.safety // v)      # 该档允许的最大整数电流
-        i = min(i, int(args.max_current))     # 硬件上限（实测 BMS/充电器最大 13A）
-        if i <= 0:
+        i = min(i, int(args.max_current))     # 桩/电池上限（实测 13A 以上会触发 1000W 保护）
+        if i < args.min_current:              # 低于充电器最低档，这一档用不了
             continue
         power = i * v
         if power < pmin:                       # 档位太窄，整数电流跳过了
@@ -885,7 +887,9 @@ def main() -> int:
     ap.add_argument('--safety', type=float, default=0.98,
                     help='占档位上限的比例（默认 0.98，留 2%% 余量）')
     ap.add_argument('--max-current', type=float, default=13,
-                    help='硬上限：电池/充电器能吃到的最大电流（实测 13A，14A 会断开）')
+                    help='可用最大电流（充电器支持 17A，但桩 1000W 限制只能到 13A）')
+    ap.add_argument('--min-current', type=float, default=2,
+                    help='充电器最低电流档（实测 2A）')
     ap.add_argument('--confirm', action='store_true', help='stop 用：真执行')
     args = ap.parse_args()
 
