@@ -63,6 +63,7 @@ import os
 import sys
 import time
 import urllib.request
+from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from xiaoha.net import describe as net_describe  # noqa: E402
@@ -229,8 +230,20 @@ class Tower:
 # ────────────────────────────── 快照归一化 ──────────────────────────────
 
 def snap_from_detail(data: dict) -> dict | None:
-    """把 charging/list 或 charging/detail 的返回压成一个扁平快照；没在充就是 None"""
-    res = (data or {}).get('resData') if isinstance(data, dict) else None
+    """把 charging/list 或 charging/detail 的返回压成一个扁平快照；没在充就是 None
+
+    ⚠️ 两个开关（在 **data 这一层**，不在 resData 里）决定「这些数能不能信」，
+    客户端自己也是看它们决定要不要渲染（siteOrder 页 `applyChargingDetail`）：
+      isReadCurrent   false → 桩没上报实时读数，current/voltage/power 只是推算值，
+                             小程序会直接隐藏「实时电压/电流/功率」三行
+      isDisplayDegree false → 桩没上报充电度数，chargingDegree 恒为 0，没有意义，
+                             小程序会隐藏「已充电量」
+    实测（2026-10-23 福田某桩）：两个都是 false，current 稳定在 5.37A（= 1180W/220V），
+    电池侧却是 66.98V×16.99A≈1.14kW —— 数值自洽，但桩侧那三个数不是实测。
+    """
+    if not isinstance(data, dict):
+        return None
+    res = data.get('resData')
     if not res:
         return None
     now_ms = res.get('currentTime') or int(time.time() * 1000)
@@ -245,12 +258,15 @@ def snap_from_detail(data: dict) -> dict | None:
         'minutes': _f(res.get('chargingTimeTotal')),   # 单位：分钟（客户端「已充时长」直接用）
         'current': _f(res.get('current')),
         'voltage': _f(res.get('voltage')),
-        'power': _f(res.get('power')),                 # 单位：W（客户端 <1000 显示 W，否则转 kW）
+        'power': _f(res.get('power')),                 # 单位：W（就是 U×I，不是独立测量值）
         'degree': _f(res.get('chargingDegree')),
         'cost': _f(res.get('costMoney')),
         'prepaid': _f(res.get('paymentMoney')),
         'chargeType': res.get('chargeType'),           # 0 = 充满自停，5 = 按时长
+        'endType': res.get('endType'),                 # None=进行中；2=接口/人工结束
         'payType': res.get('payType'),
+        'read_current': bool(data.get('isReadCurrent')),    # 桩是否上报实时读数
+        'has_degree': bool(data.get('isDisplayDegree')),    # 桩是否上报充电度数
     }
 
 
@@ -262,16 +278,28 @@ def fmt_dur(sec: float | None) -> str:
     return f'{h}小时{m}分' if h else f'{m}分钟'
 
 
+def charge_label(v) -> str:
+    """chargeStatus 的数字翻译成人话（detail 里是数字，last 里是字符串，都兼容）"""
+    if v is None:
+        return '状态未知'
+    s = str(v)
+    return {'1': '充电中', '-1': '已断电', '0': '未充电'}.get(s, f'未知({s})')
+
+
 def snap_text(s: dict) -> str:
-    bits = [f"插口 {s.get('plugNum')}", f"{s.get('current')}A / {s.get('voltage')}V"]
+    bits = [f"插口 {s.get('plugNum')}"]
+    # 桩的实测值是 power（小程序「实时功率」就是它）；current = power/220 是换算出来的，
+    # isReadCurrent=false 时客户端会把「实时电流」那一行隐藏，所以这里优先说功率。
     if s.get('power'):
-        bits.append(f"{s['power']:.0f}W")
-    if s.get('degree') is not None:
+        bits.append(f"桩 {s['power'] / 1000:.2f}kW")
+    if s.get('read_current') and s.get('current') is not None:
+        bits.append(f"{s.get('current')}A / {s.get('voltage')}V")
+    if s.get('has_degree') and s.get('degree') is not None:
         bits.append(f"{s['degree']:.2f}度")
     if s.get('chargeType') == CHARGE_TYPE_FULL:
-        bits.append('充满自停')
-    elif s.get('cost') is not None:
-        bits.append(f"¥{s['cost']:.2f}")
+        bits.append(f"充满自停（预扣 ¥{s.get('prepaid') or 0:.2f}）")
+    if s.get('cost') is not None:
+        bits.append(f"已扣 ¥{s['cost']:.2f}")
     bits.append(f"已充 {fmt_dur(s.get('elapsed'))}")
     return '，'.join(bits)
 
@@ -287,7 +315,7 @@ class StopDecider:
 
     判据（任一成立即可，都要过保温 + 连续确认）：
       A. chargeStatus 从「1 充电中」变成「0/-1」—— 电池自己说停了
-      B. SOC >= 100 且电池侧电流 |I| <= full_current 连续 N 次
+      B. SOC >= 100 且电池侧电流 |I| <= full_current 连续 N 次（默认 0.5A：满电后是浮充）
       C. 兜底：桩侧电流跌到 max(min_current, 峰值 × peak_ratio) 以下连续 N 次
 
     防误杀：
@@ -296,7 +324,7 @@ class StopDecider:
       3. confirm：连续 N 次（且电池 reportTime 有前进，同一份缓存不重复计数）
     """
 
-    def __init__(self, confirm=2, warmup_min=3, full_current=0.2, min_current=0.3,
+    def __init__(self, confirm=2, warmup_min=3, full_current=0.5, min_current=0.3,
                  peak_ratio=0.25, active_current=1.0, pile_fallback=True):
         self.confirm = confirm
         self.warmup_min = warmup_min
@@ -403,11 +431,171 @@ class StopDecider:
             and elapsed_min >= max(20, self.warmup_min * 2)
 
 
+class ValueStop:
+    """「再充一小时值不值」—— 用近 15 分钟斜率外推下一个小时的收益，不划算就提前收。
+
+    背景（2026-10-23 实盘 + 费率截图）：铁塔这个站的服务费是**按小时**收的，而且
+    **随功率档位阶梯**（0-100W 0.45 元/时 … 1000-1200W 1.00 元/时 … ≥1200W 1.20 元/时），
+    电费另按 0.69 元/度。实测 1.19kW → 服务费 1.00 + 电费 0.82 = 1.82 元/时，
+    与账单速率 1.80 元/时吻合。
+
+    于是末端的账非常难看：CV 段功率掉到 600W 时，一小时只充进几个点，却仍要付
+    ~1.06 元（0.5 元/%）；而中段只要 0.05 元/%。这就是「剩下的没啥价值」。
+
+    判据（都要成立）：
+      1. SOC >= min_soc（默认 95，低于它绝不停）
+      2. 今后 lookahead 分钟内预计涨幅 < min_gain（默认 2 个点）
+         或 每 1% 的成本 > max_per_pct（默认 0.15 元/%，中段的 3 倍）
+      3. 已充 >= min_minutes（默认 30），避免刚上桩误判
+      另外：若这段时间内能充满，不拦，让判据 ① 正常收尾。
+    """
+
+    def __init__(self, min_soc=95.0, min_gain=2.0, max_per_pct=0.15,
+                 lookahead_min=60.0, confirm=2, min_minutes=30.0, window_min=15.0,
+                 block_unit=0, pre_stop=5.0):
+        self.min_soc = min_soc
+        self.min_gain = min_gain
+        self.max_per_pct = max_per_pct
+        self.lookahead = lookahead_min if lookahead_min and lookahead_min > 0 else 60.0
+        self.confirm = confirm
+        self.min_minutes = min_minutes
+        self.window_min = window_min
+        self.block_unit = int(block_unit or 0)   # 0=自动识别；30/60=人工指定整段计费
+        self.pre_stop = pre_stop                 # 离边界还剩几分钟时才决定要不要跨
+        self.reset(None)
+
+    def reset(self, order=None):
+        self.order = order
+        self.hist = deque()          # (已充分钟, SOC, 已扣金额)
+        self.streak = 0
+        self.last_info = None
+        # 计费形态识别：整段计费的桩 cost 会「长时间不动、边界一次性跳一整段」
+        self.jumps = []              # [(已充分钟, 增量)]
+        self.last_cost = None
+        self.unit = self.block_unit  # 0 = 还没识别（按实时计费处理）
+        self.block_cost = None
+
+    def _rate(self):
+        """窗口内 (SOC %/min, 金额 元/min, 覆盖分钟)；样本不足返回 None"""
+        if len(self.hist) < 2:
+            return None
+        t0, s0, c0 = self.hist[0]
+        t1, s1, c1 = self.hist[-1]
+        span = t1 - t0
+        if span < 5:
+            return None
+        return (s1 - s0) / span, (c1 - c0) / span, span
+
+    def _detect_block(self):
+        """从 cost 的跳变间隔认出「整段计费」：30 或 60 分钟跳一次、金额相近。
+
+        实时计费的桩每 2~5 分钟就跳一小笔，间隔绝不会落在 30/60 附近，所以不会误判。
+        """
+        if self.block_unit or len(self.jumps) < 2:
+            return
+        (t1, d1), (t2, d2) = self.jumps[-2], self.jumps[-1]
+        gap = t2 - t1
+        for u in (30, 60):
+            if abs(gap - u) <= 3 and d1 > 0 and abs(d1 - d2) <= max(0.25, 0.25 * d1):
+                self.unit = u
+                self.block_cost = round((d1 + d2) / 2, 2)
+                return
+
+    def feed(self, snap: dict, batt: dict | None = None) -> dict | None:
+        if snap.get('orderNum') != self.order:
+            self.reset(snap.get('orderNum'))
+        if not batt or batt.get('soc') is None:
+            return None
+        soc = float(batt['soc'])
+        mins = (snap.get('elapsed') or 0) / 60.0
+        cost = float(snap.get('cost') or 0)
+        if self.last_cost is not None and cost > self.last_cost + 0.005:
+            self.jumps.append((mins, round(cost - self.last_cost, 2)))
+            self._detect_block()
+        self.last_cost = cost
+
+        self.hist.append((mins, soc, cost))
+        while self.hist and mins - self.hist[0][0] > self.window_min:
+            self.hist.popleft()
+
+        r = self._rate()
+        if mins < self.min_minutes or not r:
+            return None
+        soc_rate, cost_rate, span = r
+
+        # 到 100% 还要多久（SOC 在满电附近会跳变，外推必须用它截断，否则会算出 +40% 这种鬼话）
+        need = ((100.0 - soc) / soc_rate) if soc_rate > 0.01 else None
+
+        if self.unit:
+            # 整段计费：段内已经付过钱，继续充是「免费」的；只有临近边界才值得算跨段账
+            left = self.unit - (mins % self.unit)
+            if need is not None and need <= left:
+                # 本段内就能充满，继续（这段钱已经花了）
+                self.streak = 0
+                self.last_info = {'soc': soc, 'gain': round(100 - soc, 2), 'spend': 0.0,
+                                  'per_pct': 0.0, 'soc_rate': round(soc_rate, 3),
+                                  'window': round(span, 1), 'lookahead': round(left, 1),
+                                  'mode': 'block', 'unit': self.unit,
+                                  'left': round(left, 1)}
+                return None
+            gain = 100.0 - soc
+            spend = self.block_cost if self.block_cost is not None \
+                else max(0.0, cost_rate) * self.unit
+            window = left
+        else:
+            left = None
+            window = min(self.lookahead, need) if need is not None else self.lookahead
+            gain = max(0.0, soc_rate) * window
+            spend = max(0.0, cost_rate) * window
+
+        per_pct = (spend / gain) if gain > 0.05 else None
+        info = {'soc': soc, 'gain': round(gain, 2), 'spend': round(spend, 2),
+                'per_pct': (round(per_pct, 3) if per_pct is not None else None),
+                'soc_rate': round(soc_rate, 3), 'window': round(span, 1),
+                'lookahead': window, 'mode': ('block' if self.unit else 'live'),
+                'unit': self.unit, 'left': (round(left, 1) if left is not None else None)}
+        self.last_info = info
+
+        if soc >= 100:
+            self.streak = 0
+            return None
+        # 整段计费且离边界还远：段内继续充不额外花钱，先不动
+        if self.unit and left > self.pre_stop:
+            self.streak = 0
+            return None
+        if soc < self.min_soc:
+            self.streak = 0
+            return None
+        bad = gain < self.min_gain or (per_pct is not None and per_pct > self.max_per_pct)
+        if not bad:
+            self.streak = 0
+            return None
+
+        self.streak += 1
+        if self.streak < self.confirm:
+            return None
+
+        if self.unit:
+            head = (f'离 {self.unit} 分钟计费点还剩 {left:.0f} 分钟，跨过去要再付约 ¥{spend:.2f}，'
+                    f'但按近 {span:.0f} 分钟的速度这一段只能再充 {gain:.1f}%')
+        else:
+            head = (f'按近 {span:.0f} 分钟的速度，剩下的 {gain:.1f}% 还要 {window:.0f} 分钟'
+                    f'（约 ¥{spend:.2f}')
+        if per_pct is not None:
+            head += f'，{per_pct:.2f} 元/%'
+        if not self.unit:
+            head += '）'
+        return dict(info, source='价值判停',
+                    reason=head + f'；当前已经 {soc:.0f}%，不值')
+
+
 def full_text(snap: dict, verdict: dict) -> str:
-    tail = ''
-    if snap.get('degree') is not None:
-        tail = (f"，本次充入 {snap['degree']:.2f} 度 / ¥{snap.get('cost') or 0:.2f}"
-                f" / {fmt_dur(snap.get('elapsed'))}")
+    bits = []
+    if snap.get('has_degree') and snap.get('degree'):
+        bits.append(f"充入 {snap['degree']:.2f} 度")
+    bits.append(f"¥{(snap.get('cost') or 0):.2f}")
+    bits.append(fmt_dur(snap.get('elapsed')))
+    tail = f"，本次 {' / '.join(bits)}" if bits else ''
     soc = verdict.get('soc')
     head = (f"【电池已停止充电·主动结束桩】{snap.get('station')} 插口 {snap.get('plugNum')}"
             + (f"，SOC {soc}%" if soc is not None else ''))
@@ -618,7 +806,11 @@ def cmd_start(tower: Tower, session: dict, args) -> int:
 
 
 def _confirm_ended(tower: Tower, snap: dict, tries: int = 4, gap: float = 2.5) -> bool:
-    """停完之后确认真的停了（charging/list 里不再是这一单）"""
+    """停完之后确认真的停了。
+
+    两种「已结束」都算成功：① charging/list 里不再是这一单；② 还是这一单但
+    `endType` 已经有值（2 = 接口/人工结束）—— 桩侧结算有延迟，别因此误报「仍在充电」。
+    """
     for _ in range(tries):
         time.sleep(gap)
         try:
@@ -626,6 +818,8 @@ def _confirm_ended(tower: Tower, snap: dict, tries: int = 4, gap: float = 2.5) -
         except TowerError:
             return False
         if not now or now.get('orderNum') != snap.get('orderNum'):
+            return True
+        if now.get('endType') is not None:
             return True
     return False
 
@@ -687,14 +881,21 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
                       full_current=args.full_current, min_current=args.min_current,
                       peak_ratio=args.peak_ratio, active_current=args.active_current,
                       pile_fallback=not args.pile_only)
+    vs = (ValueStop(min_soc=args.min_soc, min_gain=args.min_gain,
+                    max_per_pct=args.max_per_pct, lookahead_min=args.lookahead_min,
+                    confirm=args.smart_confirm, min_minutes=args.smart_min_minutes,
+                    block_unit=args.billing_unit, pre_stop=args.pre_stop)
+          if args.smart_stop else None)
     state = load_state(args.state)
     ended = set(state.get('ended') or [])
+    announced = state.get('announced')          # 上次已推送过「开始充电」的单号
     cur_order = None
     batt, batt_at = None, 0.0
     last_batt_key = None
     warned = False
     verdict_logged = set()
     last_line = None
+    last_val_key = None
     last_relogin = 0.0
     tok_checked = 0.0
     bad_tok = None
@@ -716,6 +917,13 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
               f"或 SOC 100% 且电池电流≤{args.full_current}A")
         print(f"         桩侧仅作兜底（--pile-only 可关掉电池端 / --no-pile-fallback 可关掉兜底）")
     print(f"保温   : 开充后 {args.warmup_min} 分钟内不判；必须先见到「充电中」")
+    if vs:
+        unit = args.billing_unit
+        mode = (f'整段 {unit:g} 分钟' if unit else '自动识别（实时计费 / 30 / 60 分钟整段）')
+        print(f"止损   : 价值判停开 —— SOC≥{args.min_soc:g}% 后不划算就停；"
+              f"计费形态 {mode}，临近边界 {args.pre_stop:g} 分钟内才判跨段")
+    else:
+        print("止损   : 关闭（价值判停被 --no-smart-stop 关掉了）")
     print(f"动作   : {'仅判定（dry-run）' if args.dry_run else '真实调用 endCharge'}；"
           f"开门 {'开' if not args.no_open_door else '关'}")
     print(f"轮询   : 桩 {args.interval}s / 电池 {args.battery_interval}s / 空闲 {args.idle_interval}s")
@@ -775,22 +983,40 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
                                   f'（到时自停、充满自停或人工结束，不是本程序触发的）', args)
                     cur_order = None
                     det.reset()
+                    if vs:
+                        vs.reset()
                 time.sleep(args.idle_interval)
                 continue
 
             if snap['orderNum'] != cur_order:
                 cur_order = snap['orderNum']
                 det.reset(cur_order)
+                if vs:
+                    vs.reset(cur_order)
                 warned = False
                 if cur_order in ended:
                     # 已经结束过的单还在返回（结算/上报有延迟）：别再重复结束、也别再推「开始充电」
                     print(f"{time.strftime('%H:%M:%S')}  {cur_order} 已结束过，等桩侧结算完成…")
                     time.sleep(args.idle_interval)
                     continue
-                mode = ('充满自停（桩自己判，通常偏晚）' if snap.get('chargeType') == CHARGE_TYPE_FULL
+                mode = (f"充满自停（预扣 ¥{snap.get('prepaid') or 0:.2f}，桩自己判通常偏晚）"
+                        if snap.get('chargeType') == CHARGE_TYPE_FULL
                         else f"按时长（预扣 ¥{snap.get('prepaid') or 0:.2f}）")
                 print(f"{time.strftime('%H:%M:%S')}  发现充电 {snap['station']} {snap_text(snap)} · {mode}")
-                push(session, f"【电池开始充电·铁塔】{snap['station']} 插口 {snap['plugNum']}，{mode}", args)
+                if not snap.get('read_current'):
+                    print('   桩只上报功率（isReadCurrent=false）：电流是 power/220 的换算值，'
+                          '小程序也会隐藏「实时电流」那行；判停仍以电池端为准')
+                if not snap.get('has_degree'):
+                    print('   桩未上报充电度数（isDisplayDegree=false）：度数恒 0，'
+                          '结算以桩侧账单为准')
+                if cur_order == announced:
+                    # 服务重启过：这一单的「开始充电」早就推过了，别重复打扰
+                    print('   （本单的开始推送已发过，重启后不重复推）')
+                else:
+                    push(session, f"【电池开始充电·铁塔】{snap['station']} 插口 {snap['plugNum']}，{mode}", args)
+                    announced = cur_order
+                    state['announced'] = announced
+                    save_state(args.state, state)
 
             # 电池端（哈啰 BMS）：真正的判据来源
             if not args.pile_only and time.time() - batt_at >= args.battery_interval:
@@ -809,21 +1035,50 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
                             print(f"{time.strftime('%H:%M:%S')}  · 哈啰电池状态恢复读取")
                         last_batt_key = key
                         print(f"{time.strftime('%H:%M:%S')}  · 电池 SOC {batt.get('soc')}% / "
-                              f"chargeStatus {batt.get('status')} / 电流 {batt.get('current')}A"
+                              f"{charge_label(batt.get('status'))}（chargeStatus={batt.get('status')}）"
+                              f" / 电流 {batt.get('current')}A"
                               + (f"（报告 {int(age // 60)} 分钟前）" if age else ''))
 
             verdict = None if snap['orderNum'] in ended else det.feed(snap, batt)
+            # 价值判据：始终喂样本（保持滑动窗口），只有电池判据没结论时才采纳
+            vstop = vs.feed(snap, batt) if vs else None
+            if verdict is None and vstop is not None:
+                verdict = vstop
+            if vs and vs.last_info:
+                info = vs.last_info
+                key = (info['mode'], int(info['gain']), int((info.get('left') or 0) // 5))
+                if key != last_val_key:
+                    last_val_key = key
+                    per = (f"，{info['per_pct']:.2f} 元/%"
+                           if info.get('per_pct') is not None else '')
+                    if info['mode'] == 'block':
+                        print(f"{time.strftime('%H:%M:%S')}  · 估值：整段计费（{info['unit']}分钟），"
+                              f"离边界 {info['left']:.0f} 分钟；跨段约 ¥{info['spend']:.2f}"
+                              f" 换 +{info['gain']:.1f}%{per}（SOC {info['soc']:.0f}%）")
+                    else:
+                        print(f"{time.strftime('%H:%M:%S')}  · 估值：接下来 {info['lookahead']:.0f} 分钟"
+                              f"预计 +{info['gain']:.1f}%（约 ¥{info['spend']:.2f}{per}，"
+                              f"SOC {info['soc']:.0f}%）")
             w.writerow([int(time.time()), snap['orderNum'], snap['plugNum'], snap.get('current'),
-                        snap.get('voltage'), snap.get('degree'), snap.get('cost'),
+                        snap.get('voltage'),
+                        snap.get('degree') if snap.get('has_degree') else '',   # 桩不上报就留空
+                        snap.get('cost'),
                         int(snap.get('elapsed') or 0),
                         (batt or {}).get('soc'), (batt or {}).get('status'),
                         (batt or {}).get('current'), (verdict or {}).get('reason', '')])
             fh.flush()
 
-            line = (f"{snap.get('current')}A/{snap.get('voltage')}V "
-                    f"{(snap.get('degree') or 0):.2f}度 ¥{(snap.get('cost') or 0):.2f} "
+            # 桩只上报功率、不直接上报电流时（isReadCurrent=false），别把换算值当实测
+            if snap.get('power'):
+                head = f"桩 {snap['power'] / 1000:.2f}kW"
+            elif snap.get('read_current'):
+                head = f"{snap.get('current')}A/{snap.get('voltage')}V"
+            else:
+                head = '桩无读数'
+            deg = f"{(snap.get('degree') or 0):.2f}度 " if snap.get('has_degree') else ''
+            line = (f"{head} {deg}¥{(snap.get('cost') or 0):.2f} "
                     f"{fmt_dur(snap.get('elapsed'))}"
-                    + (f" | 电池 {batt.get('soc')}%/{batt.get('status')}" if batt else ''))
+                    + (f" | 电池 {batt.get('soc')}%（{charge_label(batt.get('status'))}）" if batt else ''))
             if line != last_line:
                 print(f"{time.strftime('%H:%M:%S')}  {line}")
                 last_line = line
@@ -862,6 +1117,8 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
                 save_state(args.state, state)
                 cur_order = None
                 det.reset()
+                if vs:
+                    vs.reset()
                 time.sleep(args.idle_interval)
                 continue
 
@@ -925,7 +1182,8 @@ def cmd_sim(args) -> int:
             ts += 60
         pile = {'orderNum': 'DEMO', 'plugNum': 'HBLF00000000', 'station': '演示站点',
                 'elapsed': mins * 60.0, 'current': pcur, 'voltage': 220.0,
-                'degree': round(mins * 0.05, 2), 'cost': round(mins * 0.02, 2), 'prepaid': 1.0}
+                'degree': round(mins * 0.05, 2), 'cost': round(mins * 0.02, 2), 'prepaid': 1.0,
+                'read_current': True, 'has_degree': True}
         batt = {'soc': soc, 'status': st, 'current': bcur, 'batt_ts': ts, 'age': 60}
         v = det.feed(pile, batt)
         mark = ''
@@ -961,19 +1219,37 @@ def main() -> int:
     ap.add_argument('--battery-interval', type=int, default=60, help='多久读一次电池状态（秒）')
     ap.add_argument('--interval', type=int, default=60, help='桩侧轮询间隔（秒）')
     ap.add_argument('--idle-interval', type=int, default=120, help='空闲时的轮询间隔（秒）')
-    ap.add_argument('--full-current', type=float, default=0.2,
-                    help='电池电流低于这个值算「已停充」（A）')
+    ap.add_argument('--full-current', type=float, default=0.5,
+                    help='SOC 100%% 时电池电流低于这个值算「已停充」（A，默认 0.5=浮充）')
     ap.add_argument('--min-current', type=float, default=0.3, help='桩侧兜底：低于这个算没在充（A）')
     ap.add_argument('--active-current', type=float, default=1.0,
                     help='桩侧兜底：必须先见到这个电流（A）')
     ap.add_argument('--confirm', type=int, default=2, help='连续多少次才认定「电池停了」')
     ap.add_argument('--warmup-min', type=float, default=3, help='开充后多久内不判（分钟）')
     ap.add_argument('--peak-ratio', type=float, default=0.25, help='桩侧兜底：跌到峰值的多少算满')
+    # —— 价值判停：再占一段不划算就提前收 ——
+    ap.add_argument('--no-smart-stop', dest='smart_stop', action='store_false',
+                    help='关掉「价值判停」（默认开：SOC 够高且接下来一小时不划算就提前结束）')
+    ap.add_argument('--min-soc', type=float, default=95.0,
+                    help='价值判停的 SOC 下限，低于此值绝不提前停（默认 95）')
+    ap.add_argument('--min-gain', type=float, default=2.0,
+                    help='本段剩余时间内预计涨幅低于这个点数就不值得再占一段（默认 2）')
+    ap.add_argument('--billing-unit', type=int, default=0,
+                    help='计费整段长度：30 / 60；0=自动识别（默认）。识别不到按实时计费处理')
+    ap.add_argument('--pre-stop', type=float, default=5.0,
+                    help='整段计费时，离边界还剩几分钟内才判「要不要跨段」（默认 5）')
+    ap.add_argument('--lookahead-min', type=float, default=60.0,
+                    help='往后看多久来估值（分钟，默认 60 = 按小时计费的一个单元）')
+    ap.add_argument('--max-per-pct', type=float, default=0.15,
+                    help='每 1%% SOC 花超过这个钱就不值（元/%%，默认 0.15，中段约 0.05）')
+    ap.add_argument('--smart-confirm', type=int, default=2, help='价值判停连续几次成立才停（默认 2）')
+    ap.add_argument('--smart-min-minutes', type=float, default=30.0,
+                    help='至少充多少分钟才允许价值判停（默认 30）')
     ap.add_argument('--no-open-door', action='store_true', help='结束时不开仓门')
     ap.add_argument('--no-verify', dest='verify', action='store_false', help='结束后不复查')
     ap.add_argument('--dry-run', action='store_true', help='只判定，不真的结束')
     ap.add_argument('--order', help='stop 时指定订单号（防止停错单）')
-    ap.add_argument('--plug', help='start 时必填：插口号（扫码可见，形如 HBLF2000xxxx）')
+    ap.add_argument('--plug', help='start 时必填：插口号（扫码可见，形如 HBLF2000xxxx / DTMFxxxxxxx）')
     ap.add_argument('--full', action='store_true',
                     help='start 用客户端原生的「充满自停」（chargeType=0）；'
                          '注意桩判得很晚、会多吃服务费，通常不如让 watch 盯电池端')
