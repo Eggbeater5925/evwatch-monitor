@@ -37,6 +37,19 @@ from xiaoha.notify import push as push_any  # noqa: E402
 CSV_HEADER = ['ts', 'orderId', 'active', 'status', 'power', 'energy',
               'money', 'elapsed', 'socket']
 
+# 服务费档位（抓包实测；正常情况下从订单的 elec_price.power 取）
+DEFAULT_TIERS = [
+    {'min': '0', 'max': '130', 'price': '0.45'},
+    {'min': '130', 'max': '200', 'price': '0.5'},
+    {'min': '200', 'max': '300', 'price': '0.55'},
+    {'min': '300', 'max': '400', 'price': '0.65'},
+    {'min': '400', 'max': '500', 'price': '0.75'},
+    {'min': '500', 'max': '600', 'price': '0.85'},
+    {'min': '600', 'max': '800', 'price': '1.2'},
+    {'min': '800', 'max': '1000', 'price': '1.5'},
+]
+ELEC_FEE = 0.69
+
 
 # ────────────────────────── 配置与状态
 
@@ -451,6 +464,108 @@ def cmd_sim(args) -> int:
     return 0
 
 
+def cmd_current(args, cfg: dict) -> int:
+    """按服务费档位算「最划算的电流」。
+
+    核心：服务费按功率分档、按度收。**同一档位内电流越大，单价不变、充得越快**，
+    所以每个档位都有一个「不超上限的最大整数电流」。
+
+    不同档位之间是「每度贵多少 vs 快多少」的权衡，用 --hours-left 筛掉来不及的。
+    """
+    # 1) 档位表：优先用当前订单的，拿不到用内置
+    tiers = None
+    try:
+        snap = hm.snapshot(cfg['token'], order_id_of(args, cfg))
+    except Exception:
+        snap = {}
+    if snap.get('elecPrice'):
+        tiers = snap['elecPrice'].get('power')
+        ELEC = float(snap['elecPrice'].get('elec_fee') or ELEC_FEE)
+    else:
+        ELEC = ELEC_FEE
+    if not tiers:
+        tiers = DEFAULT_TIERS
+
+    # 2) 电压：命令行 > 电池日志 > 60V 系统满电 67.2
+    b = battery_state(args)
+    v = float(args.voltage or (b['volt'] if b else 0) or 67.2)
+
+    # 3) 需要充多少度 / 还剩多少时间
+    need = float(args.need_kwh or 0)
+    hours_left = float(args.hours_left or 0)
+    if (need <= 0 or hours_left <= 0) and snap and not snap.get('idle'):
+        energy = float(snap.get('energy') or 0)
+        soc = b['soc'] if b else None
+        if not need and soc is not None and args.capacity_kwh > 0:
+            need = max(0.0, (args.soc_target - soc) / 100 * args.capacity_kwh)
+        if not hours_left and snap.get('hour') and snap.get('elapsed') is not None:
+            hours_left = max(0.0, float(snap['hour']) * 3600 - float(snap['elapsed'])) / 3600
+
+    print(f'电压  : {v:.1f}V'
+          + ('（电池日志实测）' if b else '（默认，可用 --voltage 指定）')
+          + f'   满电约 {v * 1.004:.1f}V')
+    if need > 0:
+        print(f'还需  : {need:.3f} 度（到 {args.soc_target:g}%）')
+    if hours_left > 0:
+        print(f'剩余  : {hours_left:.2f} 小时（购买时长内）')
+    print()
+    print(f'{"档位":<12}{"服务费":>7}{"该档最大":>9}{"功率":>8}{"每度成本":>9}'
+          f'{"充满需时":>9}  {"来得及":<6}')
+    print('-' * 68)
+
+    best_fit = None          # 来得及的档位里，每度最便宜的
+    for t in tiers:
+        pmin, pmax = float(t['min']), float(t['max'])
+        fee = float(t['price'])
+        i = int(pmax * args.safety // v)      # 该档允许的最大整数电流
+        if i <= 0:
+            continue
+        power = i * v
+        if power < pmin:                       # 档位太窄，整数电流跳过了
+            continue
+        per_kwh = ELEC + fee
+        hours = (need / (power / 1000.0)) if need > 0 and power > 0 else None
+        fit = '' if (hours is None or hours_left <= 0) else ('✓' if hours <= hours_left else '✗')
+        hs = f'{hours:.2f}h' if hours else '-'
+        print(f'{pmin:>4.0f}-{pmax:<6.0f}{fee:>7.2f}{i:>8}A{power:>7.0f}W'
+              f'{per_kwh:>9.2f}{hs:>9}  {fit:<6}')
+        if hours is not None and hours_left > 0 and hours <= hours_left:
+            if best_fit is None or per_kwh < best_fit[0]:
+                best_fit = (per_kwh, i, power, fee, hours)
+
+    print()
+    # 4) 当前电流落在哪一档
+    cur_i = args.current or 0
+    if not cur_i and b:
+        cur_i = b['current']
+    if cur_i:
+        cur_power = cur_i * v
+        cur_fee = next((float(t['price']) for t in tiers
+                        if float(t['min']) <= cur_power < float(t['max'])), None)
+        print(f'当前  : {cur_i:.0f}A ≈ {cur_power:.0f}W'
+              + (f'，服务费 {cur_fee:.2f} 元/度' if cur_fee is not None else ''))
+        # 同档位能提到多少
+        for t in tiers:
+            if float(t['min']) <= cur_power < float(t['max']):
+                i_max = int(float(t['max']) * args.safety // v)
+                if i_max > cur_i:
+                    gain = (i_max * v / cur_power - 1) * 100
+                    print(f'同档位: 可提到 {i_max}A = {i_max * v:.0f}W，'
+                          f'单价不变，充满快 {gain:.0f}%')
+                break
+
+    if best_fit:
+        per_kwh, i, power, fee, hours = best_fit
+        print(f'\n最省且来得及：{i}A = {power:.0f}W，服务费 {fee:.2f}，'
+              f'每度 {per_kwh:.2f} 元，约 {hours:.2f} 小时')
+    elif need > 0 and hours_left > 0:
+        print('\n⚠️ 所有档位都来不及 —— 要么延长购买时长，要么接受充不到目标')
+
+    print('\n注：功率按实测电压算。若充电桩是按「标称电压」算功率（比如按 72V），'
+          '\n    同样的电流会算出更大功率，可能触发 1000W 保护 —— 第一次调高时盯着点。')
+    return 0
+
+
 def cmd_ping(args, cfg: dict) -> int:
     token = cfg.get('token')
     print(f'token: {token_desc(cfg)}')
@@ -687,7 +802,7 @@ def main() -> int:
 
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=['ping', 'status', 'orders', 'once', 'watch',
-                                    'sim', 'settoken', 'stop'])
+                                    'sim', 'settoken', 'stop', 'current'])
     ap.add_argument('value', nargs='?', help='settoken 用：新 token')
     ap.add_argument('--config', default='huiming.json')
     ap.add_argument('--fallback-session', default='session.json',
@@ -729,6 +844,12 @@ def main() -> int:
     ap.add_argument('--issued', help='settoken 用：token 取得时间')
     ap.add_argument('--force', action='store_true', help='settoken 网络验不过也写入')
     ap.add_argument('--pagesize', type=int, default=10)
+    ap.add_argument('--voltage', type=float, help='current 用：电压（默认读电池日志）')
+    ap.add_argument('--current', type=float, help='current 用：当前设置的电流')
+    ap.add_argument('--need-kwh', type=float, default=0, help='current 用：还需充多少度')
+    ap.add_argument('--hours-left', type=float, default=0, help='current 用：还剩多少小时')
+    ap.add_argument('--safety', type=float, default=0.98,
+                    help='占档位上限的比例（默认 0.98，留 2%% 余量）')
     ap.add_argument('--confirm', action='store_true', help='stop 用：真执行')
     args = ap.parse_args()
 
@@ -746,6 +867,8 @@ def main() -> int:
         print(f'  python xiaoha/huiming_watch.py settoken "<profile 响应里的 data.userinfo.token>"')
         return 2
 
+    if args.cmd == 'current':
+        return cmd_current(args, cfg)
     if args.cmd == 'ping':
         return cmd_ping(args, cfg)
     if args.cmd == 'status':
