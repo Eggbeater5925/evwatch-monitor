@@ -111,6 +111,7 @@ class HmState:
         self.noload_alerted = False
         self.last_end_id = None
         self.last_soc = None        # 上一轮的 SOC，用来判断跨过哪个里程碑
+        self.value_announced = False  # 到评估线的账只推一次
         self.load()
 
     def load(self):
@@ -126,6 +127,7 @@ class HmState:
             self.noload_alerted = bool(d.get('noload_alerted'))
             self.last_end_id = d.get('last_end_id')
             self.last_soc = d.get('last_soc')
+            self.value_announced = bool(d.get('value_announced'))
         except Exception:
             pass
 
@@ -138,7 +140,8 @@ class HmState:
                        'droop_since': self.droop_since,
                        'noload_alerted': self.noload_alerted,
                        'last_end_id': self.last_end_id,
-                       'last_soc': self.last_soc},
+                       'last_soc': self.last_soc,
+                       'value_announced': self.value_announced},
                       open(self.path, 'w', encoding='utf-8'), ensure_ascii=False)
         except Exception:
             pass
@@ -345,6 +348,74 @@ def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
     return None, '功率不足，无法估算'
 
 
+def _tier_fee(s: dict, power: float):
+    """按当前功率查服务费单价"""
+    tiers = (s.get('elecPrice') or {}).get('power') or DEFAULT_TIERS
+    for t in tiers:
+        try:
+            if float(t['min']) <= power < float(t['max']):
+                return float(t['price'])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
+def value_verdict(s: dict, st: HmState, args, now: float | None = None,
+                  soc: float | None = None):
+    """到了评估线之后，算「再充 1% 值不值」。
+
+    不看死百分比，看边际效率：再充 1% 要多少分钟、多少钱。
+    功率从 870W 掉到 300W 时，这个数会从 1.9 分钟涨到 5 分钟以上 —— 那才是该停的点。
+
+    返回 None = 还划算，继续充；返回字符串 = 不划算的理由。
+    """
+    if soc is None:
+        soc, _ = soc_estimate(s, st, args)
+    if soc is None or soc < args.soc_target:
+        return None
+
+    power = float(s.get('power') or 0)
+    if power < args.load_watts:
+        return None
+
+    cap = float(args.capacity_kwh or 0)
+    if cap <= 0:
+        return None
+
+    kwh_per_pct = cap / 100.0
+    min_per_pct = kwh_per_pct / (power / 1000.0) * 60.0
+
+    if min_per_pct <= args.value_max_min_per_pct:
+        return None
+
+    fee = _tier_fee(s, power)
+    cost = kwh_per_pct * (ELEC_FEE + (fee or 0))
+    return (f'SOC {soc:.0f}%，功率 {power:.0f}W，再充 1% 要 {min_per_pct:.1f} 分钟'
+            f'（约 {cost:.3f} 元）> 阈值 {args.value_max_min_per_pct:g} 分钟/%'
+            f' —— 继续不划算')
+
+
+def value_report(s: dict, args, soc: float) -> str:
+    """到评估线时推一条：现在停 vs 继续充，各要多久"""
+    power = float(s.get('power') or 0)
+    cap = float(args.capacity_kwh or 0)
+    fee = _tier_fee(s, power)
+    lines = [f'【充电桩·荟铭】到 {soc:.0f}%，算一下还值不值',
+             _where(s),
+             f'当前 {power:.0f}W · {s.get("energy", 0):.3f} 度 · '
+             f'{_dur(s.get("elapsed"))} · 服务费 {fee if fee is not None else "?"} 元/度']
+    if cap > 0 and power > 0:
+        kwh_per_pct = cap / 100.0
+        mpp = kwh_per_pct / (power / 1000.0) * 60.0
+        left = (100 - soc) * kwh_per_pct
+        lines.append(f'再充 1% 约 {mpp:.1f} 分钟；充满还差 {left:.2f} 度')
+        if mpp > args.value_max_min_per_pct:
+            lines.append(f'阈值 {args.value_max_min_per_pct:g} 分钟/% —— 现在停')
+        else:
+            lines.append(f'阈值 {args.value_max_min_per_pct:g} 分钟/% —— 还快，继续充')
+    return '\n'.join(lines)
+
+
 def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | None:
     """返回判满理由；None = 继续充。
 
@@ -361,9 +432,12 @@ def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | N
     power = float(s.get('power') or 0)
 
     soc, basis = soc_estimate(s, st, args)
-    if args.soc_target > 0 and soc is not None and soc >= args.soc_target:
-        return (f'SOC {soc:.0f}% ≥ {args.soc_target:g}%'
-                f'（{basis}，已充 {s.get("energy", 0):.3f} 度）')
+    # 到评估线不是直接断电，而是算边际效率：还快就继续，明显变慢才停
+    v = value_verdict(s, st, args, now, soc)
+    if v:
+        return f'{v}（{basis}）'
+    if args.hard_soc and soc is not None and soc >= 100:
+        return f'SOC {soc:.0f}%，已到 100% 上限（{basis}）'
 
     # 降压：功率从峰值掉下来，说明进入恒压尾声（也可能桩在限功率）。
     # 这一段每度电服务费最便宜，但耗时最长 —— 不值得等。
@@ -696,7 +770,8 @@ def cmd_watch(args, cfg: dict) -> int:
     print(f'token  : {token_desc(cfg)}')
     print(f'轮询   : 空闲 {args.interval}s / 充电中 {args.interval_active}s')
     print(f'自动停 : {"关闭（只监听）" if args.no_auto_stop else "开启"}'
-          f'   判满：SOC≥{args.soc_target:g}% / 有载→空载 {args.full_minutes:g} 分钟 / 到时长')
+          f'   到 {args.soc_target:g}% 后算性价比：再充 1% > {args.value_max_min_per_pct:g} 分钟就停')
+    print(f'        另有：有载→空载 {args.full_minutes:g} 分钟 / 购买时长剩 {args.stop_before_end:g} 秒')
     _b = battery_state(args)
     if _b:
         print(f'SOC    : 直接读电池日志 {_b["soc"]:.0f}%'
@@ -754,8 +829,14 @@ def cmd_watch(args, cfg: dict) -> int:
                         print('   -> 计费了但没充上（功率 0W）')
                         push(cfg, noload_text(s), args)
 
-                # SOC 里程碑：只在「跨过」时推，重启也不会补推历史节点
+                # 到评估线时推一条「继续 vs 停」的账
                 _soc, _ = soc_estimate(s, st, args)
+                if (_soc is not None and not st.value_announced
+                        and args.soc_target > 0 and _soc >= args.soc_target):
+                    st.value_announced = True
+                    st.save()
+                    print(f'   -> 到评估线 {_soc:.0f}%，推一条性价比评估')
+                    push(cfg, value_report(s, args, _soc), args)
                 if _soc is not None and args.soc_milestones:
                     marks = [float(x) for x in str(args.soc_milestones).split(',')
                              if x.strip()]
@@ -872,7 +953,11 @@ def main() -> int:
     ap.add_argument('--start-soc', type=float, default=0,
                     help='插上时大概剩多少电（0-100），配合 --capacity-kwh')
     ap.add_argument('--soc-target', type=float, default=90,
-                    help='SOC 到 N%% 就结束（0=关闭这个判据）')
+                    help='到这里开始算「再充 1%% 值不值」（不是断电点；0=关闭）')
+    ap.add_argument('--value-max-min-per-pct', type=float, default=3,
+                    help='再充 1%% 超过 N 分钟就判不划算并结束（默认 3）')
+    ap.add_argument('--hard-soc', action='store_true',
+                    help='到 100%% 强制停（默认关，靠边际效率判）')
     ap.add_argument('--battery-csv', default='battery.csv',
                     help='小哈电池日志；读得到就直接用真实 SOC（0=不读）')
     ap.add_argument('--battery-max-age', type=float, default=300,
