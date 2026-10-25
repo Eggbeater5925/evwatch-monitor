@@ -848,7 +848,7 @@ def main() -> int:
     ap.add_argument('--heartbeat', type=int, default=30, help='每 N 分钟一行心跳（0=关）')
     ap.add_argument('--progress-min', type=int, default=0,
                     help='每 N 分钟推一条进度（0=不推，默认靠 SOC 里程碑）')
-    ap.add_argument('--soc-milestones', default='50,70,90',
+    ap.add_argument('--soc-milestones', default='50,60,70,80,85,90',
                     help='SOC 每跨过一个值就推一条，逗号分隔（空=关闭）')
     ap.add_argument('--noload-after', type=int, default=180, help='开始 N 秒后功率仍 0W 就告警')
     ap.add_argument('--load-watts', type=float, default=20, help='有载判定：≥N 瓦算在充')
