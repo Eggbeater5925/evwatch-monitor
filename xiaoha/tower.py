@@ -896,6 +896,9 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
     verdict_logged = set()
     last_line = None
     last_val_key = None
+    last_beat = time.time()          # 空闲心跳
+    fail_streak = 0                  # 连续失败次数（网络抖动时别刷屏）
+    polls = 0
     last_relogin = 0.0
     tok_checked = 0.0
     bad_tok = None
@@ -985,9 +988,18 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
                     det.reset()
                     if vs:
                         vs.reset()
+                polls += 1
+                if args.heartbeat_min and time.time() - last_beat >= args.heartbeat_min * 60:
+                    last_beat = time.time()
+                    print(f"{time.strftime('%H:%M:%S')}  · 空闲中（无进行中的充电，已轮询 {polls} 次，"
+                          f"登录态正常）")
                 time.sleep(args.idle_interval)
                 continue
 
+            polls += 1
+            if fail_streak:
+                print(f"{time.strftime('%H:%M:%S')}  · 接口恢复（连续失败 {fail_streak} 次后成功）")
+                fail_streak = 0
             if snap['orderNum'] != cur_order:
                 cur_order = snap['orderNum']
                 det.reset(cur_order)
@@ -1151,8 +1163,11 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
             print('\n已停止')
             return 0
         except Exception as e:
-            print(f"{time.strftime('%H:%M:%S')}  失败: {e}")
-            print(f"   [net] 尝试过：{net_describe()}")
+            fail_streak += 1
+            if fail_streak <= 2 or fail_streak % 10 == 0:
+                print(f"{time.strftime('%H:%M:%S')}  失败（连续第 {fail_streak} 次）: {e}")
+            if fail_streak == 1:
+                print(f"   [net] 尝试过：{net_describe()}")
             time.sleep(args.interval)
 
 
@@ -1219,6 +1234,8 @@ def main() -> int:
     ap.add_argument('--battery-interval', type=int, default=60, help='多久读一次电池状态（秒）')
     ap.add_argument('--interval', type=int, default=60, help='桩侧轮询间隔（秒）')
     ap.add_argument('--idle-interval', type=int, default=120, help='空闲时的轮询间隔（秒）')
+    ap.add_argument('--heartbeat-min', type=float, default=30,
+                    help='空闲时每隔多少分钟打一行「还在跑」（0=不打，默认 30）')
     ap.add_argument('--full-current', type=float, default=0.5,
                     help='SOC 100%% 时电池电流低于这个值算「已停充」（A，默认 0.5=浮充）')
     ap.add_argument('--min-current', type=float, default=0.3, help='桩侧兜底：低于这个算没在充（A）')
