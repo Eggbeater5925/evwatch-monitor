@@ -527,7 +527,8 @@ def push(cfg: dict, text: str, args) -> bool:
 
 # ────────────────────────── 命令
 
-def print_snapshot(s: dict, st: HmState | None = None, args=None) -> None:
+def print_snapshot(s: dict, st: HmState | None = None, args=None,
+                   batt: dict | None = None) -> None:
     if s.get('idle'):
         print('当前：没有订单')
         return
@@ -536,7 +537,31 @@ def print_snapshot(s: dict, st: HmState | None = None, args=None) -> None:
     print(f'状态  : {s.get("statusText")}'
           + (f'   已充 {_dur(s.get("elapsed"))}' if s.get('active') else ''))
     suffix = '' if s.get('active') else '（结束时最后记录）'
-    print(f'功率  : {s.get("power", 0):.1f}W{suffix}')
+    _p = float(s.get('power') or 0)
+    _b = batt if batt is not None else (battery_state(args) if args is not None else None)
+    if _b and float(_b.get('current') or 0) > 0.1:
+        _v, _i = float(_b['volt']), float(_b['current'])
+        _calc = _v * _i
+        _implied = _p / _i if _i else 0
+        print(f'电压  : {_v:.2f}V × {_i:.2f}A = {_calc:.0f}W（电池端实测）')
+        print(f'功率  : {_p:.1f}W（桩报）'
+              + (f'，反推桩按 {_implied:.1f}V 算' if _implied else '') + suffix)
+        _fee = _tier_fee(s, _p)
+        _fee_b = _tier_fee(s, _calc)
+        if _fee is not None:
+            if _fee_b is not None and _fee > _fee_b:
+                print(f'档位  : {_p:.0f}W → {_fee:.2f} 元/度'
+                      f'    ⚠️ 电池端 {_calc:.0f}W 只落 {_fee_b:.2f}，被多算一档')
+            elif _fee_b is not None and _fee < _fee_b:
+                print(f'档位  : {_p:.0f}W → {_fee:.2f} 元/度'
+                      f'；电池端 {_calc:.0f}W 会落 {_fee_b:.2f}（桩少算了）')
+            else:
+                print(f'档位  : {_p:.0f}W → {_fee:.2f} 元/度（两端同档）')
+                if abs(_calc - _p) > 20:
+                    print(f'        桩比电池端多算 {_p - _calc:.0f}W'
+                          f'（{(_p / _calc - 1) * 100:.1f}%），同档内不影响单价')
+    else:
+        print(f'功率  : {_p:.1f}W{suffix}')
     print(f'电量  : {s.get("energy", 0):.3f} 度')
     if s.get('active'):
         print(f'金额  : {_money(s.get("money"))}（充电中不累加，结束时结算）')
