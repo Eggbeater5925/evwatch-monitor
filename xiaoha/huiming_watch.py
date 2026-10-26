@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -348,6 +349,31 @@ def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
     return None, '功率不足，无法估算'
 
 
+def hour_guard(s: dict, args):
+    """快到整点小时就在整点前断开，把已买的那个整点用满、不跨进下一个。
+
+    例：已充 1:56，下一档是 2:00 —— 在 1:57~1:59 之间断，只按 1 小时结算。
+    如果按度计费，这条不会省钱，只会少充一两分钟的电；
+    如果平台确实是「不足 1 小时按 1 小时」，这条能省一整档。
+    """
+    if getattr(args, 'no_hour_guard', False):
+        return None
+    elapsed = float(s.get('elapsed') or 0)
+    if elapsed < 60:
+        return None
+
+    nxt = math.floor(elapsed / 3600.0) + 1      # 下一个整点（1:56 → 2:00）
+    left = nxt * 3600 - elapsed                  # 距整点还有多少秒
+    if left <= 0:
+        return None
+    if left > args.pre_hour_min * 60:
+        return None                              # 还早，不用管
+
+    # 不足 1 小时按 1 小时，1:58 按 2 小时 —— 结算档位就是 nxt
+    return (f'已充 {elapsed / 60:.0f} 分钟，距 {nxt} 小时整点只剩 {left / 60:.1f} 分钟，'
+            f'现在断，按 {nxt} 小时结算，不跨进第 {nxt + 1} 小时')
+
+
 def _tier_fee(s: dict, power: float):
     """按当前功率查服务费单价"""
     tiers = (s.get('elecPrice') or {}).get('power') or DEFAULT_TIERS
@@ -432,10 +458,16 @@ def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | N
     power = float(s.get('power') or 0)
 
     soc, basis = soc_estimate(s, st, args)
-    # 到评估线不是直接断电，而是算边际效率：还快就继续，明显变慢才停
-    v = value_verdict(s, st, args, now, soc)
-    if v:
-        return f'{v}（{basis}）'
+
+    if args.soc_target > 0 and soc is not None and soc >= args.soc_target:
+        # 1) 边际效率太差（每 1% 拖太久）→ 立刻断，不等整点
+        v = value_verdict(s, st, args, now, soc)
+        if v:
+            return f'{v}（{basis}）'
+        # 2) 边际还行 → 看是不是快到整点，到点前收手，把这一档用满
+        g = hour_guard(s, args)
+        if g:
+            return f'{g}（SOC {soc:.0f}%，{basis}）'
     if args.hard_soc and soc is not None and soc >= 100:
         return f'SOC {soc:.0f}%，已到 100% 上限（{basis}）'
 
@@ -772,6 +804,8 @@ def cmd_watch(args, cfg: dict) -> int:
     print(f'自动停 : {"关闭（只监听）" if args.no_auto_stop else "开启"}'
           f'   到 {args.soc_target:g}% 后算性价比：再充 1% > {args.value_max_min_per_pct:g} 分钟就停')
     print(f'        另有：有载→空载 {args.full_minutes:g} 分钟 / 购买时长剩 {args.stop_before_end:g} 秒')
+    print(f'整点   : ' + ('关闭' if args.no_hour_guard else
+          f'过 {args.soc_target:g}% 后，距整点 {args.pre_hour_min:g} 分钟内提前断（吃满当前小时）'))
     _b = battery_state(args)
     if _b:
         print(f'SOC    : 直接读电池日志 {_b["soc"]:.0f}%'
@@ -958,6 +992,10 @@ def main() -> int:
                     help='再充 1%% 超过 N 分钟就判不划算并结束（默认 3）')
     ap.add_argument('--hard-soc', action='store_true',
                     help='到 100%% 强制停（默认关，靠边际效率判）')
+    ap.add_argument('--pre-hour-min', type=float, default=1.5,
+                    help='SOC 过 90%% 后，距下一个整点 N 分钟内就提前断（默认 3）')
+    ap.add_argument('--no-hour-guard', action='store_true',
+                    help='关闭整点保护（只在平台确实按整点向上取整时才需要）')
     ap.add_argument('--battery-csv', default='battery.csv',
                     help='小哈电池日志；读得到就直接用真实 SOC（0=不读）')
     ap.add_argument('--battery-max-age', type=float, default=300,
