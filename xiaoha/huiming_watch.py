@@ -354,11 +354,16 @@ def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
 
 
 def hour_guard(s: dict, args):
-    """快到整点小时就在整点前断开，把已买的那个整点用满、不跨进下一个。
+    """整点计费守卫：在「还按当前档结算」的最后一刻断开。
 
-    例：已充 1:56，下一档是 2:00 —— 在 1:57~1:59 之间断，只按 1 小时结算。
-    如果按度计费，这条不会省钱，只会少充一两分钟的电；
-    如果平台确实是「不足 1 小时按 1 小时」，这条能省一整档。
+    实测规则（牢大确认）：1:00~1:02 之间停，仍按 1 小时收；
+    超过 1:02 才算第 2 小时。所以不是「整点前就断」，而是**把 2 分钟宽限用满**。
+
+    做法：
+      · 还没到整点，只剩 pre_hour_min 分钟 → 断（保险）
+      · 已过整点，超出时间 <= 宽限 - 一个轮询周期 → 再等一轮
+      · 已过整点，超出时间落在最后一轮要跳过的区间 → 立刻断
+      · 已超出宽限 → 跨档已成事实，不再管
     """
     if getattr(args, 'no_hour_guard', False):
         return None
@@ -366,16 +371,28 @@ def hour_guard(s: dict, args):
     if elapsed < 60:
         return None
 
-    nxt = math.floor(elapsed / 3600.0) + 1      # 下一个整点（1:56 → 2:00）
-    left = nxt * 3600 - elapsed                  # 距整点还有多少秒
-    if left <= 0:
-        return None
-    if left > args.pre_hour_min * 60:
-        return None                              # 还早，不用管
+    # 当前位于第 k 个小时内（k=0 表示 0:xx，k=1 表示 1:xx）
+    k = math.floor(elapsed / 3600.0)
+    over = elapsed - k * 3600            # 已过本小时整点多少秒
+    left = 3600 - over                   # 距下一个整点还有多少秒
+    grace = float(getattr(args, 'grace_min', 2) or 0) * 60
+    poll = float(getattr(args, 'interval_active', 60) or 60)
+    bill = k + 1                         # 不足 1 小时按 1 小时
 
-    # 不足 1 小时按 1 小时，1:58 按 2 小时 —— 结算档位就是 nxt
-    return (f'已充 {elapsed / 60:.0f} 分钟，距 {nxt} 小时整点只剩 {left / 60:.1f} 分钟，'
-            f'现在断，按 {nxt} 小时结算，不跨进第 {nxt + 1} 小时')
+    # 1) 还没到整点，但只剩一点点 → 现在断，别越线
+    if left <= args.pre_hour_min * 60:
+        return (f'已充 {elapsed / 60:.0f} 分钟，距 {bill} 小时整点只剩 '
+                f'{left / 60:.1f} 分钟，现在断，按 {bill} 小时结算')
+
+    # 2) 刚过整点，还在宽限内 → 把宽限用满，最后一轮再断
+    if over <= grace:
+        if over <= grace - poll:
+            return None
+        return (f'已充 {elapsed / 60:.0f} 分钟（超出 {bill - 1} 小时整点 '
+                f'{over / 60:.1f} 分钟，仍在 {grace / 60:g} 分钟宽限内）'
+                f'→ 现在断，按 {bill - 1} 小时结算')
+
+    return None                          # 已跨进下一档，断也没用
 
 
 def _tier_fee(s: dict, power: float):
@@ -991,7 +1008,8 @@ def cmd_watch(args, cfg: dict) -> int:
           f'   到 {args.soc_target:g}% 后算性价比：再充 1% > {args.value_max_min_per_pct:g} 分钟就停')
     print(f'        另有：有载→空载 {args.full_minutes:g} 分钟 / 购买时长剩 {args.stop_before_end:g} 秒')
     print(f'整点   : ' + ('关闭' if args.no_hour_guard else
-          f'过 {args.soc_target:g}% 后，距整点 {args.pre_hour_min:g} 分钟内提前断（吃满当前小时）'))
+          f'过 {args.soc_target:g}% 后，把整点后的 {args.grace_min:g} 分钟宽限用满再断'
+          f'（1:02 内仍按 1 小时）'))
     _b = battery_state(args)
     if _b:
         print(f'SOC    : 直接读电池日志 {_b["soc"]:.0f}%'
@@ -1189,8 +1207,10 @@ def main() -> int:
                     help='再充 1%% 超过 N 分钟就判不划算并结束（默认 3）')
     ap.add_argument('--hard-soc', action='store_true',
                     help='到 100%% 强制停（默认关，靠边际效率判）')
-    ap.add_argument('--pre-hour-min', type=float, default=1.5,
-                    help='SOC 过 90%% 后，距下一个整点 N 分钟内就提前断（默认 3）')
+    ap.add_argument('--pre-hour-min', type=float, default=0,
+                    help='还没到整点、只剩 N 分钟时提前断（默认 0=不提前，靠宽限兜底）')
+    ap.add_argument('--grace-min', type=float, default=2,
+                    help='整点后的宽限分钟数：实测 1:02 内仍按 1 小时（默认 2）')
     ap.add_argument('--no-hour-guard', action='store_true',
                     help='关闭整点保护（只在平台确实按整点向上取整时才需要）')
     ap.add_argument('--battery-csv', default='battery.csv',
