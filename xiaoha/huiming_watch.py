@@ -23,6 +23,7 @@ huiming_watch.py — 荟铭充电桩监听（第三个数据源，与电池 / �
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import os
@@ -113,6 +114,7 @@ class HmState:
         self.last_end_id = None
         self.last_soc = None        # 上一轮的 SOC，用来判断跨过哪个里程碑
         self.value_announced = False  # 到评估线的账只推一次
+        self.checked_id = None        # 已核对过账单的订单，只推一次
         self.load()
 
     def load(self):
@@ -129,6 +131,7 @@ class HmState:
             self.last_end_id = d.get('last_end_id')
             self.last_soc = d.get('last_soc')
             self.value_announced = bool(d.get('value_announced'))
+            self.checked_id = d.get('checked_id')
         except Exception:
             pass
 
@@ -142,7 +145,8 @@ class HmState:
                        'noload_alerted': self.noload_alerted,
                        'last_end_id': self.last_end_id,
                        'last_soc': self.last_soc,
-                       'value_announced': self.value_announced},
+                       'value_announced': self.value_announced,
+                       'checked_id': self.checked_id},
                       open(self.path, 'w', encoding='utf-8'), ensure_ascii=False)
         except Exception:
             pass
@@ -716,6 +720,163 @@ def cmd_current(args, cfg: dict) -> int:
     return 0
 
 
+def _battery_window(start_ts: int, finish_ts: int, args):
+    """取订单时间段内的电池日志，返回 [(ts, soc, ah, volt), ...]（已排序）"""
+    path = str(getattr(args, 'battery_csv', '') or '')
+    if not path or not os.path.exists(path):
+        return []
+    out = []
+    try:
+        with open(path, encoding='utf-8') as fh:
+            for r in csv.DictReader(fh):
+                try:
+                    ts = int(float(r['ts']))
+                except (ValueError, TypeError):
+                    continue
+                if not (start_ts - 180 <= ts <= finish_ts + 180):
+                    continue
+                try:
+                    ah = float(str(r.get('remainCapacity') or '0').replace('Ah', ''))
+                    volt = float(r.get('volt') or 0)
+                    soc = float(r.get('soc') or 0)
+                except (ValueError, TypeError):
+                    continue
+                out.append((ts, soc, ah, volt))
+    except OSError:
+        return []
+    out.sort()
+    return out
+
+
+def cmd_price(args, cfg: dict) -> int:
+    """按小时段统计实际电价 / 服务费，看有没有峰谷差"""
+    token = cfg['token']
+    rows = hm.orders(token, pagesize=args.pagesize)
+    buckets: dict[str, list] = {}
+    samples = 0
+    for r in rows:
+        try:
+            d = hm.details(token, r.get('id'), r.get('ctime'))
+        except Exception:
+            continue
+        if int(d.get('status') or 0) != hm.FINISHED:
+            continue
+        e = float(d.get('electrics') or 0)
+        fee = float(d.get('elec_fee') or 0)
+        svc = float(d.get('service_price') or 0)
+        st = int(d.get('start_time') or 0)
+        if e <= 0.01 or not st:
+            continue
+        h = time.localtime(st).tm_hour
+        key = f'{h // 6 * 6:02d}-{h // 6 * 6 + 6:02d}'
+        buckets.setdefault(key, []).append((fee / e, svc / e, (fee + svc) / e))
+        samples += 1
+
+    if not samples:
+        print('还没有已结算的订单，无法统计')
+        return 0
+
+    print(f'样本 {samples} 单（时段按开始时间归到 6 小时一档）\n')
+    print(f'{"时段":<10}{"单数":>5}{"电费/度":>10}{"服务费/度":>11}{"合计/度":>10}')
+    print('-' * 48)
+    for k in sorted(buckets):
+        v = buckets[k]
+        n = len(v)
+        ef = sum(x[0] for x in v) / n
+        sf = sum(x[1] for x in v) / n
+        tot = sum(x[2] for x in v) / n
+        print(f'{k:<10}{n:>5}{ef:>10.3f}{sf:>11.3f}{tot:>10.3f}')
+
+    all_ef = [x[0] for v in buckets.values() for x in v]
+    all_sf = [x[1] for v in buckets.values() for x in v]
+    print(f'\n电费区间 {min(all_ef):.3f}~{max(all_ef):.3f}'
+          f'   服务费区间 {min(all_sf):.3f}~{max(all_sf):.3f}')
+    if max(all_ef) - min(all_ef) < 0.03:
+        print('→ 各时段电费几乎一致，**没有观察到分时电价**')
+    else:
+        print('→ 电费有时段差，建议在低价时段充')
+    if samples < 8:
+        print(f'⚠️ 样本只有 {samples} 单，结论仅供参考；攒够 10 单以上再看更稳')
+    return 0
+
+
+def check_report(d: dict, args) -> str | None:
+    """账单核对文本；电池日志不够就返回 None"""
+    e = float(d.get('electrics') or 0)
+    fee = float(d.get('elec_fee') or 0)
+    svc = float(d.get('service_price') or 0)
+    st = int(d.get('start_time') or 0)
+    ft = int(d.get('finish_time') or 0)
+    if e <= 0.01 or not st or not ft:
+        return None
+
+    seg = _battery_window(st, ft, args)
+    if len(seg) < 2:
+        return None
+
+    ah = seg[-1][2] - seg[0][2]
+    volt = sum(x[3] for x in seg) / len(seg)
+    bwh = ah * volt / 1000.0
+    eff = bwh / e * 100
+
+    lines = [f'【充电桩·荟铭】账单核对',
+             f'桩端 {e:.3f} 度 · 电费 {fee:.2f} + 服务费 {svc:.2f} = {fee + svc:.2f} 元',
+             f'电池端 {seg[0][1]:.0f}% → {seg[-1][1]:.0f}%，+{ah:.2f}Ah ≈ {bwh:.3f} 度',
+             f'效率 {eff:.0f}%']
+    if eff < 85:
+        diff = e - bwh
+        lines.append(f'⚠️ 偏低，桩端多算 {diff:.3f} 度（约 {diff * (fee / e):.2f} 元电费）')
+    elif eff > 105:
+        lines.append('⚠️ 电池端比桩端还多，检查日志时间是否对齐')
+    else:
+        lines.append('✅ 正常（90%±5%）')
+    return '\n'.join(lines)
+
+
+def cmd_check(args, cfg: dict) -> int:
+    """账单核对：桩端计费度数 vs 电池端实际充入度数"""
+    token = cfg['token']
+    oid = args.order_id or (cfg.get('order_id') or '')
+    if oid:
+        d = hm.details(token, oid)
+        row_id = oid
+    else:
+        rows = hm.orders(token, pagesize=3)
+        if not rows:
+            print('没有订单可核对')
+            return 0
+        # 优先取最近一单已结束的
+        d, row_id = None, None
+        for r in rows:
+            dd = hm.details(token, r.get('id'), r.get('ctime'))
+            if int(dd.get('status') or 0) == hm.FINISHED:
+                d, row_id = dd, r.get('id')
+                break
+        if d is None:
+            d, row_id = hm.details(token, rows[0].get('id'), rows[0].get('ctime')), rows[0].get('id')
+
+    e = float(d.get('electrics') or 0)
+    fee = float(d.get('elec_fee') or 0)
+    svc = float(d.get('service_price') or 0)
+    st = int(d.get('start_time') or 0)
+    ft = int(d.get('finish_time') or 0)
+    total = float(d.get('orders_money') or 0)
+
+    print(f'订单    : {d.get("number")}（id={row_id}）')
+    print(f'时段    : {time.strftime("%m-%d %H:%M", time.localtime(st))} → '
+          f'{time.strftime("%H:%M", time.localtime(ft))}'
+          f'（{(ft - st) / 60:.0f} 分钟）')
+    if e > 0:
+        print(f'单价    : 电费 {fee / e:.3f} 元/度，服务费 {svc / e:.3f} 元/度')
+
+    rep = check_report(d, args)
+    if rep:
+        print(rep.replace('【充电桩·荟铭】账单核对\n', ''))
+    else:
+        print('电池端  : 这段时间没有电池日志，无法核对')
+    return 0
+
+
 def cmd_ping(args, cfg: dict) -> int:
     token = cfg.get('token')
     print(f'token: {token_desc(cfg)}')
@@ -857,6 +1018,16 @@ def cmd_watch(args, cfg: dict) -> int:
                 print('   -> ' + msg.replace('\n', ' / '))
                 push(cfg, msg, args)
 
+            # 订单刚结束：核一次账，桩端计费 vs 电池端实充
+            if (not s.get('active') and s.get('finishTime')
+                    and s.get('orderId') and st.checked_id != s.get('orderId')):
+                st.checked_id = s.get('orderId')
+                st.save()
+                rep = check_report(s.get('raw') or {}, args)
+                if rep:
+                    print('   -> 账单核对：' + rep.splitlines()[-1])
+                    push(cfg, rep, args)
+
             if s.get('idle'):
                 if args.heartbeat and now - last_beat >= args.heartbeat * 60:
                     print(f'{time.strftime("%H:%M:%S")}  · 空闲（没有订单）')
@@ -988,7 +1159,8 @@ def main() -> int:
 
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=['ping', 'status', 'orders', 'once', 'watch',
-                                    'sim', 'settoken', 'stop', 'current'])
+                                    'sim', 'settoken', 'stop', 'current',
+                                    'price', 'check'])
     ap.add_argument('value', nargs='?', help='settoken 用：新 token')
     ap.add_argument('--config', default='huiming.json')
     ap.add_argument('--fallback-session', default='session.json',
@@ -1070,6 +1242,10 @@ def main() -> int:
 
     if args.cmd == 'current':
         return cmd_current(args, cfg)
+    if args.cmd == 'price':
+        return cmd_price(args, cfg)
+    if args.cmd == 'check':
+        return cmd_check(args, cfg)
     if args.cmd == 'ping':
         return cmd_ping(args, cfg)
     if args.cmd == 'status':
