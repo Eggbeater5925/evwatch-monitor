@@ -1,5 +1,5 @@
 """
-xh_crypto.py — 小哈智电 (switchpowerapi.hellobike.com) 报文加解密 + 签名
+hb_crypto.py — 小哈智电 (switchpowerapi.hellobike.com) 报文加解密 + 签名
 
 全部参数来自小程序源码 mp/app-service.js（module 84 附近），已用抓包逐条验证：
 

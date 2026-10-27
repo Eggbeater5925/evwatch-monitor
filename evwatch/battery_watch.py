@@ -7,9 +7,9 @@ battery_watch.py — 小哈智电 电池电量实时轮询
 前置：session.json 里填 token + ticket（抓包 566 或 697 的响应里拿，见分析报告 §3）
 
 用法：
-  python xiaoha/battery_watch.py once                # 取一次
-  python xiaoha/battery_watch.py once --detail       # 取一次(含健康度/续航/循环)
-  python xiaoha/battery_watch.py watch --interval 90 --low 20
+  python evwatch/battery_watch.py once                # 取一次
+  python evwatch/battery_watch.py once --detail       # 取一次(含健康度/续航/循环)
+  python evwatch/battery_watch.py watch --interval 90 --low 20
 """
 from __future__ import annotations
 
@@ -21,10 +21,12 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from xiaoha.xh_crypto import HOST, UA, APPID, CRYPTO_HINT, AES as _AES, encrypt, sign, decrypt  # noqa: E402
-from xiaoha.notify import push as push_any  # noqa: E402
-from xiaoha.csvsink import CsvSink  # noqa: E402
-from xiaoha.net import urlopen as _urlopen, describe as net_describe  # noqa: E402
+from evwatch.hb_crypto import HOST, UA, APPID, CRYPTO_HINT, AES as _AES, encrypt, sign, decrypt  # noqa: E402
+from evwatch.notify import push as push_any  # noqa: E402
+from evwatch.csvsink import CsvSink  # noqa: E402
+from evwatch.net import urlopen as _urlopen, describe as net_describe  # noqa: E402
+from evwatch import paths  # noqa: E402
+from evwatch import redact  # noqa: E402
 
 DEFAULTS = {
     'env': 'pro',
@@ -334,8 +336,8 @@ def log_ticket_expiry(session: dict) -> None:
             f"issued={session.get('obtained_at')},"
             f"lived_h={(now - t0) / 3600:.2f}\n")
     try:
-        os.makedirs('logs', exist_ok=True)
-        with open('logs/ticket_expiry.log', 'a', encoding='utf-8') as fh:
+        paths.ensure_dirs()
+        with open(paths.log('ticket_expiry.log'), 'a', encoding='utf-8') as fh:
             fh.write(line)
     except Exception:
         pass
@@ -439,14 +441,13 @@ class ChargeState:
 
 
 def mask_phone(p: str) -> str:
-    """日志里不出现完整手机号：134****5358"""
-    p = str(p or '')
-    return p[:3] + '****' + p[-4:] if len(p) >= 7 else p
+    """日志里不出现完整手机号：134****5358（规则统一在 evwatch/redact.py）"""
+    return redact.phone(p)
 
 
 def auto_relogin(session: dict, args, session_path: str) -> bool:
     """登录态失效后自动短信续期。需要 --relogin-mobile + (--code-file | --code-cmd)。"""
-    from xiaoha.login import login_sms, make_ssid, save_session, send_code, wait_code
+    from evwatch.login import login_sms, make_ssid, save_session, send_code, wait_code
 
     ssid = make_ssid()
     print(f'   → 自动续期：向 {mask_phone(args.relogin_mobile)} 发验证码…')
@@ -474,18 +475,18 @@ def main() -> int:
 
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=['ping', 'once', 'watch', 'list', 'notify', 'sim'])
-    ap.add_argument('--session', default='session.json')
+    ap.add_argument('--session', default=paths.config('session.json'))
     ap.add_argument('--interval', type=int, default=90)
     ap.add_argument('--low', type=float, default=20, help='低电量阈值（仅非充电时提醒）')
     ap.add_argument('--milestones', default='80,90,100', help='充电里程碑，逗号分隔，默认 80,90,100')
-    ap.add_argument('--csv', default='battery.csv')
+    ap.add_argument('--csv', default=paths.data('battery.csv'))
     ap.add_argument('--interval-active', type=int, default=0,
                     help='充电或有电流时的轮询间隔（默认取 interval 的 1/3，最小 30s）')
     ap.add_argument('--no-start-push', action='store_true',
                     help='不推「开始充电」那条（默认推，因为里面带预计充满时间）')
     ap.add_argument('--no-force', action='store_true',
                     help='不要每次都触发主动查询（省一次请求，但可能更晚拿到新值）')
-    ap.add_argument('--state', default='.charge_state.json', help='充电状态文件，重启后不重复推送')
+    ap.add_argument('--state', default=paths.data('.charge_state.json'), help='充电状态文件，重启后不重复推送')
     ap.add_argument('--heartbeat', type=int, default=10,
                     help='每 N 分钟打一行心跳日志（0=关闭），重定向到文件时用来确认活着')
     ap.add_argument('--relogin-mobile', help='登录态失效时自动短信续期（需配合 --code-file/--code-cmd）')
@@ -556,7 +557,7 @@ def main() -> int:
                 log_ticket_expiry(session)
                 print('  处理: 用手机重开一次小程序并重新抓包，换掉 session.json 里的 token / ticket')
                 if args.dingtalk or session.get('dingtalk_webhook'):
-                    push(session, f'【电池监控中断】小哈登录态已失效（code={e.code}），'
+                    push(session, f'【电池监控中断】哈啰登录态已失效（code={e.code}），'
                                   f'需重新抓包更新 token/ticket', args)
             else:
                 print(f'登录态: 未知 (code={e.code} {e.msg})')
@@ -663,7 +664,7 @@ def main() -> int:
                     if auto_relogin(session, args, args.session):
                         continue
                 if not login_alerted:
-                    push(session, '【电池监控中断】小哈登录态已失效（code=103），'
+                    push(session, '【电池监控中断】哈啰登录态已失效（code=103），'
                                   '需重新抓包更新 token/ticket', args)
                     login_alerted = True
                 time.sleep(max(args.interval, 900))

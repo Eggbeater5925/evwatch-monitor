@@ -6,7 +6,7 @@ notify.py — 钉钉自定义机器人推送
   * 加签：如果机器人开了「加签」，用 --secret 传密钥，会自动拼 timestamp & sign
 
 用法：
-  from xiaoha.notify import dingtalk
+  from evwatch.notify import dingtalk
   dingtalk('【电池】电量 18%', webhook=URL)
 """
 from __future__ import annotations

@@ -25,14 +25,14 @@ RSA 就是 JSEncrypt 那套：1024 bit / PKCS#1 v1.5 / 输出 base64（172 字�
 公钥是写死在小程序常量里的 `PUBLIC_KEY_KEY`。
 
 openid 拿不到（需要 wx.login 的一次性 code），所以复用抓包里那个 —— 同一用户同一小程序
-恒定不变。首次运行会自动从 `铁塔充电_raw/` 挖出来，之后存在 tower_session.json 的 open_id。
+恒定不变。首次运行会自动从 `captures/铁塔充电_raw/` 挖出来，之后存在 config/tower_session.json 的 open_id。
 
 用法：
-  python3 xiaoha/tower_login.py send-code --mobile 13800138000
-  python3 xiaoha/tower_login.py login     --mobile 13800138000 --code 4651
-  python3 xiaoha/tower_login.py relogin   --mobile 13800138000        # 发码+等码+登录，一条命令
-  python3 xiaoha/tower_login.py relogin   --mobile 13800138000 --code-dir "$HOME/Library/Mobile Documents/com~apple~CloudDocs/xiaoha"
-  python3 xiaoha/tower_login.py whoami                                # 看看当前 token 还能用多久
+  python3 evwatch/tower_login.py send-code --mobile 13800138000
+  python3 evwatch/tower_login.py login     --mobile 13800138000 --code 4651
+  python3 evwatch/tower_login.py relogin   --mobile 13800138000        # 发码+等码+登录，一条命令
+  python3 evwatch/tower_login.py relogin   --mobile 13800138000 --code-dir "$HOME/Library/Mobile Documents/com~apple~CloudDocs/evwatch"
+  python3 evwatch/tower_login.py whoami                                # 看看当前 token 还能用多久
 """
 from __future__ import annotations
 
@@ -50,9 +50,11 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from xiaoha import xh_crypto  # noqa: F401  先导入它：缺 pycryptodome 时会自动挂载本机 venv
-from xiaoha.net import urlopen as _urlopen  # noqa: E402
-from xiaoha.tower import APPID, BASE, UA, Tower, TowerError, token_info  # noqa: E402
+from evwatch import hb_crypto  # noqa: F401  先导入它：缺 pycryptodome 时会自动挂载本机 venv
+from evwatch.net import urlopen as _urlopen  # noqa: E402
+from evwatch.tower import APPID, BASE, UA, Tower, TowerError, token_info  # noqa: E402
+from evwatch import paths  # noqa: E402
+from evwatch import redact  # noqa: E402
 
 try:
     from Crypto.PublicKey import RSA
@@ -72,7 +74,7 @@ DEFAULT_DEVICE_ID = 'abc123'                # 6 位占位符；登录成功后�
 DEFAULT_LNG, DEFAULT_LAT = 116.3975, 39.9087
 
 # iOS 快捷指令把验证码写到这里（和哈啰共用同一个目录，两边短信都能用）
-ICLOUD_DIR = os.path.expanduser('~/Library/Mobile Documents/com~apple~CloudDocs/xiaoha')
+ICLOUD_DIR = os.path.expanduser('~/Library/Mobile Documents/com~apple~CloudDocs/evwatch')
 # ⚠️ 文件名不能随便：这个目录里还放着 tower_token.txt 和几份说明，
 # 「取最新文件」会抓错东西。验证码固定用这个文件名，快捷指令里照填。
 CODE_FILE = os.path.join(ICLOUD_DIR, 'verify_code.txt')
@@ -173,7 +175,7 @@ def save_session(path: str, **fields) -> dict:
     return s
 
 
-def detect_open_id(root: str = '铁塔充电_raw') -> str | None:
+def detect_open_id(root: str = paths.TOWER_CAPTURE_DIR) -> str | None:
     """从抓包里挖微信 openid（登录报文里的 miniProgramOpenId）。"""
     for f in glob.glob(os.path.join(root, '*login*')) + glob.glob(os.path.join(root, '*')):
         if not os.path.isfile(f):
@@ -192,7 +194,7 @@ def new_device_id() -> str:
     return ''.join(random.choice(string.ascii_lowercase + string.digits) for _ in range(6))
 
 
-def detect_mobile(root: str = '铁塔充电_raw') -> str | None:
+def detect_mobile(root: str = paths.TOWER_CAPTURE_DIR) -> str | None:
     """从抓包响应里捞手机号（getUserInfo / login 响应都有 cellphone）"""
     for f in glob.glob(os.path.join(root, '*')):
         if not os.path.isfile(f):
@@ -252,7 +254,7 @@ def read_token_inbox(path: str = TOKEN_INBOX) -> tuple[str | None, str | None, f
         return None, None, 0.0
 
 
-def find_capture_token(root: str = '铁塔充电_raw') -> tuple[str, str, str] | None:
+def find_capture_token(root: str = paths.TOWER_CAPTURE_DIR) -> tuple[str, str, str] | None:
     """从抓包里捞一份 Authorization（优先用抓包 token，短信只是兜底）。
 
     返回 (token, device_id, 文件路径)；找最新的、带 Authorization 的 charge-api 请求。
@@ -287,11 +289,11 @@ def cmd_token_inbox(args, session: dict) -> int:
     if not tok:
         print('  状态：空（或文件里没有 JWT）')
         print('  iPhone 上把「Authorization + deviceId」存成这个文件名即可：')
-        print(f'    iCloud 云盘 / xiaoha / {os.path.basename(args.token_inbox)}')
+        print(f'    iCloud 云盘 / evwatch / {os.path.basename(args.token_inbox)}')
         print('  提示：Proxyman / Stream 里「Copy as cURL」整段存下来最省事（两个头都在里面）')
         return 1
     age_min = (time.time() - mt) / 60 if mt else None
-    print(f"  状态：有 token（{tok[:18]}…，JWT {token_info(tok)}）")
+    print(f"  状态：有 token（{redact.token(tok)}，JWT {token_info(tok)}）")
     if age_min is not None:
         print(f'  文件更新于 {age_min:.0f} 分钟前')
     print(f"  deviceId：{dev or '（文件里没有，将沿用 session 里的）'}")
@@ -393,7 +395,7 @@ def cmd_use_capture(args, session: dict) -> int:
     save_session(args.session, authorization=token, device_id=device_id,
                  obtained_at=time.strftime('%Y-%m-%d %H:%M:%S'), token_type='JWT',
                  source=src, **extra)
-    print(f'  已写入 {args.session}（deviceId {device_id}）')
+    print(f'  已写入 {args.session}（deviceId {redact.device_id(device_id)}）')
     if extra:
         print(f"  顺带补全：{'、'.join(extra)}（303 时可直接短信兜底）")
     print(f'  登录态：JWT {token_info(token)}')
@@ -403,11 +405,11 @@ def cmd_use_capture(args, session: dict) -> int:
 
 def cmd_send_code(args, session: dict) -> int:
     device_id = args.device_id or session.get('device_id') or DEFAULT_DEVICE_ID
-    print(f'向 {args.mobile} 发送验证码…')
+    print(f'向 {redact.phone(args.mobile)} 发送验证码…')
     data = send_code(args.mobile, device_id)
     msg = data.get('message') or data
     print(f'  {msg}')
-    print(f'  deviceId: {device_id}（登录时要用同一个）')
+    print(f'  deviceId: {redact.device_id(device_id)}（登录时要用同一个）')
     return 0
 
 
@@ -422,7 +424,7 @@ def cmd_login(args, session: dict) -> int:
         print('需要验证码：--code，或 --code-file / --code-dir / --code-cmd（配合 send-code 用）')
         return 2
 
-    print(f'登录中…（openid {open_id[:8]}…，deviceId {device_id}）')
+    print(f'登录中…（openid {redact.openid(open_id)}，deviceId {redact.device_id(device_id)}）')
     data = login_sms(args.mobile, code, open_id, device_id, args.lng, args.lat)
     token_map = data.get('tokenMap') or {}
     user = data.get('userDtoCache') or {}
@@ -462,11 +464,11 @@ def cmd_relogin(args, session: dict) -> int:
         return 2
 
     t0 = time.time()
-    print(f'向 {args.mobile} 发送验证码…')
+    print(f'向 {redact.phone(args.mobile)} 发送验证码…')
     data = send_code(args.mobile, device_id)
     print(f"  {data.get('message') or data}")
 
-    from xiaoha.login import wait_code          # 复用哈啰那套「手输 / 文件 / 目录 / 命令」取码
+    from evwatch.login import wait_code          # 复用哈啰那套「手输 / 文件 / 目录 / 命令」取码
     cargs = _code_args(args)                    # 没指定来源时默认固定文件 verify_code.txt
     if cargs.code_file:
         print(f'  取码来源：文件 {cargs.code_file}')
@@ -508,7 +510,7 @@ def _code_args(args):
     return ns
 
 
-def auto_relogin(args, session_path: str = 'tower_session.json') -> str | None:
+def auto_relogin(args, session_path: str = paths.config('tower_session.json')) -> str | None:
     """给 tower.py watch 用：遇到 303 时自动「发码 → 等码 → 登录」，返回新 token。
 
     拿不到验证码（没配取码来源 / 超时）就返回 None，让调用方继续按失效处理。
@@ -524,11 +526,11 @@ def auto_relogin(args, session_path: str = 'tower_session.json') -> str | None:
         return None
     device_id = session.get('device_id') or DEFAULT_DEVICE_ID
 
-    print(f'   → 自动续期：向 {mobile} 发验证码…')
+    print(f'   → 自动续期：向 {redact.phone(mobile)} 发验证码…')
     t0 = time.time()
     data = send_code(mobile, device_id)
     print(f"     {data.get('message') or data}")
-    from xiaoha.login import wait_code
+    from evwatch.login import wait_code
     code = wait_code(_code_args(args), t0)
     if not code:
         print('   → 自动续期：没拿到验证码')
@@ -561,7 +563,7 @@ def cmd_icloud_setup(args) -> int:
 
 1. 新建「个人自动化」→ 触发条件选 **信息** → 「信息包含」填 `验证码`（铁塔的短信正文含这个词）
 2. 动作：**获取快捷指令输入** → **匹配文本**，正则 `\\d{{4}}`
-3. 再一个动作：**存储文件** → 关闭「询问保存位置」→ 路径选 `iCloud 云盘 / xiaoha /`
+3. 再一个动作：**存储文件** → 关闭「询问保存位置」→ 路径选 `iCloud 云盘 / evwatch /`
    **文件名必须填 `verify_code.txt`**，并打开「覆盖」
 4. 关掉「运行前询问」，保存
 
@@ -573,14 +575,14 @@ def cmd_icloud_setup(args) -> int:
 
 ```bash
 ls -l "{ICLOUD_DIR}"
-python3 xiaoha/tower_login.py relogin --mobile <手机号>   # 会自动等这个文件
+python3 evwatch/tower_login.py relogin --mobile <手机号>   # 会自动等这个文件
 ```
 
 ## 三、注意
 
 - iCloud 同步有 3~30 秒延迟，脚本默认最多等 180 秒。
 - 看到 `verify_code.txt.icloud` 这种**占位文件**说明还没下载到本地：打开一次
-  「访达 → iCloud 云盘 → xiaoha」即可。
+  「访达 → iCloud 云盘 → evwatch」即可。
 - 脚本只认「发码之后被改写过」的这个文件（比对 mtime），不会误用上一次的旧验证码；
   没有 `verify_code.txt` 时才会退回「扫目录里最新的文件」（跳过 `tower_token.txt` / `说明*.md`）。
 """
@@ -595,7 +597,7 @@ Mac 端点开一次也是可以的，但用 iPhone 更方便：抓到 token 后�
 
 1. 新建快捷指令「存铁塔token」，动作：
    - **获取剪贴板**
-   - **存储文件** → 关闭「询问保存位置」→ 路径 `iCloud 云盘 / xiaoha /`
+   - **存储文件** → 关闭「询问保存位置」→ 路径 `iCloud 云盘 / evwatch /`
      文件名填 `tower_token.txt`，打开「覆盖」
 2. 建议加进共享表单或桌面小组件，方便一键调用。
 
@@ -616,8 +618,8 @@ Mac 端点开一次也是可以的，但用 iPhone 更方便：抓到 token 后�
 
 - 跑着 `watch` 时：每 2 分钟看一次收件箱，发现更新的 token 会**自动验证并热替换**（连 deviceId 一起换），
   不用重启；验证不过就继续用旧的，同一个坏 token 只提示一次
-- 手动一次：`python3 xiaoha/tower_login.py use-capture`（优先读这个收件箱）
-- 只看不写：`python3 xiaoha/tower_login.py token-inbox`（加 `--apply` 才写入 session）
+- 手动一次：`python3 evwatch/tower_login.py use-capture`（优先读这个收件箱）
+- 只看不写：`python3 evwatch/tower_login.py token-inbox`（加 `--apply` 才写入 session）
 
 > 能吃的格式很杂：裸 JWT、`Bearer xxx`、`Authorization: Bearer xxx`、
 > curl 的 `-H 'Authorization: Bearer xxx'`、整份 HTTP 抓包文本都行。
@@ -632,7 +634,7 @@ Mac 端点开一次也是可以的，但用 iPhone 更方便：抓到 token 后�
     print(f'token 收件箱：{TOKEN_INBOX}')
     print('\n下一步：')
     print('  1) 手机上按「说明-token.md」建快捷指令，之后抓包 → 一键存 token')
-    print(f'  2) Mac 上：python3 xiaoha/tower_login.py use-capture')
+    print(f'  2) Mac 上：python3 evwatch/tower_login.py use-capture')
     print(f'  3) 或直接跑 watch，会自动热更新')
     return 0
 
@@ -643,7 +645,7 @@ def cmd_whoami(args, session: dict) -> int:
         print(f'{args.session} 里没有 authorization，先跑 relogin。')
         return 2
     print(f'登录态：JWT {token_info(token)}')
-    print(f"deviceId：{session.get('device_id')}   openid：{(session.get('open_id') or '')[:8]}…")
+    print(f"deviceId：{redact.device_id(session.get('device_id'))}   openid：{redact.openid(session.get('open_id'))}")
     print(f"取得时间：{session.get('obtained_at')}")
     try:
         info = Tower(session).user_info() or {}
@@ -669,7 +671,7 @@ def main() -> int:
                                     'relogin', 'whoami', 'icloud-setup'])
     ap.add_argument('--token', help='use-capture：直接粘 Authorization（Bearer 后面那串）')
     ap.add_argument('--file', help='use-capture：从文件里读（抓包文本 / 只存了 token 的 txt 都行）')
-    ap.add_argument('--capture-dir', default='铁塔充电_raw', help='use-capture：抓包目录')
+    ap.add_argument('--capture-dir', default=paths.TOWER_CAPTURE_DIR, help='use-capture：抓包目录')
     ap.add_argument('--token-inbox', default=TOKEN_INBOX,
                     help='iCloud 上的 token 收件箱（默认 tower_token.txt）')
     ap.add_argument('--apply', action='store_true', help='token-inbox：验证通过后写入 session')
@@ -683,7 +685,7 @@ def main() -> int:
     ap.add_argument('--device-id', help='deviceId（默认沿用 session 里的）')
     ap.add_argument('--lng', type=float, default=DEFAULT_LNG, help='经度（登录接口的 coordinateY）')
     ap.add_argument('--lat', type=float, default=DEFAULT_LAT, help='纬度（登录接口的 coordinateX）')
-    ap.add_argument('--session', default='tower_session.json')
+    ap.add_argument('--session', default=paths.config('tower_session.json'))
     args = ap.parse_args()
     args.code_value = None
 

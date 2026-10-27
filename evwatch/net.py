@@ -7,10 +7,10 @@ net.py — 带出口探测的 urlopen（默认直连，代理只作兜底）
   * Clash 重启后端口会变，之前缓存的出口会一直超时（表现为 Errno 60）
 
 策略：
-  1. 设了 `XIAOHA_PROXY` 就只用它（明确指定优先）；
+  1. 设了 `EVWATCH_PROXY` 就只用它（明确指定优先）；
   2. 否则**先直连**；
   3. 直连真的不通，才依次试 7890/1087/6152/9091/9090 和 shell 里的 HTTPS_PROXY；
-  4. 全部失败且没设 `XIAOHA_TLS_STRICT=1` 时，最后一次不校验 TLS（日志会醒目警告）；
+  4. 全部失败且没设 `EVWATCH_TLS_STRICT=1` 时，最后一次不校验 TLS（日志会醒目警告）；
   5. 缓存出口失效（超时/拒绝/证书）会自动丢弃并重新探测 —— 服务不会永久卡死。
 
 launchd 起的后台服务不继承 shell 代理，正好就是「直连」这条路。
@@ -82,10 +82,10 @@ def candidates() -> list[str | None]:
     这两个服务（哈啰、铁塔）都是国内域名，直连又快又不会有证书问题。
     代理只在「直连真的不通」时兜底，而且可能把证书链换成自己的 CA ——
     之前 9091 就这样让 Python 验不过，最后降级成不校验 TLS，反而更糟。
-    想强制走代理：设 XIAOHA_PROXY=http://127.0.0.1:7890。
+    想强制走代理：设 EVWATCH_PROXY=http://127.0.0.1:7890。
     """
     order: list[str | None] = []
-    forced = os.environ.get('XIAOHA_PROXY')
+    forced = os.environ.get('EVWATCH_PROXY')
     if forced:
         order.append(forced)                            # 显式指定就听它的
     order.append(None)                                  # 直连
@@ -141,7 +141,7 @@ def _probe(req, timeout: float):
                 raise
 
     # 最后兜底：不校验 TLS（仅当明确允许）
-    if os.environ.get('XIAOHA_TLS_STRICT') != '1':
+    if os.environ.get('EVWATCH_TLS_STRICT') != '1':
         for proxy in candidates()[:2]:                  # 只试前两个，别在死端口上耗
             try:
                 opener = _opener(proxy, verify=False)
@@ -150,7 +150,7 @@ def _probe(req, timeout: float):
                 if not INSECURE:
                     INSECURE = True
                     print('   [net] ⚠️ 所有出口的证书都验不过，已降级为不校验 TLS'
-                          '（设 XIAOHA_TLS_STRICT=1 可禁止）')
+                          '（设 EVWATCH_TLS_STRICT=1 可禁止）')
                     print(f'   [net] 尝试详情：{describe()}')
                 TRIED.append(f'不校验TLS({proxy or "直连"}) ✔')
                 return resp, opener, proxy

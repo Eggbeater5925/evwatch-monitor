@@ -1,8 +1,8 @@
 """
-dump_all.py — 把目录下所有抓包解成明文 JSON
+dump_all.py — 把哈啰抓包全部解成明文 JSON
 
-  python xiaoha/dump_all.py                # 全部解到 out/
-  python xiaoha/dump_all.py --env dev      # 换环境(默认 pro)
+  python evwatch/dump_all.py                # captures/小哈智电/ → captures/out/
+  python evwatch/dump_all.py --env dev      # 换环境(默认 pro)
 """
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from xiaoha.xh_crypto import ENV_KEYS, parse_capture  # noqa: E402
+from evwatch.hb_crypto import ENV_KEYS, parse_capture  # noqa: E402
+from evwatch import paths  # noqa: E402
 
 
 def collect(capdir: str):
@@ -31,9 +32,9 @@ def collect(capdir: str):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument('--dir', default=os.getcwd())
+    ap.add_argument('--dir', default=paths.HELLOBIKE_CAPTURE_DIR)
     ap.add_argument('--env', default='pro', choices=sorted(ENV_KEYS))
-    ap.add_argument('--out', default='out')
+    ap.add_argument('--out', default=paths.capture('out'))
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)

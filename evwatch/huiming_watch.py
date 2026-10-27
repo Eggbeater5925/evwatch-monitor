@@ -10,15 +10,15 @@ huiming_watch.py — 荟铭充电桩监听（第三个数据源，与电池 / �
   * token 是 UUID，没有 exp，也没有登录接口 → 只能 settoken 手动换
 
 用法：
-  python xiaoha/huiming_watch.py ping
-  python xiaoha/huiming_watch.py status
-  python xiaoha/huiming_watch.py once
-  python xiaoha/huiming_watch.py watch --interval-active 60
-  python xiaoha/huiming_watch.py watch --dry-run      # 只打印不推送、不停
-  python xiaoha/huiming_watch.py sim                  # 离线演示判满
-  python xiaoha/huiming_watch.py settoken "<token>"
-  python xiaoha/huiming_watch.py stop                 # 试运行
-  python xiaoha/huiming_watch.py stop --confirm       # 真的结束
+  python evwatch/huiming_watch.py ping
+  python evwatch/huiming_watch.py status
+  python evwatch/huiming_watch.py once
+  python evwatch/huiming_watch.py watch --interval-active 60
+  python evwatch/huiming_watch.py watch --dry-run      # 只打印不推送、不停
+  python evwatch/huiming_watch.py sim                  # 离线演示判满
+  python evwatch/huiming_watch.py settoken "<token>"
+  python evwatch/huiming_watch.py stop                 # 试运行
+  python evwatch/huiming_watch.py stop --confirm       # 真的结束
 """
 from __future__ import annotations
 
@@ -31,10 +31,12 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from xiaoha import huiming as hm  # noqa: E402
-from xiaoha.csvsink import CsvSink  # noqa: E402
-from xiaoha.net import describe as net_describe  # noqa: E402
-from xiaoha.notify import push as push_any  # noqa: E402
+from evwatch import huiming as hm  # noqa: E402
+from evwatch.csvsink import CsvSink  # noqa: E402
+from evwatch.net import describe as net_describe  # noqa: E402
+from evwatch.notify import push as push_any  # noqa: E402
+from evwatch import paths  # noqa: E402
+from evwatch import redact  # noqa: E402
 
 CSV_HEADER = ['ts', 'orderId', 'active', 'status', 'power', 'energy',
               'money', 'elapsed', 'socket']
@@ -900,7 +902,7 @@ def cmd_ping(args, cfg: dict) -> int:
     p = hm.profile(token)
     u = p.get('userinfo') or {}
     mobile = str(u.get('mobile') or '')
-    print(f'账号 : id={u.get("id")} 手机={mobile[:3]}****{mobile[-4:] if mobile else ""} '
+    print(f'账号 : id={u.get("id")} 手机={redact.phone(mobile) or "（无）"} '
           f'余额={_money(u.get("money"))}')
     has = hm.has_using(token)
     print(f'在充 : {"是" if has.get("has") else "否"}'
@@ -942,7 +944,7 @@ def cmd_once(args, cfg: dict) -> int:
 def cmd_settoken(args, cfg: dict) -> int:
     tok = (args.token or args.value or '').strip().strip('"').strip("'")
     if not tok:
-        print('用法：python xiaoha/huiming_watch.py settoken "<token>"')
+        print('用法：python evwatch/huiming_watch.py settoken "<token>"')
         print('token 在哪：抓包里 profile 响应的 data.userinfo.token')
         return 2
     print('验证中…')
@@ -1180,11 +1182,11 @@ def main() -> int:
                                     'sim', 'settoken', 'stop', 'current',
                                     'price', 'check'])
     ap.add_argument('value', nargs='?', help='settoken 用：新 token')
-    ap.add_argument('--config', default='huiming.json')
-    ap.add_argument('--fallback-session', default='session.json',
+    ap.add_argument('--config', default=paths.config('huiming.json'))
+    ap.add_argument('--fallback-session', default=paths.config('session.json'),
                     help='只从这里借 dingtalk_webhook / dingtalk_secret')
-    ap.add_argument('--csv', default='huiming.csv')
-    ap.add_argument('--state', default='.huiming_state.json')
+    ap.add_argument('--csv', default=paths.data('huiming.csv'))
+    ap.add_argument('--state', default=paths.data('.huiming_state.json'))
     ap.add_argument('--order-id', help='盯死某一单（调试用）')
     ap.add_argument('--interval', type=int, default=300, help='空闲轮询（秒）')
     ap.add_argument('--interval-active', type=int, default=60, help='充电中轮询（秒）')
@@ -1213,7 +1215,7 @@ def main() -> int:
                     help='整点后的宽限分钟数：实测 1:02 内仍按 1 小时（默认 2）')
     ap.add_argument('--no-hour-guard', action='store_true',
                     help='关闭整点保护（只在平台确实按整点向上取整时才需要）')
-    ap.add_argument('--battery-csv', default='battery.csv',
+    ap.add_argument('--battery-csv', default=paths.data('battery.csv'),
                     help='小哈电池日志；读得到就直接用真实 SOC（0=不读）')
     ap.add_argument('--battery-max-age', type=float, default=300,
                     help='电池日志超过 N 秒就当过期，不采用')
@@ -1257,7 +1259,7 @@ def main() -> int:
     token = cfg.get('token')
     if not token:
         print(f'找不到 token。先抓包，然后：')
-        print(f'  python xiaoha/huiming_watch.py settoken "<profile 响应里的 data.userinfo.token>"')
+        print(f'  python evwatch/huiming_watch.py settoken "<profile 响应里的 data.userinfo.token>"')
         return 2
 
     if args.cmd == 'current':

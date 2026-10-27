@@ -37,20 +37,20 @@ tower.py — 中国铁塔充电（charge-api.chinatowercom.cn）：电池端说�
   * 但它是**单点登录** —— 手机上再进一次小程序，手上这份立刻作废：
     `code=303 账号已在其他设备登录`（或 401）
   * 所以策略是「抓包优先、短信兜底」：
-      抓包   → `python3 xiaoha/tower_login.py use-capture`（从最近一份请求里抠 Authorization）
-      兜底   → `python3 xiaoha/tower_login.py relogin --mobile 手机号`（验证码取 iCloud 转发文件）
+      抓包   → `python3 evwatch/tower_login.py use-capture`（从最近一份请求里抠 Authorization）
+      兜底   → `python3 evwatch/tower_login.py relogin --mobile 手机号`（验证码取 iCloud 转发文件）
       watch  → 遇 303 自动走短信兜底（`--no-relogin` 可关，半小时最多一次）
 
 用法：
-  python3 xiaoha/tower.py status                 # 现在在充吗？充到哪了
-  python3 xiaoha/tower.py watch                  # 常驻：电池端一停 → 立刻结束桩（推荐）
-  python3 xiaoha/tower.py watch --dry-run        # 只判定不真停（第一次先这么跑）
-  python3 xiaoha/tower.py watch --pile-only      # 不读电池，退回桩侧电流兜底
-  python3 xiaoha/tower.py start --plug HBLF2000xxxx --yes                 # 按时长开充
-  python3 xiaoha/tower.py start --plug HBLF2000xxxx --full --yes          # 开「充满自停」（桩判得晚）
-  python3 xiaoha/tower.py stop                   # 立刻结束当前这单（人工）
-  python3 xiaoha/tower.py list                   # 进行中/最近订单
-  python3 xiaoha/tower.py sim                    # 离线演示判定逻辑
+  python3 evwatch/tower.py status                 # 现在在充吗？充到哪了
+  python3 evwatch/tower.py watch                  # 常驻：电池端一停 → 立刻结束桩（推荐）
+  python3 evwatch/tower.py watch --dry-run        # 只判定不真停（第一次先这么跑）
+  python3 evwatch/tower.py watch --pile-only      # 不读电池，退回桩侧电流兜底
+  python3 evwatch/tower.py start --plug HBLF2000xxxx --yes                 # 按时长开充
+  python3 evwatch/tower.py start --plug HBLF2000xxxx --full --yes          # 开「充满自停」（桩判得晚）
+  python3 evwatch/tower.py stop                   # 立刻结束当前这单（人工）
+  python3 evwatch/tower.py list                   # 进行中/最近订单
+  python3 evwatch/tower.py sim                    # 离线演示判定逻辑
 """
 from __future__ import annotations
 
@@ -66,14 +66,16 @@ import urllib.request
 from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from xiaoha.net import describe as net_describe  # noqa: E402
-from xiaoha.net import urlopen as _urlopen  # noqa: E402
-from xiaoha.notify import dingtalk  # noqa: E402
+from evwatch.net import describe as net_describe  # noqa: E402
+from evwatch.net import urlopen as _urlopen  # noqa: E402
+from evwatch.notify import dingtalk  # noqa: E402
+from evwatch import paths  # noqa: E402
+from evwatch import redact  # noqa: E402
 
 BASE = 'https://charge-api.chinatowercom.cn:18443'
 APPID = 'wxf295d9e03b73e077'
 # iOS 快捷指令把验证码写这里（短信兜底取码用，和哈啰共用）
-ICLOUD_DIR = os.path.expanduser('~/Library/Mobile Documents/com~apple~CloudDocs/xiaoha')
+ICLOUD_DIR = os.path.expanduser('~/Library/Mobile Documents/com~apple~CloudDocs/evwatch')
 # iOS 上抓包拿到的 Authorization 丢这里，watch 会自动热替换
 TOKEN_INBOX = os.path.join(ICLOUD_DIR, 'tower_token.txt')
 UA = ('Mozilla/5.0 (iPhone; CPU iPhone OS 26_6_1 like Mac OS X) AppleWebKit/605.1.15 '
@@ -325,7 +327,8 @@ class StopDecider:
     """
 
     def __init__(self, confirm=2, warmup_min=3, full_current=0.5, min_current=0.3,
-                 peak_ratio=0.25, active_current=1.0, pile_fallback=True):
+                 peak_ratio=0.25, active_current=1.0, pile_fallback=True,
+                 target_soc=0.0, cold_soc=98.0):
         self.confirm = confirm
         self.warmup_min = warmup_min
         self.full_current = full_current
@@ -333,6 +336,8 @@ class StopDecider:
         self.peak_ratio = peak_ratio
         self.active_current = active_current
         self.pile_fallback = pile_fallback
+        self.target_soc = target_soc          # >0：充到该 SOC 就停（用户主动「够用就停」）
+        self.cold_soc = cold_soc              # 冷启动兜底：没见「充电中」但电量已到这个高度
         self.order = None
         self.peak = 0.0
         self.pile_active = False
@@ -391,19 +396,36 @@ class StopDecider:
                           batt_age_min=(round((batt.get('age') or 0) / 60, 1)
                                         if batt.get('age') else None))
 
-            if fresh and elapsed_min >= self.warmup_min:
-                # 「电池已不在充电」：必须先见过充电中，避免刚插上时 status=0 直接误判。
-                # 两条证据等价：① chargeStatus 从 1 变 0/-1；② SOC 满且电池电流≈0
-                stopped_by_status = self.seen_charging and status in ('0', '-1')
+            if elapsed_min >= self.warmup_min:
+                # ① 正常路径：chargeStatus 从 1 变 0/-1（必须先见过「充电中」）
+                # ② 冷启动兜底：服务重启 / 断网很久之后才恢复，seen_charging 已丢，
+                #    但电池此时报「未充电/断电」且电量很高 —— 不能因为没见过 1 就不管
+                # ③ 目标电量：用户主动「够用就停」（--target-soc）
+                cold = (not self.seen_charging and status in ('0', '-1')
+                        and soc is not None and soc >= self.cold_soc)
+                stopped_by_status = (self.seen_charging and status in ('0', '-1')) or cold
                 stopped_by_soc = (self.seen_charging and soc is not None and soc >= 100
                                   and bcur is not None and abs(bcur) <= self.full_current)
-                if stopped_by_status or stopped_by_soc:
+                hit_target = bool(self.target_soc) and soc is not None and soc >= self.target_soc
+                # 「已经停了」这个方向不必等新报告：同一份缓存连着两次仍然报停，就是事实。
+                # （原先硬等 reportTime 前进，实测多等 2 分钟、白付 0.11 元）
+                age = batt.get('age')
+                strong = (status in ('0', '-1') and soc is not None and soc >= self.cold_soc
+                          and age is not None and age <= 180)   # 缓存太旧就不当证据
+                if (stopped_by_status or stopped_by_soc or hit_target) and (fresh or strong):
                     self.stop_streak += 1
                 else:
                     self.stop_streak = 0
 
                 if self.stop_streak >= self.confirm:
-                    if stopped_by_status:
+                    if hit_target and not (stopped_by_status or stopped_by_soc):
+                        why = (f'已充到目标电量 {soc}%'
+                               f'（--target-soc {self.target_soc:g}，连续 {self.stop_streak} 次）')
+                    elif cold and not self.seen_charging:
+                        label = '已断电' if status == '-1' else '未充电'
+                        why = (f'重启/断网恢复后首次读到电池已是「{label}」且电量 {soc}%'
+                               f'（连续 {self.stop_streak} 次）')
+                    elif stopped_by_status:
                         label = '已断电' if status == '-1' else '未充电'
                         why = (f'电池 chargeStatus 已从「充电中」变为「{label}」'
                                f'（连续 {self.stop_streak} 次）')
@@ -624,14 +646,14 @@ def token_info(token: str) -> str:
         return '未知'
 
 
-def haha_state(session_path: str = 'session.json', force: bool = True) -> dict | None:
+def haha_state(session_path: str = paths.config('session.json'), force: bool = True) -> dict | None:
     """读哈啰电池端状态 —— 这是「该不该停」的权威来源。
 
     返回 {'soc','status','current','volt','batt_ts','age','batteryNo'}，拿不到返回 None。
     force=True 会像小程序「刷新」那样先打一发查询指令，尽量拿到新鲜值。
     """
     try:
-        from xiaoha.battery_watch import snapshot
+        from evwatch.battery_watch import snapshot
         s = snapshot(load_json(session_path), detail=True, force=force)
     except Exception:
         return None
@@ -837,7 +859,7 @@ def relogin_capability(session: dict, args) -> tuple[bool, str | None, str | Non
     need_probe = not mobile or not oid
     if need_probe:
         try:
-            from xiaoha.tower_login import detect_mobile, detect_open_id
+            from evwatch.tower_login import detect_mobile, detect_open_id
             if not oid:
                 oid = detect_open_id()
             if not mobile:
@@ -852,7 +874,7 @@ def relogin_capability(session: dict, args) -> tuple[bool, str | None, str | Non
 def inbox_token(path: str = TOKEN_INBOX) -> tuple[str | None, str | None, float]:
     """读 iCloud 上的 token 收件箱（iPhone 抓包后丢这里）。返回 (token, deviceId, mtime)"""
     try:
-        from xiaoha.tower_login import read_token_inbox
+        from evwatch.tower_login import read_token_inbox
         return read_token_inbox(path)
     except Exception:
         return None, None, 0.0
@@ -880,7 +902,8 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
     det = StopDecider(confirm=args.confirm, warmup_min=args.warmup_min,
                       full_current=args.full_current, min_current=args.min_current,
                       peak_ratio=args.peak_ratio, active_current=args.active_current,
-                      pile_fallback=not args.pile_only)
+                      pile_fallback=not args.pile_only,
+                      target_soc=args.target_soc, cold_soc=args.cold_soc)
     vs = (ValueStop(min_soc=args.min_soc, min_gain=args.min_gain,
                     max_per_pct=args.max_per_pct, lookahead_min=args.lookahead_min,
                     confirm=args.smart_confirm, min_minutes=args.smart_min_minutes,
@@ -917,6 +940,9 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
               f"或 SOC 100% 且电池电流≤{args.full_current}A")
         print(f"         桩侧仅作兜底（--pile-only 可关掉电池端 / --no-pile-fallback 可关掉兜底）")
     print(f"保温   : 开充后 {args.warmup_min} 分钟内不判；必须先见到「充电中」")
+    if args.target_soc:
+        print(f"目标   : 充到 {args.target_soc:g}% 就停（--target-soc）")
+    print(f"冷启   : 重启/断网恢复后，若电池已停充且电量 ≥{args.cold_soc:g}% 也判停")
     if vs:
         unit = args.billing_unit
         mode = (f'整段 {unit:g} 分钟' if unit else '自动识别（实时计费 / 30 / 60 分钟整段）')
@@ -931,7 +957,7 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
     print(f"推送   : {'钉钉/企业微信' if has_hook else '未配置（只写日志和 CSV）'}")
     # 登录态策略：抓包 token 优先（一次管半年），被挤下线时才走短信兜底
     relogin_ready, relogin_mobile, _oid = relogin_capability(session, args)
-    print(f"续期   : " + (f'短信兜底开（{relogin_mobile}，303 时自动发码）'
+    print(f"续期   : " + (f'短信兜底开（{redact.phone(relogin_mobile)}，303 时自动发码）'
                           if relogin_ready else '关闭（303 只告警，重抓或手动 relogin）'))
     print(f"token  : " + (f'iCloud 收件箱热更新开（{os.path.basename(args.token_inbox)}，'
                           f'每 {args.token_check}s 看一次）'
@@ -1131,7 +1157,7 @@ def cmd_watch(tower: Tower, session: dict, args) -> int:
                 if relogin_ready and time.time() - last_relogin > 1800:
                     last_relogin = time.time()
                     try:
-                        from xiaoha.tower_login import auto_relogin
+                        from evwatch.tower_login import auto_relogin
                         args.relogin_mobile = relogin_mobile
                         tok = auto_relogin(args, args.session)
                         if tok:
@@ -1211,8 +1237,8 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(description='铁塔充电：以电池端为准，电池停了就结束桩')
     ap.add_argument('cmd', choices=['status', 'watch', 'start', 'stop', 'list', 'sim'])
-    ap.add_argument('--session', default='tower_session.json', help='铁塔登录态文件')
-    ap.add_argument('--haha-session', default='session.json', help='哈啰登录态文件（电池端的权威来源）')
+    ap.add_argument('--session', default=paths.config('tower_session.json'), help='铁塔登录态文件')
+    ap.add_argument('--haha-session', default=paths.config('session.json'), help='哈啰登录态文件（电池端的权威来源）')
     ap.add_argument('--pile-only', action='store_true', help='不读电池，只靠桩侧电流（兜底模式）')
     ap.add_argument('--no-pile-fallback', dest='pile_fallback', action='store_false',
                     help='不启用桩侧兜底，只认电池端')
@@ -1225,6 +1251,10 @@ def main() -> int:
     ap.add_argument('--active-current', type=float, default=1.0,
                     help='桩侧兜底：必须先见到这个电流（A）')
     ap.add_argument('--confirm', type=int, default=2, help='连续多少次才认定「电池停了」')
+    ap.add_argument('--target-soc', type=float, default=0.0,
+                    help='充到该 SOC 就停（0=不启用，默认充满为止）。够用就停时用，例如 90')
+    ap.add_argument('--cold-soc', type=float, default=98.0,
+                    help='冷启动兜底：没见过「充电中」但电量已达该值且已停充，也判停（默认 98）')
     ap.add_argument('--warmup-min', type=float, default=3, help='开充后多久内不判（分钟）')
     ap.add_argument('--peak-ratio', type=float, default=0.25, help='桩侧兜底：跌到峰值的多少算满')
     # —— 价值判停：再占一段不划算就提前收 ——
@@ -1259,8 +1289,8 @@ def main() -> int:
     ap.add_argument('--pay-type', type=int, default=2, help='payType，默认 2（余额）')
     ap.add_argument('--site-type', type=int, default=1, help='站点 type（客户端 7→2，其余→1）')
     ap.add_argument('--yes', action='store_true', help='start 时不加就只打印报文，不真的开充')
-    ap.add_argument('--state', default='.tower_state.json')
-    ap.add_argument('--csv', default='tower_charge.csv')
+    ap.add_argument('--state', default=paths.data('.tower_state.json'))
+    ap.add_argument('--csv', default=paths.data('tower_charge.csv'))
     ap.add_argument('--dingtalk', help='钉钉机器人 webhook')
     ap.add_argument('--dingtalk-secret', help='钉钉加签密钥')
     ap.add_argument('--webhook', help='企业微信机器人地址')

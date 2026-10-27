@@ -10,11 +10,11 @@ pile_watch.py — 麦希充充电桩监控（第二数据源，与小哈电池�
   3. 充电结束         —— 结束原因（28 条字典全解析）+ 用电量 + 实付；故障类原因单独标注
 
 用法：
-  python xiaoha/pile_watch.py ping                 # 验 token + 最近一单
-  python xiaoha/pile_watch.py orders               # 订单列表
-  python xiaoha/pile_watch.py once                 # 一份完整快照
-  python xiaoha/pile_watch.py watch --interval 300 --interval-active 60
-  python xiaoha/pile_watch.py sim                  # 离线演示状态机，不联网
+  python evwatch/pile_watch.py ping                 # 验 token + 最近一单
+  python evwatch/pile_watch.py orders               # 订单列表
+  python evwatch/pile_watch.py once                 # 一份完整快照
+  python evwatch/pile_watch.py watch --interval 300 --interval-active 60
+  python evwatch/pile_watch.py sim                  # 离线演示状态机，不联网
 """
 from __future__ import annotations
 
@@ -25,11 +25,13 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from xiaoha import pile  # noqa: E402
-from xiaoha.csvsink import CsvSink  # noqa: E402
-from xiaoha.net import describe as net_describe  # noqa: E402
-from xiaoha.notify import push as push_any  # noqa: E402
-from xiaoha.net import urlopen as _urlopen  # noqa: E402
+from evwatch import pile  # noqa: E402
+from evwatch.csvsink import CsvSink  # noqa: E402
+from evwatch.net import describe as net_describe  # noqa: E402
+from evwatch.notify import push as push_any  # noqa: E402
+from evwatch.net import urlopen as _urlopen  # noqa: E402
+from evwatch import paths  # noqa: E402
+from evwatch import redact  # noqa: E402
 import urllib.request  # noqa: E402
 
 HEADER = ['ts', 'orderId', 'active', 'status', 'elapsed_s', 'totalPrice',
@@ -272,7 +274,7 @@ def load_config(path: str, fallback: str | None = None) -> dict:
     没必要再带一份身份信息。
 
     优先级（后面的覆盖前面的）：
-        session.json 的 mobile  →  pile.json 的 phone（旧配置兼容）  →  环境变量 XIAOHA_PHONE
+        session.json 的 mobile  →  pile.json 的 phone（旧配置兼容）  →  环境变量 EVWATCH_PHONE
     """
     cfg: dict = {}
     src = ''
@@ -299,10 +301,10 @@ def load_config(path: str, fallback: str | None = None) -> dict:
                 src = f'{os.path.basename(path)} 的 phone（旧配置，建议挪到 session.json）'
             cfg.update(own)
 
-    env_phone = os.environ.get('XIAOHA_PHONE', '').strip()
+    env_phone = os.environ.get('EVWATCH_PHONE', '').strip()
     if env_phone:
         cfg['phone'] = env_phone
-        src = '环境变量 XIAOHA_PHONE'
+        src = '环境变量 EVWATCH_PHONE'
 
     if src:
         cfg['_phone_from'] = src
@@ -342,8 +344,8 @@ def log_token_expiry(cfg: dict) -> None:
     except Exception:
         return
     try:
-        os.makedirs('logs', exist_ok=True)
-        with open('logs/pile_token.log', 'a', encoding='utf-8') as fh:
+        paths.ensure_dirs()
+        with open(paths.log('pile_token.log'), 'a', encoding='utf-8') as fh:
             fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},issued={t},"
                      f"lived_h={(time.time() - t0) / 3600:.2f}\n")
     except Exception:
@@ -401,14 +403,14 @@ def cmd_login(args, cfg: dict) -> int:
     手机号不硬编码，也不单独存在 pile.json：
       1. --phone 显式传入
       2. session.json 的 "mobile"（全局配置，推荐）
-      3. 环境变量 XIAOHA_PHONE
+      3. 环境变量 EVWATCH_PHONE
     """
     phone = (args.phone or cfg.get('phone') or '').strip()
     if not phone:
         print('找不到手机号。三选一：')
         print('  1) session.json 里写 "mobile": "13800138000"   ← 全局配置，推荐')
-        print('  2) python xiaoha/pile_watch.py login --phone 13800138000')
-        print('  3) 环境变量 XIAOHA_PHONE=13800138000')
+        print('  2) python evwatch/pile_watch.py login --phone 13800138000')
+        print('  3) 环境变量 EVWATCH_PHONE=13800138000')
         print('只能换你自己手机号的 token。')
         return 2
     if not args.phone:
@@ -548,7 +550,7 @@ def cmd_settoken(args, cfg: dict) -> int:
     """
     tok = (args.token or args.value or '').strip().strip('"').strip("'")
     if not tok:
-        print('用法：python xiaoha/pile_watch.py settoken "<token>"')
+        print('用法：python evwatch/pile_watch.py settoken "<token>"')
         print('token 在哪：抓包里 checkPhoneNumber 响应的 data.token 字段')
         return 2
     if tok.count('.') != 2:
@@ -594,14 +596,14 @@ def main() -> int:
     ap.add_argument('cmd', choices=['ping', 'orders', 'once', 'watch', 'sim', 'settoken',
                                     'login', 'status', 'stop'])
     ap.add_argument('value', nargs='?', help='settoken 用：新 token（也可以写成 --token）')
-    ap.add_argument('--config', default='pile.json')
-    ap.add_argument('--fallback-session', default='session.json',
+    ap.add_argument('--config', default=paths.config('pile.json'))
+    ap.add_argument('--fallback-session', default=paths.config('session.json'),
                     help='全局配置：从这里读 dingtalk_webhook / dingtalk_secret / mobile')
     ap.add_argument('--interval', type=int, default=300, help='空闲轮询间隔（秒）')
     ap.add_argument('--interval-active', type=int, default=60, help='充电中轮询间隔（秒）')
     ap.add_argument('--noload-after', type=int, default=180, help='功率持续 0W 多少秒后告警')
-    ap.add_argument('--csv', default='pile.csv')
-    ap.add_argument('--state', default='.pile_state.json')
+    ap.add_argument('--csv', default=paths.data('pile.csv'))
+    ap.add_argument('--state', default=paths.data('.pile_state.json'))
     ap.add_argument('--heartbeat', type=int, default=30, help='每 N 分钟打一行心跳（0=关闭）')
     ap.add_argument('--dingtalk')
     ap.add_argument('--dingtalk-secret')
@@ -710,7 +712,7 @@ def main() -> int:
     print(f'推送   : {"钉钉" if (args.dingtalk or cfg.get("dingtalk_webhook")) else "未配置"}')
     _p = str(cfg.get('phone') or '').strip()
     if _p:
-        print(f'续期   : {cfg.get("_phone_from") or "配置"} → {_p[:3]}****{_p[-4:]}'
+        print(f'续期   : {cfg.get("_phone_from") or "配置"} → {redact.phone(_p)}'
               f'（token 失效自动重登）')
     else:
         print('续期   : 未配手机号（session.json 的 mobile），token 失效不会自动重登')

@@ -7,7 +7,7 @@ A. 离线向量测试（任何环境都能跑，不需要抓包、不需要登�
    - 签名复算：固定 timestamp/nonce 必须得到固定 signature
    - 固定 IV 的确定性：同明文两次加密必须完全一致
 
-B. 真实抓包校验（可选，仅当目录下有 `[NNN] request_switchpowerapi...` 抓包时）
+B. 真实抓包校验（可选，仅当 `captures/小哈智电/` 下有 `[NNN] request_switchpowerapi...` 时）
    - 所有密文都能解出 JSON
    - 所有请求的 signature 都能复算一致
 
@@ -19,9 +19,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from xiaoha.xh_crypto import decrypt, encrypt, parse_capture, sign, verify_sign  # noqa: E402
+from evwatch.hb_crypto import decrypt, encrypt, parse_capture, sign, verify_sign  # noqa: E402
+from evwatch import paths  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = paths.ROOT
 
 # ---- 已知答案向量（由本实现生成后固化，用于回归）----
 KAT_PLAIN = '{"a":1}'
@@ -62,8 +63,8 @@ def part_a() -> bool:
 
 
 def part_b() -> bool:
-    reqs = sorted(glob.glob(os.path.join(ROOT, '[[]*request_switchpower*')))
-    resps = sorted(glob.glob(os.path.join(ROOT, '[[]*response_switchpower*')))
+    reqs = sorted(glob.glob(os.path.join(paths.HELLOBIKE_CAPTURE_DIR, '[[]*request_switchpower*')))
+    resps = sorted(glob.glob(os.path.join(paths.HELLOBIKE_CAPTURE_DIR, '[[]*response_switchpower*')))
     if not reqs and not resps:
         print('  未找到抓包样本，跳过真实数据校验（正常）')
         return True
@@ -106,22 +107,22 @@ def part_c() -> bool:
     - 判据以电池端为准：chargeStatus 1→0 连续 N 次才停；刚插上（status=0）不能停
     - 电池同一份缓存（report_ts 不变）不重复计数
     - 电池数据缺失时回落到桩侧兜底
-    - 若有 `铁塔充电_raw/` 抓包，再拿真实响应体校验一遍
+    - 若有 `captures/铁塔充电_raw/` 抓包，再拿真实响应体校验一遍
     """
-    from xiaoha.tower import (CHARGE_TYPE_FULL, CHARGE_TYPE_TIME, StopDecider,
+    from evwatch.tower import (CHARGE_TYPE_FULL, CHARGE_TYPE_TIME, StopDecider,
                               end_charge_payload, snap_from_detail, start_payload)
 
     ok = True
 
-    body = json.dumps(end_charge_payload(2536966, 'CDC000000000000000', True),
+    body = json.dumps(end_charge_payload(2536900, 'CDC000000000000000', True),
                       separators=(',', ':'), ensure_ascii=False)
-    want = '{"plugId":2536966,"orderNum":"CDC000000000000000","openDoor":1}'
+    want = '{"plugId":2536900,"orderNum":"CDC000000000000000","openDoor":1}'
     if body != want:
         print(f'  ✗ endCharge 请求体不对：{body}')
         ok = False
 
-    full = start_payload('2536966', full=True, pay_money=6)
-    timed = start_payload('2536966', full=False, hours=2, pay_money=1)
+    full = start_payload('2536900', full=True, pay_money=6)
+    timed = start_payload('2536900', full=False, hours=2, pay_money=1)
     if full['chargeType'] != CHARGE_TYPE_FULL or full['time'] != 0:
         print(f'  ✗ 充满自停报文不对：{full}')
         ok = False
@@ -129,7 +130,7 @@ def part_c() -> bool:
         print(f'  ✗ 按时长报文不对：{timed}')
         ok = False
 
-    raw = os.path.join(ROOT, '铁塔充电_raw')
+    raw = paths.TOWER_CAPTURE_DIR
     resp = os.path.join(raw, '[353] response_charge-api.chinatowercom.cn_message.txt')
     if os.path.exists(resp):
         cap = parse_capture(resp)
@@ -196,7 +197,7 @@ def part_c() -> bool:
         ok = False
 
     # 2026-10-23 实盘：桩不上报读数/度数时，不能把它们当实测值
-    from xiaoha.tower import full_text, snap_text
+    from evwatch.tower import full_text, snap_text
     noshow = snap_from_detail({'resData': {'orderNum': 'X', 'plugNum': 'DTMF00000000', 'plugId': 1,
                                            'startTime': 1_700_000_000_000,
                                            'currentTime': 1_700_001_000_000,
@@ -229,7 +230,7 @@ def part_c() -> bool:
         ok = False
 
     # 价值判停（2026-10-23 需求）：本段涨不了几个点就别再占一段
-    from xiaoha.tower import ValueStop
+    from evwatch.tower import ValueStop
 
     def vfeed(vs, mins, soc, cost=None):
         return vs.feed({'orderNum': 'V', 'elapsed': mins * 60.0,
@@ -292,6 +293,27 @@ def part_c() -> bool:
         print(f'  ✗ 实时计费被误判成整段（unit={vs6.unit}）')
         ok = False
 
+    # 冷启动：服务重启 / 断网很久后恢复，seen_charging 已丢，但电池已经报停且电量很高
+    det7 = StopDecider(confirm=2, warmup_min=3)
+    cold = None
+    for mins in (5, 6):
+        cold = cold or det7.feed(pile(mins, 5.0),
+                                 {'soc': 99, 'status': '0', 'current': 0.0,
+                                  'batt_ts': 7777, 'age': 20})
+    if not cold:
+        print('  ✗ 冷启动后电池已停充却不判停（会一直充到桩自停）')
+        ok = False
+
+    # 目标电量：--target-soc 90，到了就停（还在充电中也停）
+    det8 = StopDecider(confirm=2, warmup_min=3, target_soc=90)
+    tgt = None
+    for i, soc in enumerate((88, 90, 91)):
+        tgt = tgt or det8.feed(pile(5 + i), {'soc': soc, 'status': '1',
+                                             'current': 16.0, 'batt_ts': 8800 + i, 'age': 20})
+    if not tgt:
+        print('  ✗ 到了 --target-soc 却没停')
+        ok = False
+
     print(f'  铁塔判定：{"OK" if ok else "FAIL"}')
     return ok
 
@@ -303,7 +325,7 @@ def part_d() -> bool:
     - 有登录抓包时，用抓包里的手机号/时间戳复算，必须与抓包 sign 一致
     - 登录报文结构、RSA 密文长度（JSEncrypt 1024bit/PKCS1v15 → base64 172 字符）
     """
-    from xiaoha.tower_login import _rsa, code_sign, login_payload, send_code_payload
+    from evwatch.tower_login import _rsa, code_sign, login_payload, send_code_payload
 
     ok = True
     kat = code_sign('13800138000', 1_700_000_000_000)
@@ -327,7 +349,7 @@ def part_d() -> bool:
         ok = False
 
     # token 收件箱解析：手机端存什么格式都要能吃，且必须能带出 deviceId
-    from xiaoha.tower_login import parse_token, parse_token_file
+    from evwatch.tower_login import parse_token, parse_token_file
     tok = ('eyJhbGciOiJSUzI1NiJ9.eyJ1c2VyX25hbWUiOiJ0ZXN0IiwiZXhwIjo5OTk5OTk5OTk5fQ'
            '.c2lnbmF0dXJlX3BsYWNlaG9sZGVy')
     cases = [
@@ -350,7 +372,7 @@ def part_d() -> bool:
         ok = False
 
     # 有登录抓包就用真实数据复算（抓包不入库，没有就跳过）
-    raw = os.path.join(ROOT, '铁塔充电_raw')
+    raw = paths.TOWER_CAPTURE_DIR
     hit = None
     if os.path.isdir(raw):
         for name in sorted(os.listdir(raw)):

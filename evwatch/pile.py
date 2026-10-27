@@ -5,7 +5,7 @@ pile.py — 麦希充充电桩数据源（深圳北电云 chargeplatformapp）
   * 小哈：AES + HmacSHA1 签名，加密响应，数据是「电池电量」
   * 麦希充：明文 form-urlencoded，token 放在 body，数据是「充电订单 + 实时功率」
 
-所以本模块不碰 xh_crypto，只做表单 POST + JSON 解析。
+所以本模块不碰 hb_crypto，只做表单 POST + JSON 解析。
 
 接口（全部来自抓包实测，详见 麦希充-接口分析.md）：
   getPersonalInfo  token + 分页        → 我的订单列表（判断有没有进行中的订单）

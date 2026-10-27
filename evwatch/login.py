@@ -11,18 +11,18 @@ login.py — 小哈智电登录态自动续期（短信验证码登录）
 
 用法：
   # 1) 半自动：发码 → 你手输 → 写回 session.json（最简单）
-  python xiaoha/login.py relogin --mobile 13800138002
+  python evwatch/login.py relogin --mobile 13800138000
 
   # 2) 全自动：从短信转发的落地文件里轮询验证码
-  python xiaoha/login.py relogin --mobile 138... --code-file /path/to/sms.txt --timeout 180
+  python evwatch/login.py relogin --mobile 138... --code-file /path/to/sms.txt --timeout 180
 
   # 3) 全自动：外部命令吐验证码（邮件/接口/Bark 都行）
-  python xiaoha/login.py relogin --mobile 138... --code-cmd "curl -s http://xxx/lastcode"
+  python evwatch/login.py relogin --mobile 138... --code-cmd "curl -s http://xxx/lastcode"
 
   # 4) 只发码 / 只登录 / 只看请求长什么样
-  python xiaoha/login.py send-code --mobile 138...
-  python xiaoha/login.py login --mobile 138... --code 7434
-  python xiaoha/login.py send-code --mobile 138... --dry-run
+  python evwatch/login.py send-code --mobile 138...
+  python evwatch/login.py login --mobile 138... --code 7434
+  python evwatch/login.py send-code --mobile 138... --dry-run
 """
 from __future__ import annotations
 
@@ -38,17 +38,19 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from xiaoha.xh_crypto import UA, APPID  # noqa: E402
-from xiaoha.net import urlopen as _urlopen  # noqa: E402
+from evwatch.hb_crypto import UA, APPID  # noqa: E402
+from evwatch.net import urlopen as _urlopen  # noqa: E402
+from evwatch import paths  # noqa: E402
+from evwatch import redact  # noqa: E402
 
 API = 'https://api.hellobike.com/api'
 SYSTEM_CODE = 'LB64'
-ICLOUD_DIR = os.path.expanduser('~/Library/Mobile Documents/com~apple~CloudDocs/xiaoha')
+ICLOUD_DIR = os.path.expanduser('~/Library/Mobile Documents/com~apple~CloudDocs/evwatch')
 
 SHORTCUT_GUIDE = """\
 # 用 iPhone 快捷指令把验证码转发到 iCloud
 
-目标：短信到达手机 → 自动抽出验证码 → 写进 iCloud 的 `xiaoha/` 目录 → Mac 上的脚本读它。
+目标：短信到达手机 → 自动抽出验证码 → 写进 iCloud 的 `evwatch/` 目录 → Mac 上的脚本读它。
 
 ## 一、手机端建快捷指令
 
@@ -61,7 +63,7 @@ SHORTCUT_GUIDE = """\
    ② 匹配文本：快捷输入
         正则：\\d{4,6}
    ③ 存储文件
-        存储到：iCloud Drive → xiaoha
+        存储到：iCloud Drive → evwatch
         文件名：code.txt
         如果已存在：覆盖（没有这个选项就保持默认，脚本会读目录里最新的文件）
    ```
@@ -70,14 +72,14 @@ SHORTCUT_GUIDE = """\
 ## 二、Mac 端验证
 
 ```bash
-ls -l "$HOME/Library/Mobile Documents/com~apple~CloudDocs/xiaoha"
+ls -l "$HOME/Library/Mobile Documents/com~apple~CloudDocs/evwatch"
 ```
 
 ## 三、注意
 
 - iCloud 同步有 3~30 秒延迟，脚本默认最多等 180 秒，够用。
 - 如果 Mac 上看到 `code.txt.icloud` 这种**占位文件**，说明还没下载到本地：
-  打开一次「访达 → iCloud 云盘 → xiaoha」即可，或让脚本多等一轮。
+  打开一次「访达 → iCloud 云盘 → evwatch」即可，或让脚本多等一轮。
 - 目录里现在不止这一件事：还有 `tower_token.txt`（铁塔 token）、`verify_code.txt`（铁塔验证码）
   和几份 `说明*.md`。脚本扫目录时会**跳过**这些已知文件，不会把 JWT 里的数字当验证码。
 - 脚本取的是「发码之后被改动的**最新**文件」，不依赖固定文件名（哈啰这条链路留着的兼容行为），
@@ -265,7 +267,7 @@ def main() -> int:
     ap.add_argument('--code-cmd', help='执行命令从标准输出取验证码')
     ap.add_argument('--timeout', type=int, default=180)
     ap.add_argument('--ssid', help='默认自动生成，一般不用管')
-    ap.add_argument('--session', default='session.json')
+    ap.add_argument('--session', default=paths.config('session.json'))
     ap.add_argument('--dry-run', action='store_true', help='只打印请求体，不发')
     args = ap.parse_args()
 
@@ -281,7 +283,7 @@ def main() -> int:
         print(SHORTCUT_GUIDE)
         if args.mobile:
             print('\n配好快捷指令后，直接跑：')
-            print(f'  python3 xiaoha/login.py relogin --mobile {args.mobile} --code-dir "{ICLOUD_DIR}"')
+            print(f'  python3 evwatch/login.py relogin --mobile {redact.phone(args.mobile)} --code-dir "{ICLOUD_DIR}"')
         return 0
 
     if args.cmd in ('send-code', 'login', 'relogin') and not args.mobile:
@@ -291,10 +293,11 @@ def main() -> int:
     if args.cmd == 'send-code':
         p = send_code_payload(args.mobile, ssid)
         if args.dry_run:
-            print(json.dumps(p, ensure_ascii=False, separators=(',', ':')))
+            print(json.dumps(redact.payload(p), ensure_ascii=False, separators=(',', ':')))
+            print('（手机号 / 签名已打码；实际请求用的是你传入的真实号码）')
             return 0
         print('发送结果:', send_code(args.mobile, ssid))
-        print(f'ssid={ssid}（登录时要用同一个）')
+        print(f'ssid={redact.ssid(ssid)}（登录时要用同一个）')
         return 0
 
     if args.cmd == 'login':
@@ -303,7 +306,8 @@ def main() -> int:
             return 2
         p = login_payload(args.mobile, args.code, ssid)
         if args.dry_run:
-            print(json.dumps(p, ensure_ascii=False, separators=(',', ':')))
+            print(json.dumps(redact.payload(p), ensure_ascii=False, separators=(',', ':')))
+            print('（手机号 / 签名已打码；实际请求用的是你传入的真实号码）')
             return 0
         data = login_sms(args.mobile, args.code, ssid)
         sess = save_session(args.session, args.mobile, data)
@@ -312,8 +316,11 @@ def main() -> int:
 
     # relogin：发码 → 取码 → 登录 → 写回
     if args.dry_run:
-        print(json.dumps(send_code_payload(args.mobile, ssid), ensure_ascii=False, separators=(',', ':')))
-        print(json.dumps(login_payload(args.mobile, '0000', ssid), ensure_ascii=False, separators=(',', ':')))
+        print(json.dumps(redact.payload(send_code_payload(args.mobile, ssid)),
+                         ensure_ascii=False, separators=(',', ':')))
+        print(json.dumps(redact.payload(login_payload(args.mobile, '0000', ssid)),
+                         ensure_ascii=False, separators=(',', ':')))
+        print('（手机号 / 签名已打码；实际请求用的是你传入的真实号码）')
         return 0
     print('发送验证码…')
     t0 = time.time()
@@ -325,8 +332,9 @@ def main() -> int:
         return 1
     data = login_sms(args.mobile, code, ssid)
     sess = save_session(args.session, args.mobile, data)
-    print(f"续期成功：userNewId={sess.get('userNewId')}  token={sess.get('token')[:8]}… 已写入 {args.session}")
-    print('下一步：python xiaoha/battery_watch.py ping')
+    print(f"续期成功：userNewId={sess.get('userNewId')}  "
+          f"token={redact.token(sess.get('token'))} 已写入 {args.session}")
+    print('下一步：python evwatch/battery_watch.py ping')
     return 0
 
 
