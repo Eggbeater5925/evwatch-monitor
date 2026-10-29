@@ -895,6 +895,19 @@ def cmd_check(args, cfg: dict) -> int:
     if e > 0:
         print(f'单价    : 电费 {fee / e:.3f} 元/度，服务费 {svc / e:.3f} 元/度')
 
+    # 分钟模型：把服务费换算成「按档位单价该计多少分钟」，用来验证
+    # 「按分钟计费 + 每小时送 1~3 分钟」这个说法。正数=平台少算（送分钟）。
+    minutes = (ft - st) / 60.0
+    if e > 0 and minutes > 0:
+        kw = e / (minutes / 60.0)
+        print(f'分钟模型: 平均 {kw:.3f}kW · 服务费 {svc / (minutes / 60):.2f} 元/小时 '
+              f'= {svc / minutes * 100:.2f} 分/分钟')
+        for rate in (1.5, 1.6):
+            bill_min = svc / (kw * rate / 60.0)
+            print(f'          按 {rate:.2f} 元/度 → 折合计费 {bill_min:.1f} 分钟，'
+                  f'实际 {minutes:.0f} 分钟，差 {minutes - bill_min:+.1f}'
+                  f'（{"平台少算" if minutes > bill_min else "平台多算"} {abs(minutes - bill_min):.1f} 分钟）')
+
     rep = check_report(d, args)
     if rep:
         print(rep.replace('【充电桩·荟铭】账单核对\n', ''))
