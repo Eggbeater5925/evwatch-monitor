@@ -463,6 +463,21 @@ def value_report(s: dict, args, soc: float) -> str:
     return '\n'.join(lines)
 
 
+def _verify_stopped(token: str, oid, wait: float = 3.0):
+    """结束请求后复查订单是否真的停了，返回 (status, done)。
+
+    done=True 明确停了；False 还在充；None 查不到（网络问题）。
+    """
+    time.sleep(wait)
+    try:
+        chk = hm.details(token, oid)
+        st_now = int(chk.get('status') or 0)
+        return st_now, (st_now == hm.FINISHED or bool(chk.get('finish_time')))
+    except Exception as e:
+        print(f'   → 复查失败：{e}')
+        return -1, None
+
+
 def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | None:
     """返回判满理由；None = 继续充。
 
@@ -1146,14 +1161,18 @@ def cmd_watch(args, cfg: dict) -> int:
                         try:
                             hm.close_charge(token, s['orderId'])
                             print('   → 已发送结束请求，3 秒后复查')
-                            time.sleep(3)
-                            try:
-                                chk = hm.details(token, s['orderId'])
-                                st_now = int(chk.get('status') or 0)
-                                done = st_now == hm.FINISHED or bool(chk.get('finish_time'))
-                            except Exception as e2:
-                                st_now, done = -1, None
-                                print(f'   → 复查失败：{e2}')
+                            st_now, done = _verify_stopped(token, s['orderId'])
+                            if done is False:
+                                # 桩不会自己停，停不掉就等于继续按小时计费（1.5 元/时），
+                                # 所以失败必须重试一次，而不是只推个告警。
+                                print('   → 状态没变，5 秒后重试一次')
+                                time.sleep(5)
+                                try:
+                                    hm.close_charge(token, s['orderId'])
+                                    st_now, done = _verify_stopped(token, s['orderId'])
+                                    print(f'   → 重试后：{hm.status_text(st_now)}')
+                                except hm.HmError as e3:
+                                    print(f'   → 重试失败：{e3}')
 
                             head = (f'【充电桩·荟铭】已自动结束' if done is True
                                     else '【充电桩·荟铭】结束请求已发，但状态没变')
@@ -1232,7 +1251,8 @@ def main() -> int:
     ap.add_argument('--noload-after', type=int, default=180, help='开始 N 秒后功率仍 0W 就告警')
     ap.add_argument('--load-watts', type=float, default=20, help='有载判定：≥N 瓦算在充')
     ap.add_argument('--idle-watts', type=float, default=8, help='空载判定：≤N 瓦算没充')
-    ap.add_argument('--full-minutes', type=float, default=10, help='空载持续 N 分钟判满（0=关）')
+    ap.add_argument('--full-minutes', type=float, default=5,
+                    help='空载持续 N 分钟判满（默认 5；桩不会自己停，多等 1 分钟就白付 2.5 分）')
     ap.add_argument('--capacity-kwh', type=float, default=0,
                     help='电池容量（度），如 72V40Ah≈2.88；填了才能按电量估 SOC')
     ap.add_argument('--start-soc', type=float, default=0,
