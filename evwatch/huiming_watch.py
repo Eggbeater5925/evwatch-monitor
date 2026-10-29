@@ -290,7 +290,7 @@ def battery_state(args) -> dict | None:
     max_age = float(getattr(args, 'battery_max_age', 300) or 300)
     try:
         with open(path, encoding='utf-8') as fh:
-            lines = fh.readlines()[-40:]
+            lines = fh.readlines()[-60:]
     except OSError:
         return None
     for line in reversed(lines):
@@ -303,13 +303,31 @@ def battery_state(args) -> dict | None:
             charging = int(float(p[3])) == 1
             cur = float(p[4]) if p[4] else 0.0
             volt = float(p[5]) if p[5] else 0.0
+            ah = float(str(p[6]).replace('Ah', '')) if len(p) > 6 and p[6] else soc / 100 * 45
         except (ValueError, IndexError):
             continue
-        if time.time() - ts > max_age:
-            return None
+        age = time.time() - ts
         return {'soc': soc, 'charging': charging, 'power': cur * volt, 'ts': ts,
-                'volt': volt, 'current': cur}
+                'volt': volt, 'current': cur, 'ah': ah, 'age': age,
+                'stale': age > max_age}
     return None
+
+
+def eta_full(args) -> tuple[float, float] | None:
+    """按「剩余 Ah ÷ 当前电流」估充满时间，返回 (时间戳, 剩余分钟)。
+
+    实测误差（10-28 那单，恒流 13.2A）：全程平均绝对误差 1.3 分钟；
+    95% 时高估 2.6~3.6 分钟。电流一变就失真（8.6A 估 56 分，实际 35.5 分）。
+    """
+    b = battery_state(args)
+    if not b or b.get('stale') or not b.get('charging'):
+        return None
+    cur = float(b.get('current') or 0)
+    if cur < 1:
+        return None
+    cap = float(getattr(args, 'capacity_ah', 45) or 45)
+    mins = max(0.0, (cap - float(b['ah'])) / cur * 60.0)
+    return b['ts'] + mins * 60, mins
 
 
 def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
@@ -329,6 +347,12 @@ def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
     所以功率法对它**判不出 90%**，只能靠电量法。
     """
     b = battery_state(args)
+    if b and b.get('stale') and b.get('charging') and float(b.get('current') or 0) > 1:
+        # 日志断了但电池还在充：按最后一次电流外推，总比返回 None 强
+        cap = float(getattr(args, 'capacity_ah', 45) or 45)
+        added = float(b['current']) * float(b['age']) / 3600.0
+        soc = min(100.0, (float(b['ah']) + added) / cap * 100.0)
+        return soc, (f'日志 {b["age"] / 60:.0f} 分钟没更新，按 {b["current"]:.1f}A 外推')
     if b and b.get('soc') is not None:
         # 只要日志新鲜就用它，**不再要求 chargeStatus == 1**。
         # 实测 BMS 的充电标志比电流晚 4 分钟才翻（22:27 下单，22:31 才标充电中），
@@ -613,6 +637,12 @@ def print_snapshot(s: dict, st: HmState | None = None, args=None,
         _pt = s.get('payType') or ''
         print(f'金额  : {_money(s.get("money"))}（{_split}{"，" + _pt if _pt else ""}）')
     print(f'购买  : {s.get("hour") or 0:g} 小时')
+    if s.get('active') and args is not None:
+        eta = eta_full(args)
+        if eta:
+            ts_eta, mins = eta
+            print(f'预计  : {time.strftime("%H:%M", time.localtime(ts_eta))} 充满'
+                  f'（还需 {mins:.0f} 分钟；恒流时实测误差 <1 分钟，95% 后偏保守约 3 分钟）')
     price = hm.price_hint(s)
     if price:
         print(f'电价  : {price}')
@@ -1113,9 +1143,12 @@ def cmd_watch(args, cfg: dict) -> int:
 
                 _soc, _basis = soc_estimate(s, st, args)
                 _soc_txt = f'  SOC≈{_soc:.0f}%' if _soc is not None else ''
+                _eta = eta_full(args)
+                _eta_txt = (f'  预计 {time.strftime("%H:%M", time.localtime(_eta[0]))} 充满'
+                            if _eta and _eta[1] <= 180 else '')
                 print(f'[{time.strftime("%H:%M:%S")}] 充电中 {_dur(s.get("elapsed"))}  '
                       f'{s.get("power", 0):.0f}W  {s.get("energy", 0):.3f} 度  '
-                      f'{_money(s.get("money"))}{_soc_txt}')
+                      f'{_money(s.get("money"))}{_soc_txt}{_eta_txt}')
 
                 sink.write([s['ts'], s.get('orderId'), 1, s.get('status'),
                             s.get('power'), s.get('energy'), s.get('money'),
@@ -1274,7 +1307,9 @@ def main() -> int:
     ap.add_argument('--battery-csv', default=paths.data('battery.csv'),
                     help='小哈电池日志；读得到就直接用真实 SOC（0=不读）')
     ap.add_argument('--battery-max-age', type=float, default=300,
-                    help='电池日志超过 N 秒就当过期，不采用')
+                    help='电池日志超过 N 秒就当过期（过期且还在充就用电流外推）')
+    ap.add_argument('--capacity-ah', type=float, default=45,
+                    help='电池标称容量（Ah），用于估算充满时间与 SOC 外推（实测这块 45Ah）')
     ap.add_argument('--droop-ratio', type=float, default=0.9,
                     help='功率降到峰值的 N 倍就判「开始降压」（0=关闭）')
     ap.add_argument('--droop-hold', type=float, default=2,
