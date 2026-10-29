@@ -1080,14 +1080,17 @@ def cmd_watch(args, cfg: dict) -> int:
     last_beat = time.time()
     noload_since = None
     stopped = False
+    # 主判据是 SOC，读不到就必须喊出来，否则静默退化成「只按功率和时长」
+    soc_lost = {'id': None, 'since': None, 'alerted': False}
 
     print(f'===== {time.strftime("%Y-%m-%d %H:%M:%S")} 荟铭充电桩监听启动 =====')
     print(f'token  : {token_desc(cfg)}')
     print(f'轮询   : 空闲 {args.interval}s / 充电中 {args.interval_active}s')
     print(f'自动停 : {"关闭（只监听）" if args.no_auto_stop else "开启"}'
-          f'   到 {args.soc_target:g}% 后算性价比：再充 1% > {args.value_max_min_per_pct:g} 分钟就停')
+          f'   上限 {args.soc_cap:g}%；过 {args.soc_target:g}% 后若 1% 拖过 '
+          f'{args.value_max_min_per_pct:g} 分钟也停')
     print(f'        另有：有载→空载 {args.full_minutes:g} 分钟 / 购买时长剩 {args.stop_before_end:g} 秒')
-    print(f'上限   : ' + (f'SOC {args.soc_cap:g}% 就停' if args.soc_cap > 0 else '不设上限（桩自己充到 100%）'))
+    print(f'上限   : ' + (f'SOC {args.soc_cap:g}% 就停' if args.soc_cap > 0 else '不设上限（会一直充到买的时长用完）'))
     print(f'整点   : ' + ('关闭（按分钟折算，整点不跳档）' if not args.hour_guard else
           f'过 {args.soc_target:g}% 后，把整点后的 {args.grace_min:g} 分钟宽限用满再断'
           f'（1:02 内仍按 1 小时）'))
@@ -1098,7 +1101,7 @@ def cmd_watch(args, cfg: dict) -> int:
     elif args.capacity_kwh > 0:
         print(f'SOC    : 按 {args.capacity_kwh:g} 度电池、起始 {args.start_soc:g}% 估算')
     else:
-        print('SOC    : 没读到电池日志，也没配 --capacity-kwh，只能靠功率插值')
+        print('SOC    : 读不到电池日志 → SOC 判据不可用，只剩功率与时长兜底（会告警）')
     print(f'降压   : 功率降到峰值 {args.droop_ratio * 100:.0f}% 持续 {args.droop_hold:g} 分钟就结束'
           + ('' if args.droop_ratio > 0 else '（已关闭）'))
     print(f'时长   : 购买时长剩 {args.stop_before_end:g} 秒就收尾（吃满但不超时）')
@@ -1143,6 +1146,18 @@ def cmd_watch(args, cfg: dict) -> int:
 
                 _soc, _basis = soc_estimate(s, st, args)
                 _soc_txt = f'  SOC≈{_soc:.0f}%' if _soc is not None else ''
+                if _soc is None:
+                    if soc_lost['id'] != s.get('orderId'):
+                        soc_lost.update(id=s.get('orderId'), since=now, alerted=False)
+                    elif (soc_lost['since'] and not soc_lost['alerted']
+                          and now - soc_lost['since'] >= 600):
+                        soc_lost['alerted'] = True
+                        print('   -> 电池日志中断 10 分钟，SOC 判据失效')
+                        push(cfg, '【充电桩·荟铭】电池日志中断，SOC 判据失效\n'
+                                  f'{_where(s)}\n已 10 分钟读不到电池数据，只能靠功率和购买时长兜底\n'
+                                  '检查 battery_watch 是否还在跑（launchctl list | grep battery）', args)
+                else:
+                    soc_lost.update(id=None, since=None, alerted=False)
                 _eta = eta_full(args)
                 _eta_txt = (f'  预计 {time.strftime("%H:%M", time.localtime(_eta[0]))} 充满'
                             if _eta and _eta[1] <= 180 else '')
