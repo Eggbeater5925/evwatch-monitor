@@ -329,11 +329,15 @@ def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
     所以功率法对它**判不出 90%**，只能靠电量法。
     """
     b = battery_state(args)
-    if b and b.get('charging'):
+    if b and b.get('soc') is not None:
+        # 只要日志新鲜就用它，**不再要求 chargeStatus == 1**。
+        # 实测 BMS 的充电标志比电流晚 4 分钟才翻（22:27 下单，22:31 才标充电中），
+        # 那 4 分钟里旧代码退到「功率法」硬猜 80%，而真实 SOC 是 20%。
         mins = (time.time() - b['ts']) / 60
+        lag = '' if b.get('charging') else '，BMS 尚未标充电中'
         return b['soc'], (f'电池日志 {b["soc"]:.0f}%'
                           f'（{b["volt"]:.1f}V × {b["current"]:.1f}A = {b["power"]:.0f}W，'
-                          f'{mins:.0f} 分钟前）')
+                          f'{mins:.0f} 分钟前{lag}）')
 
     capacity = float(getattr(args, 'capacity_kwh', 0) or 0)
     energy = float(s.get('energy') or 0)
@@ -343,16 +347,9 @@ def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
         soc = start + energy / capacity * (100.0 - start)
         return min(100.0, soc), f'{capacity:g} 度电池、起始 {start:g}%'
 
-    peak = float(st.peak_power or 0)
-    power = float(s.get('power') or 0)
-    if peak >= float(getattr(args, 'load_watts', 20) or 20) and power > 0:
-        ratio = power / peak
-        if ratio >= 0.85:
-            return 80.0, f'功率仍为峰值 {ratio * 100:.0f}%（按 80% 估）'
-        if ratio <= 0.15:
-            return 98.0, f'功率降到峰值 {ratio * 100:.0f}%（按 98% 估）'
-        return 80.0 + (0.85 - ratio) / 0.70 * 18.0, f'功率 {ratio * 100:.0f}% × 插值'
-    return None, '功率不足，无法估算'
+    # 功率法已删除：这辆车全程恒流不降压，功率永远判 80%（实测真值 20%），
+    # 假数据比没有更危险 —— 宁可返回 None，让判满只依赖桩侧自停和功率降档。
+    return None, '没有电池日志、也没配 --capacity-kwh，无法估 SOC'
 
 
 def hour_guard(s: dict, args):
@@ -367,7 +364,8 @@ def hour_guard(s: dict, args):
       · 已过整点，超出时间落在最后一轮要跳过的区间 → 立刻断
       · 已超出宽限 → 跨档已成事实，不再管
     """
-    if getattr(args, 'no_hour_guard', False):
+    if not getattr(args, 'hour_guard', False):
+        return None                      # 默认关：实测按度计费，整点不影响钱
         return None
     elapsed = float(s.get('elapsed') or 0)
     if elapsed < 60:
@@ -482,6 +480,11 @@ def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | N
 
     soc, basis = soc_estimate(s, st, args)
 
+    # 硬上限优先：这辆车全程恒流不降压，边际判据（再充 1% 几分钟）永远不触发，
+    # 只能靠一个明确的上限来定「充到哪」。
+    if args.soc_cap > 0 and soc is not None and soc >= args.soc_cap:
+        return f'SOC {soc:.0f}% ≥ 上限 {args.soc_cap:g}%（{basis}）'
+
     if args.soc_target > 0 and soc is not None and soc >= args.soc_target:
         # 1) 边际效率太差（每 1% 拖太久）→ 立刻断，不等整点
         v = value_verdict(s, st, args, now, soc)
@@ -503,7 +506,7 @@ def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | N
             elif now - float(st.droop_since) >= args.droop_hold * 60:
                 pct = power / st.peak_power * 100
                 return (f'功率从 {st.peak_power:.0f}W 降到 {power:.0f}W'
-                        f'（峰值 {pct:.0f}%），已持续 {args.droop_hold:g} 分钟 —— 进入降压段，不再等')
+                        f'（峰值 {pct:.1f}%），已持续 {args.droop_hold:g} 分钟 —— 进入降压段，不再等')
         else:
             st.droop_since = None
 
@@ -589,7 +592,11 @@ def print_snapshot(s: dict, st: HmState | None = None, args=None,
     if s.get('active'):
         print(f'金额  : {_money(s.get("money"))}（充电中不累加，结束时结算）')
     else:
-        print(f'金额  : {_money(s.get("money"))}（实付 {_money(s.get("realMoney"))}）')
+        _e, _svc = s.get('elecFee'), s.get('serviceFee')
+        _split = (f'电费 {_money(_e)} + 服务费 {_money(_svc)}'
+                  if _e or _svc else f'实付 {_money(s.get("realMoney"))}')
+        _pt = s.get('payType') or ''
+        print(f'金额  : {_money(s.get("money"))}（{_split}{"，" + _pt if _pt else ""}）')
     print(f'购买  : {s.get("hour") or 0:g} 小时')
     price = hm.price_hint(s)
     if price:
@@ -1009,7 +1016,8 @@ def cmd_watch(args, cfg: dict) -> int:
     print(f'自动停 : {"关闭（只监听）" if args.no_auto_stop else "开启"}'
           f'   到 {args.soc_target:g}% 后算性价比：再充 1% > {args.value_max_min_per_pct:g} 分钟就停')
     print(f'        另有：有载→空载 {args.full_minutes:g} 分钟 / 购买时长剩 {args.stop_before_end:g} 秒')
-    print(f'整点   : ' + ('关闭' if args.no_hour_guard else
+    print(f'上限   : ' + (f'SOC {args.soc_cap:g}% 就停' if args.soc_cap > 0 else '不设上限（桩自己充到 100%）'))
+    print(f'整点   : ' + ('关闭（实测按度计费）' if not args.hour_guard else
           f'过 {args.soc_target:g}% 后，把整点后的 {args.grace_min:g} 分钟宽限用满再断'
           f'（1:02 内仍按 1 小时）'))
     _b = battery_state(args)
@@ -1203,6 +1211,8 @@ def main() -> int:
                     help='电池容量（度），如 72V40Ah≈2.88；填了才能按电量估 SOC')
     ap.add_argument('--start-soc', type=float, default=0,
                     help='插上时大概剩多少电（0-100），配合 --capacity-kwh')
+    ap.add_argument('--soc-cap', type=float, default=95,
+                    help='充到 N%% 就停（默认 95；0=不设上限，让桩自己充到 100%%）')
     ap.add_argument('--soc-target', type=float, default=90,
                     help='到这里开始算「再充 1%% 值不值」（不是断电点；0=关闭）')
     ap.add_argument('--value-max-min-per-pct', type=float, default=3,
@@ -1213,8 +1223,8 @@ def main() -> int:
                     help='还没到整点、只剩 N 分钟时提前断（默认 0=不提前，靠宽限兜底）')
     ap.add_argument('--grace-min', type=float, default=2,
                     help='整点后的宽限分钟数：实测 1:02 内仍按 1 小时（默认 2）')
-    ap.add_argument('--no-hour-guard', action='store_true',
-                    help='关闭整点保护（只在平台确实按整点向上取整时才需要）')
+    ap.add_argument('--hour-guard', action='store_true',
+                    help='整点保护（默认关）。6 单实测按度计费，开着只会白少充几分钟')
     ap.add_argument('--battery-csv', default=paths.data('battery.csv'),
                     help='小哈电池日志；读得到就直接用真实 SOC（0=不读）')
     ap.add_argument('--battery-max-age', type=float, default=300,
