@@ -1058,7 +1058,7 @@ def cmd_watch(args, cfg: dict) -> int:
           f'   到 {args.soc_target:g}% 后算性价比：再充 1% > {args.value_max_min_per_pct:g} 分钟就停')
     print(f'        另有：有载→空载 {args.full_minutes:g} 分钟 / 购买时长剩 {args.stop_before_end:g} 秒')
     print(f'上限   : ' + (f'SOC {args.soc_cap:g}% 就停' if args.soc_cap > 0 else '不设上限（桩自己充到 100%）'))
-    print(f'整点   : ' + ('关闭（实测按度计费）' if not args.hour_guard else
+    print(f'整点   : ' + ('关闭（按分钟折算，整点不跳档）' if not args.hour_guard else
           f'过 {args.soc_target:g}% 后，把整点后的 {args.grace_min:g} 分钟宽限用满再断'
           f'（1:02 内仍按 1 小时）'))
     _b = battery_state(args)
