@@ -644,10 +644,13 @@ def cmd_sim(args) -> int:
 def cmd_current(args, cfg: dict) -> int:
     """按服务费档位算「最划算的电流」。
 
-    核心：服务费按功率分档、按度收。**同一档位内电流越大，单价不变、充得越快**，
-    所以每个档位都有一个「不超上限的最大整数电流」。
+    实测结论（6 单，误差 ≤0.01 元）：
+        服务费 = 档位小时价 × (计费分钟 - 2.5) / 60
+    档位小时价就是公示表里的那个数（1.50 / 1.20 / 0.75 …），**单位其实是元/小时**，
+    不是元/度；每单免 2.5 分钟，按单算，不按小时累加。
 
-    不同档位之间是「每度贵多少 vs 快多少」的权衡，用 --hours-left 筛掉来不及的。
+    所以同一档位内：电流越大 → 用时越短 → 服务费越少（小时价不变）。
+    跨档位时才有「小时价低但更慢」的权衡。
     """
     # 1) 档位表：优先用当前订单的，拿不到用内置
     tiers = None
@@ -688,61 +691,68 @@ def cmd_current(args, cfg: dict) -> int:
     if hours_left > 0:
         print(f'剩余  : {hours_left:.2f} 小时（购买时长内）')
     print()
-    print(f'{"档位":<12}{"服务费":>7}{"该档最大":>9}{"功率":>8}{"每度成本":>9}'
-          f'{"充满需时":>9}  {"来得及":<6}')
-    print('-' * 68)
+    FREE_MIN = 2.5                       # 每单免 2.5 分钟（实测 6 单 2.2~2.6）
+    PV = 72.0                            # 桩按标称 72V 算功率（实测 946W / 13.15A = 71.9V）
 
-    best_fit = None          # 来得及的档位里，每度最便宜的
+    print(f'{"档位W":<11}{"小时价":>7}{"电流":>6}{"桩功率":>8}{"充满":>7}'
+          f'{"服务费":>8}{"电费":>7}{"合计":>7}{"每度":>7}  来得及')
+    print('-' * 76)
+
+    best_fit = None          # 来得及的里，总费用最低的
     for t in tiers:
         pmin, pmax = float(t['min']), float(t['max'])
-        fee = float(t['price'])
-        i = int(pmax * args.safety // v)      # 该档允许的最大整数电流
-        i = min(i, int(args.max_current))     # 桩/电池上限（实测 13A 以上会触发 1000W 保护）
-        if i < args.min_current:              # 低于充电器最低档，这一档用不了
+        hourly = float(t['price'])            # 元/小时，不是元/度
+        i = int(pmax * args.safety // PV)     # 该档允许的最大整数电流
+        i = min(i, int(args.max_current))
+        if i < args.min_current:
             continue
-        power = i * v
-        if power < pmin:                       # 档位太窄，整数电流跳过了
+        power = i * PV
+        if power < pmin:
             continue
-        per_kwh = ELEC + fee
         hours = (need / (power / 1000.0)) if need > 0 and power > 0 else None
-        fit = '' if (hours is None or hours_left <= 0) else ('✓' if hours <= hours_left else '✗')
-        hs = f'{hours:.2f}h' if hours else '-'
-        print(f'{pmin:>4.0f}-{pmax:<6.0f}{fee:>7.2f}{i:>8}A{power:>7.0f}W'
-              f'{per_kwh:>9.2f}{hs:>9}  {fit:<6}')
-        if hours is not None and hours_left > 0 and hours <= hours_left:
-            if best_fit is None or per_kwh < best_fit[0]:
-                best_fit = (per_kwh, i, power, fee, hours)
+        if hours is None:
+            print(f'{pmin:>4.0f}-{pmax:<6.0f}{hourly:>7.2f}{i:>5}A{power:>7.0f}W'
+                  f'{"-":>7}{"-":>8}{"-":>7}{"-":>7}{"-":>7}  -')
+            continue
+        svc = max(0.0, hours - FREE_MIN / 60.0) * hourly
+        elec = need * ELEC
+        total = svc + elec
+        per_kwh = total / need
+        fit = '' if hours_left <= 0 else ('✓' if hours <= hours_left else '✗')
+        print(f'{pmin:>4.0f}-{pmax:<6.0f}{hourly:>7.2f}{i:>5}A{power:>7.0f}W'
+              f'{hours:>6.2f}h{svc:>8.2f}{elec:>7.2f}{total:>7.2f}{per_kwh:>7.2f}  {fit}')
+        if hours_left > 0 and hours <= hours_left:
+            if best_fit is None or total < best_fit[0]:
+                best_fit = (total, i, power, hourly, hours, svc)
 
     print()
-    # 4) 当前电流落在哪一档
-    cur_i = args.current or 0
-    if not cur_i and b:
-        cur_i = b['current']
+    cur_i = args.current or (b['current'] if b else 0)
     if cur_i:
-        cur_power = cur_i * v
-        cur_fee = next((float(t['price']) for t in tiers
-                        if float(t['min']) <= cur_power < float(t['max'])), None)
-        print(f'当前  : {cur_i:.0f}A ≈ {cur_power:.0f}W'
-              + (f'，服务费 {cur_fee:.2f} 元/度' if cur_fee is not None else ''))
-        # 同档位能提到多少
+        cur_power = cur_i * PV
+        cur_hourly = next((float(t['price']) for t in tiers
+                           if float(t['min']) <= cur_power < float(t['max'])), None)
+        print(f'当前  : {cur_i:.0f}A → 桩按 72V 算 {cur_power:.0f}W'
+              + (f'，档位小时价 {cur_hourly:.2f} 元/时' if cur_hourly is not None else ''))
         for t in tiers:
             if float(t['min']) <= cur_power < float(t['max']):
-                i_max = min(int(float(t['max']) * args.safety // v), int(args.max_current))
-                if i_max > cur_i:
-                    gain = (i_max * v / cur_power - 1) * 100
-                    print(f'同档位: 可提到 {i_max}A = {i_max * v:.0f}W，'
-                          f'单价不变，充满快 {gain:.0f}%')
+                i_max = min(int(float(t['max']) * args.safety // PV), int(args.max_current))
+                if i_max > cur_i and need > 0:
+                    h_now = need / (cur_power / 1000.0)
+                    h_max = need / (i_max * PV / 1000.0)
+                    save = max(0.0, h_now - h_max) * float(t['price'])
+                    print(f'同档位: 可提到 {i_max}A = {i_max * PV:.0f}W，'
+                          f'小时价不变，省 {save:.2f} 元、快 {(h_now - h_max) * 60:.0f} 分钟')
                 break
 
     if best_fit:
-        per_kwh, i, power, fee, hours = best_fit
-        print(f'\n最省且来得及：{i}A = {power:.0f}W，服务费 {fee:.2f}，'
-              f'每度 {per_kwh:.2f} 元，约 {hours:.2f} 小时')
+        total, i, power, hourly, hours, svc = best_fit
+        print(f'\n最省且来得及：{i}A = {power:.0f}W，小时价 {hourly:.2f}，'
+              f'约 {hours:.2f} 小时，服务费 {svc:.2f}，合计约 {total:.2f} 元')
     elif need > 0 and hours_left > 0:
         print('\n⚠️ 所有档位都来不及 —— 要么延长购买时长，要么接受充不到目标')
 
-    print('\n注：功率按实测电压算。若充电桩是按「标称电压」算功率（比如按 72V），'
-          '\n    同样的电流会算出更大功率，可能触发 1000W 保护 —— 第一次调高时盯着点。')
+    print('\n注：桩按标称 72V 算功率（实测 946W ÷ 13.15A = 71.9V），档位和小时价都按这个口径。'
+          '\n    电池端实测电压约 66~68V，所以真实功率比桩报低 6% 左右，但不影响档位判定。')
     return 0
 
 
@@ -895,18 +905,21 @@ def cmd_check(args, cfg: dict) -> int:
     if e > 0:
         print(f'单价    : 电费 {fee / e:.3f} 元/度，服务费 {svc / e:.3f} 元/度')
 
-    # 分钟模型：把服务费换算成「按档位单价该计多少分钟」，用来验证
-    # 「按分钟计费 + 每小时送 1~3 分钟」这个说法。正数=平台少算（送分钟）。
+    # 分钟模型：服务费 = 档位小时价 × (分钟 - 免费分钟)/60。
+    # 6 单实测：免费 2.2~2.6 分钟（按单算，不按小时累加），误差 ≤0.01 元。
     minutes = (ft - st) / 60.0
     if e > 0 and minutes > 0:
-        kw = e / (minutes / 60.0)
-        print(f'分钟模型: 平均 {kw:.3f}kW · 服务费 {svc / (minutes / 60):.2f} 元/小时 '
-              f'= {svc / minutes * 100:.2f} 分/分钟')
-        for rate in (1.5, 1.6):
-            bill_min = svc / (kw * rate / 60.0)
-            print(f'          按 {rate:.2f} 元/度 → 折合计费 {bill_min:.1f} 分钟，'
-                  f'实际 {minutes:.0f} 分钟，差 {minutes - bill_min:+.1f}'
-                  f'（{"平台少算" if minutes > bill_min else "平台多算"} {abs(minutes - bill_min):.1f} 分钟）')
+        w = e / (minutes / 60.0) * 1000
+        hourly = next((float(t['price']) for t in (d.get('elec_price') or {}).get('power') or []
+                       if float(t['min']) <= w < float(t['max'])), None)
+        if hourly:
+            bill_min = svc / hourly * 60
+            free = minutes - bill_min
+            print(f'分钟模型: {minutes:.0f} 分钟 · 平均 {w:.0f}W → 档位小时价 {hourly:.2f} 元/时')
+            print(f'          折合计费 {bill_min:.1f} 分钟 → 免 {free:.1f} 分钟'
+                  f'（实测规律：每单免 2.5 分钟，误差 0.4 分钟）')
+        else:
+            print(f'分钟模型: 平均 {w:.0f}W 查不到档位小时价')
 
     rep = check_report(d, args)
     if rep:

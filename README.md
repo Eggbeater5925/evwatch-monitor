@@ -173,8 +173,8 @@ python3 evwatch/pile_watch.py watch --interval 300 --interval-active 60
 比麦希充多给**实时功率**和**已充电量**。判满：SOC ≥ `--soc-cap`（默认 **95%**，读 `data/battery.csv`）
 → 功率从峰值降 10% 持续 2 分钟 → 购买时长剩 60 秒，命中就 `closeCharge`。
 
-**计费按度，不按小时**：6 单实测服务费/度的变异系数 2.8%（按小时是 20.9%），
-所以整点保护默认关闭（要开加 `--hour-guard`，理由见策略文档 §10.2）。
+**服务费按小时收**：`小时价 × (分钟 − 2.5)/60`，6 单误差 ≤0.01 元；
+公示表里那个「元/度」其实是元/小时。整点不跳档，所以 `--hour-guard` 默认关（见 §13）。
 
 ```bash
 cp examples/huiming.example.json config/huiming.json
