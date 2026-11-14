@@ -1220,7 +1220,12 @@ def cmd_watch(args, cfg: dict) -> int:
                                     st_now, done = _verify_stopped(token, s['orderId'])
                                     print(f'   → 重试后：{hm.status_text(st_now)}')
                                 except hm.HmError as e3:
-                                    print(f'   → 重试失败：{e3}')
+                                    if '不存在' in str(e3):
+                                        # 第一发已经生效，复查时读到的是旧状态
+                                        print('   → 重试时订单已不存在（说明第一发生效了）')
+                                        st_now, done = hm.FINISHED, True
+                                    else:
+                                        print(f'   → 重试失败：{e3}')
 
                             head = (f'【充电桩·荟铭】已自动结束' if done is True
                                     else '【充电桩·荟铭】结束请求已发，但状态没变')
@@ -1305,8 +1310,8 @@ def main() -> int:
                     help='电池容量（度），如 72V40Ah≈2.88；填了才能按电量估 SOC')
     ap.add_argument('--start-soc', type=float, default=0,
                     help='插上时大概剩多少电（0-100），配合 --capacity-kwh')
-    ap.add_argument('--soc-cap', type=float, default=95,
-                    help='充到 N%% 就停（默认 95；0=不设上限，让桩自己充到 100%%）')
+    ap.add_argument('--soc-cap', type=float, default=100,
+                    help='充到 N%% 就停（默认 100=充满；95=省最后 5%%；0=不设上限）')
     ap.add_argument('--soc-target', type=float, default=90,
                     help='到这里开始算「再充 1%% 值不值」（不是断电点；0=关闭）')
     ap.add_argument('--value-max-min-per-pct', type=float, default=3,

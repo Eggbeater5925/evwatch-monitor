@@ -170,7 +170,7 @@ python3 evwatch/pile_watch.py watch --interval 300 --interval-active 60
 
 ### 荟铭充电桩
 
-比麦希充多给**实时功率**和**已充电量**。判满：SOC ≥ `--soc-cap`（默认 **95%**，读 `data/battery.csv`）
+比麦希充多给**实时功率**和**已充电量**。判满：SOC ≥ `--soc-cap`（默认 **100%**，读 `data/battery.csv`）
 → 功率从峰值降 10% 持续 2 分钟 → 购买时长剩 60 秒，命中就 `closeCharge`。
 
 **服务费按小时收**：`小时价 × (分钟 − 2.5)/60`，6 单误差 ≤0.01 元；
