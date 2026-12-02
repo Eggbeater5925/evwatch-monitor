@@ -183,12 +183,31 @@ def meter_broken_text(s: dict, bat: dict) -> str:
             f"平台这单会显示 0 度，但实际在充电；结束结算时记得对账")
 
 
+def real_minutes(s: dict) -> int | None:
+    """按 startTime / endTime 算真实充电分钟。
+
+    不能用 usedTime：实测 12-02 那单 usedTime=720（12 分钟额度），
+    实际从 12:32:41 充到 15:15:48，是 163 分钟。
+    """
+    try:
+        st = time.mktime(time.strptime(s['startTime'], '%Y-%m-%d %H:%M:%S'))
+        et = time.mktime(time.strptime(s['endTime'], '%Y-%m-%d %H:%M:%S'))
+        if et < st:
+            return None
+        return int((et - st) // 60)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def end_text(s: dict) -> str:
     head = '【电池充电桩】充电结束'
     if (s.get('endType') or '') in pile.BAD_ENDS:
         head = '【电池充电桩】充电异常结束'
     bits = [f"订单 {s['orderId']}", f"原因：{s.get('endText') or '未知'}"]
-    if s.get('usedTime') is not None:
+    mins = real_minutes(s)
+    if mins is not None:
+        bits.append(f"时长 {mins} 分")
+    elif s.get('usedTime') is not None:
         bits.append(f"时长 {pile.fmt_dur(s['usedTime'])}")
     if s.get('usedElectric') is not None:
         bits.append(f"用电 {s['usedElectric']:.2f} 度")
@@ -199,11 +218,19 @@ def end_text(s: dict) -> str:
 
 
 def refund_hint(s: dict) -> str | None:
-    """付了钱但一度电没充到 —— 值得单独提醒一句去核退款"""
+    """两种要盯钱的情况：白花钱，以及预付差额没退。"""
     total, used = s.get('totalPrice'), s.get('usedElectric')
+    real = s.get('realPrice')
     if total and total > 0 and used is not None and used <= 0 and s.get('refundStatus') == 0:
         return (f"【电池充电桩】钱可能白花：订单 {s['orderId']} 付了 {_money(total)}，"
                 f"用电 0 度，退款状态 0（未退）。去小程序「我的-订单」申请退款或找客服。")
+    # 预付多扣：12-02 那单预付 ¥4.00、实扣 ¥3.66，差额 ¥0.34 应退回，
+    # 但 refundStatus=0（无退款记录），钱包余额也是 0 —— 得自己盯。
+    if (total and real is not None and total - real >= 0.01
+            and s.get('refundStatus') == 0):
+        return (f"【电池充电桩】预付款没用完：订单 {s['orderId']} 预付 {_money(total)}，"
+                f"实扣 {_money(real)}，差额 {_money(total - real)} 应退回；"
+                f"refundStatus=0（还没退款记录），去微信账单/小程序订单核一下。")
     return None
 
 
