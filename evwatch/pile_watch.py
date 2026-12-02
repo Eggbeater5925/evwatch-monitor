@@ -147,6 +147,37 @@ def idle_power_text(s: dict) -> str:
             f"否则会像 10-23 那单一样 ¥1 换 0 度电。")
 
 
+def read_battery(path: str, max_age: float = 300) -> dict | None:
+    """读小哈电池日志最后一行，返回 {soc, current, age}；读不到/过期返回 None。"""
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding='utf-8') as fh:
+            lines = fh.readlines()[-20:]
+    except OSError:
+        return None
+    for line in reversed(lines):
+        q = line.strip().split(',')
+        if len(q) < 6 or q[0] == 'ts':
+            continue
+        try:
+            ts = int(float(q[0])); soc = int(float(q[2]))
+            cur = float(q[4]) if q[4] else 0.0
+        except (ValueError, IndexError):
+            continue
+        age = time.time() - ts
+        if age > max_age:
+            return None
+        return {'soc': soc, 'current': cur, 'age': age}
+    return None
+
+
+def meter_broken_text(s: dict, bat: dict) -> str:
+    return (f"【电池充电桩】桩端报 0W，但电池在充（{bat['soc']}%，{bat['current']:.1f}A）\n"
+            f"订单 {s['orderId']} · 桩的计量或上报坏了\n"
+            f"平台这单会显示 0 度，但实际在充电；结束结算时记得对账")
+
+
 def end_text(s: dict) -> str:
     head = '【电池充电桩】充电结束'
     if (s.get('endType') or '') in pile.BAD_ENDS:
@@ -602,6 +633,10 @@ def main() -> int:
     ap.add_argument('--interval', type=int, default=300, help='空闲轮询间隔（秒）')
     ap.add_argument('--interval-active', type=int, default=60, help='充电中轮询间隔（秒）')
     ap.add_argument('--noload-after', type=int, default=180, help='功率持续 0W 多少秒后告警')
+    ap.add_argument('--battery-csv', default=paths.data('battery.csv'),
+                    help='小哈电池日志，用来区分「真没充上」和「桩计量坏了」')
+    ap.add_argument('--battery-max-age', type=float, default=300,
+                    help='电池日志超过 N 秒就当过期')
     ap.add_argument('--csv', default=paths.data('pile.csv'))
     ap.add_argument('--state', default=paths.data('.pile_state.json'))
     ap.add_argument('--heartbeat', type=int, default=30, help='每 N 分钟打一行心跳（0=关闭）')
@@ -738,6 +773,7 @@ def main() -> int:
     fail = 0
     mode = None
     stop_attempted: set[str] = set()
+    meter_warned: set[str] = set()
 
     while True:
         nap = args.interval
@@ -805,6 +841,18 @@ def main() -> int:
                 sink.write([int(time.time()), oid, 1, p.get('status'), el,
                             p.get('totalPrice'), p.get('usedTime'), p.get('usedElectric'),
                             p.get('endType')])
+
+                # 功率一直 0W：真没充上 vs 桩计量坏了，用电池日志区分
+                if (oid not in meter_warned and (p.get('power') or 0) <= 0
+                        and st.started_at and time.time() - st.started_at >= args.noload_after):
+                    meter_warned.add(oid)
+                    bat = read_battery(args.battery_csv, args.battery_max_age)
+                    if bat and bat['current'] > 2:
+                        print('   → 桩端 0W 但电池在充：判为计量异常')
+                        push(cfg, meter_broken_text(p, bat), args)
+                    else:
+                        print('   → 计费了但没充上')
+                        push(cfg, idle_power_text(p), args)
 
                 if args.progress_min and time.time() - last_progress >= args.progress_min * 60:
                     last_progress = time.time()
