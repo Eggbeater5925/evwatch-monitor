@@ -364,7 +364,7 @@ bash deploy/install.sh --huiming --restart     # 这个进程不热加载，改�
 | 身份 | 表单里的 `token`；响应 `tokenState: 200` 表示有效 |
 | 进行中判定 | **`endType == "00"`**（别只看 `endTime`，列表接口不返回它，会误判成"充电中"） |
 | 结束原因 | 28 条字典；列表给代码 `0c`，详情给中文「没接负载」，比较前先归一 |
-| 价格 | 电费 1.108 元/度 + 按功率分档服务费 0.34/0.45/0.58/0.70（会员统一 0.10） |
+| 价格 | **电费 0.680 元/度 + 服务费 0.700 元/时**（实测，`getServiceFeeInfo` 拆分；`timePrice 1.108` 是展示价） |
 | 响应结构 | `getPersonalInfo` 摊在顶层，其余塞在 `data` —— 合并后才统一 |
 | token | JWT，签发 + 7 天到期；失效时 `code` 仍为 0，要看 `tokenState`（201=失效） |
 | 续期 | `checkPhoneNumber?phoneNumber=` 直接换新 token（无验证码），`watch` 里填 `phone` 即自动重登 |

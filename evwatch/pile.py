@@ -188,6 +188,28 @@ def order_progress(token: str, order_id: str) -> dict:
     return out
 
 
+def service_fee_info(token: str, order_id: str) -> dict:
+    """订单的**真实费用拆分**：电费 / 服务费。
+
+    抓包里叫 getServiceFeeInfo（`token + orderId` 两个参数，只读）。
+    实测 2026-12-02 两单完全对得上：
+        电费   = 度数 × 0.680 元/度
+        服务费 = 小时数 × 0.700 元/时   ← 按时间，不是按度
+    这是唯一能看到拆分的地方，orderDetail 里根本没有电费/服务费字段。
+    """
+    r = _post('getServiceFeeInfo', {'token': token, 'orderId': order_id})
+    d = r.get('orderFee') or (r.get('data') or {}).get('orderFee') or {}
+    if not d:
+        return {}
+    return {
+        'realPrice': _f(d.get('realPrice')),
+        'electricPrice': _f(d.get('electricPrice')),
+        'servicePrice': _f(d.get('servicePrice')),
+        'createTime': d.get('createTime'),
+        'deviceId': d.get('deviceId'),
+    }
+
+
 def stop_order(token: str, order_id: str) -> dict:
     """远程结束充电。返回 {first,last}（电量读数快照）"""
     return _post('stopOrder', {'token': token, 'orderId': order_id})

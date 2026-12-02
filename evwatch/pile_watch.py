@@ -183,6 +183,24 @@ def meter_broken_text(s: dict, bat: dict) -> str:
             f"平台这单会显示 0 度，但实际在充电；结束结算时记得对账")
 
 
+def fee_text(fee: dict, s: dict) -> list[str]:
+    """把 getServiceFeeInfo 的拆分拼成人话，顺带反算单价。
+
+    实测口径：电费 = 度 × 0.68；服务费 = 小时 × 0.70（按时间，不按度）。
+    """
+    out = []
+    ep, sp = fee.get('electricPrice'), fee.get('servicePrice')
+    e = s.get('usedElectric') or 0
+    m = s.get('realTime') or 0
+    if ep is not None:
+        out.append(f"电费 {_money(ep)}" +
+                   (f"（{e:.2f} 度 × {ep / e:.3f} 元/度）" if e > 0 else ''))
+    if sp is not None:
+        out.append(f"服务费 {_money(sp)}" +
+                   (f"（{m:.0f} 分 × {sp / (m / 60):.3f} 元/时）" if m > 0 else ''))
+    return out
+
+
 def real_minutes(s: dict) -> int | None:
     """按 startTime / endTime 算真实充电分钟。
 
@@ -532,6 +550,14 @@ def cmd_status(args, cfg: dict) -> int:
             _m = _f(r.get('realTime'))
             _dur = f"{_m:.0f} 分" if _m is not None else '?'
             print(f"最近一单  {r.get('orderId')}  {_amt}  用 {(_f(r.get('usedElectric')) or 0):.2f} 度  {_dur}  {end}")
+            try:
+                _fee = pile.service_fee_info(cfg['token'], r.get('orderId'))
+            except Exception:
+                _fee = {}
+            if _fee:
+                for _line in fee_text(_fee, {'usedElectric': _f(r.get('usedElectric')),
+                                             'realTime': _f(r.get('realTime'))}):
+                    print(f"          {_line}")
         return 0
     for o in olist:
         oid = o.get('orderId')
@@ -597,6 +623,12 @@ def report_end(token: str, cfg: dict, args, st: PileState) -> None:
     money = (f"实扣 {_money(real)}" if real is not None
              else f"担保额度 {_money(r.get('totalPrice'))}")
     msg = f"{head}：订单 {oid}，原因 {end}，{dur}，用电 {(used or 0):.2f} 度，{money}"
+    try:
+        fee = pile.service_fee_info(token, oid)
+    except Exception:
+        fee = {}
+    if fee:
+        msg += '\n' + '\n'.join(fee_text(fee, {'usedElectric': used, 'realTime': mins}))
     print(f'{time.strftime("%H:%M:%S")}  · {msg}')
     push(cfg, msg, args)
     if real and real > 0 and (used or 0) <= 0:
@@ -631,6 +663,56 @@ def save_token(path: str, token: str, obtained_at: str) -> dict:
         json.dump(raw, fh, ensure_ascii=False, indent=2)
         fh.write('\n')
     return raw
+
+
+def cmd_fee(args, cfg: dict) -> int:
+    """看某一单的电费 / 服务费拆分（麦希充唯一的费用明细来源）"""
+    tok = cfg['token']
+    oid = args.order_id or (cfg.get('order_id') or '')
+    if not oid:
+        rows = pile.orders(tok, page_size=3)
+        if not rows:
+            print('没有订单')
+            return 0
+        oid = rows[0]['orderId']
+    d = pile.order_detail(oid)
+    d = d.get('data', d) if isinstance(d, dict) else d
+    d = d.get('order', d) if isinstance(d, dict) else d
+    s = {
+        'orderId': oid,
+        'usedElectric': _f(d.get('usedElectric')),
+        'realTime': _f(d.get('realTime')),
+        'usedTime': _f(d.get('usedTime')),
+        'totalPrice': _f(d.get('totalPrice')),
+        'realPrice': _f(d.get('realPrice')),
+        'startTime': d.get('startTime'),
+        'endTime': d.get('endTime'),
+        'endType': str(d.get('endType') or ''),
+    }
+    end = pile.END_TYPES.get(pile.end_code(s['endType']), s['endType'])
+    print(f"订单   : {oid}")
+    if s['startTime']:
+        print(f"时段   : {s['startTime']} → {s['endTime'] or '-'}")
+    print(f"用电   : {(s['usedElectric'] or 0):.2f} 度 · {(s['realTime'] or 0):.0f} 分"
+          f"（额度 {pile.fmt_dur(s['usedTime'])}）")
+    print(f"结束   : {end}")
+    try:
+        fee = pile.service_fee_info(tok, oid)
+    except Exception as e:
+        print(f"费用明细拿不到：{e}")
+        return 1
+    if not fee:
+        print('这一单没有费用记录（未结算或已删除）')
+        return 0
+    for line in fee_text(fee, s):
+        print(f"  {line}")
+    tot = (fee.get('electricPrice') or 0) + (fee.get('servicePrice') or 0)
+    real = fee.get('realPrice')
+    print(f"合计   : {_money(tot)}" +
+          (f"   实际扣款 {_money(real)}" + ('  ✓' if real is not None and abs(real - tot) < 0.011 else '  ⚠️ 对不上')
+           if real is not None else ''))
+    print(f"担保额度: {_money(s['totalPrice'])}（先用后付，不是预付款）")
+    return 0
 
 
 def cmd_settoken(args, cfg: dict) -> int:
@@ -686,7 +768,7 @@ def main() -> int:
 
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=['ping', 'orders', 'once', 'watch', 'sim', 'settoken',
-                                    'login', 'status', 'stop'])
+                                    'login', 'status', 'stop', 'fee'])
     ap.add_argument('value', nargs='?', help='settoken 用：新 token（也可以写成 --token）')
     ap.add_argument('--config', default=paths.config('pile.json'))
     ap.add_argument('--fallback-session', default=paths.config('session.json'),
@@ -743,6 +825,9 @@ def main() -> int:
         print('  {"token": "<抓包 checkPhoneNumber 响应里的 data.token>", '
               '"obtained_at": "2026-10-23 17:20:50"}')
         return 2
+
+    if args.cmd == 'fee':
+        return cmd_fee(args, cfg)
 
     if args.cmd == 'status':
         return cmd_status(args, cfg)
