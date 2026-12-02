@@ -101,6 +101,11 @@ def stop_reason(p: dict, elapsed: int | None, st, args, now: float | None = None
         if quiet >= args.full_minutes * 60:
             return (f"功率从 {st.peak_power:.0f}W 掉到 ≤{args.idle_watts:g}W 已 "
                     f"{quiet / 60:.0f} 分钟（判为充满或已拔车）")
+    if args.soc_cap and args.soc_cap > 0:
+        bat = read_battery(args.battery_csv, args.battery_max_age)
+        if bat and bat['soc'] >= args.soc_cap:
+            return (f'电池 SOC {bat["soc"]}% ≥ {args.soc_cap:g}%'
+                    f'（{bat["current"]:.1f}A；桩端功率读数 {(p.get("power") or 0):.0f}W）')
     if args.max_money and (p.get('totalPrice') or 0) >= args.max_money:
         return f"累计金额 {_money(p.get('totalPrice'))} 到上限"
     if args.max_hours and elapsed and elapsed / 3600 >= args.max_hours:
@@ -637,6 +642,9 @@ def main() -> int:
                     help='小哈电池日志，用来区分「真没充上」和「桩计量坏了」')
     ap.add_argument('--battery-max-age', type=float, default=300,
                     help='电池日志超过 N 秒就当过期')
+    ap.add_argument('--soc-cap', type=float, default=100,
+                    help='电池 SOC 到 N%% 就停（默认 100=充满；0=关）。'
+                         '麦希充不报 SOC，这是最可靠的判满依据')
     ap.add_argument('--csv', default=paths.data('pile.csv'))
     ap.add_argument('--state', default=paths.data('.pile_state.json'))
     ap.add_argument('--heartbeat', type=int, default=30, help='每 N 分钟打一行心跳（0=关闭）')
@@ -740,9 +748,10 @@ def main() -> int:
     print(f'解释器 : {sys.executable}')
     print(f'token  : {token_desc(cfg)}')
     print(f'轮询   : 空闲 {args.interval}s / 充电中 {args.interval_active}s')
+    _caps = ([f'电池 SOC ≥{args.soc_cap:g}%'] if args.soc_cap else []) + limits
     print('自动停 : ' + ('已关闭（--no-auto-stop，只监听）' if not auto_stop
-                          else (' / '.join(limits) if limits
-                                else '只在桩报「充满自停」时停；没设金额/时长上限')))
+                          else (' / '.join(_caps) if _caps
+                                else '只在桩报「充满自停」时停；没设 SOC/金额/时长上限')))
     print(f'进度   : 每 {args.progress_min} 分钟一条' if args.progress_min else '进度   : 不推送')
     print(f'推送   : {"钉钉" if (args.dingtalk or cfg.get("dingtalk_webhook")) else "未配置"}')
     _p = str(cfg.get('phone') or '').strip()
@@ -752,9 +761,10 @@ def main() -> int:
     else:
         print('续期   : 未配手机号（session.json 的 mobile），token 失效不会自动重登')
     print(f'CSV    : {os.path.abspath(args.csv)}')
-    print('        判满：有载(≥%gW) → 掉到空载(≤%gW) 持续 %g 分钟'
-          % (args.load_watts, args.idle_watts, args.full_minutes)
-          + ('；或桩报充满自停' if not args.no_auto_stop else ''))
+    print('        判满：电池 SOC ≥ %g%%（读 battery.csv）' % args.soc_cap
+          + '；或桩报充满自停' if args.soc_cap else '        判满：桩报充满自停')
+    print('        备用：有载(≥%gW) → 空载(≤%gW) 持续 %g 分钟'
+          % (args.load_watts, args.idle_watts, args.full_minutes))
 
     try:
         cfg_mtime = os.path.getmtime(args.config)
