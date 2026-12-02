@@ -204,33 +204,45 @@ def end_text(s: dict) -> str:
     if (s.get('endType') or '') in pile.BAD_ENDS:
         head = '【电池充电桩】充电异常结束'
     bits = [f"订单 {s['orderId']}", f"原因：{s.get('endText') or '未知'}"]
-    mins = real_minutes(s)
+    # realTime 是真实充电分钟（结算也按它）；usedTime 是买的额度，两者常差一个数量级
+    mins = s.get('realTime')
+    if mins is None:
+        mins = real_minutes(s)
     if mins is not None:
-        bits.append(f"时长 {mins} 分")
+        bits.append(f"时长 {mins:.0f} 分")
     elif s.get('usedTime') is not None:
-        bits.append(f"时长 {pile.fmt_dur(s['usedTime'])}")
+        bits.append(f"额度 {pile.fmt_dur(s['usedTime'])}")
     if s.get('usedElectric') is not None:
         bits.append(f"用电 {s['usedElectric']:.2f} 度")
-    bits.append(f"订单金额 {_money(s.get('totalPrice'))}")
     if s.get('realPrice') is not None:
         bits.append(f"实扣 {_money(s['realPrice'])}")
+        if s.get('totalPrice'):
+            bits.append(f"担保额度 {_money(s['totalPrice'])}")
+    else:
+        bits.append(f"担保额度 {_money(s.get('totalPrice'))}")
     return head + '：' + '，'.join(bits)
 
 
 def refund_hint(s: dict) -> str | None:
-    """两种要盯钱的情况：白花钱，以及预付差额没退。"""
-    total, used = s.get('totalPrice'), s.get('usedElectric')
+    """只用盯「实扣」异常，不用管 totalPrice。
+
+    这是**先用后付**（payType=7）：`totalPrice` 是信用担保/授权额度（¥1~¥5），
+    不是预付款；平台按结算数据从银行卡扣 `realPrice`。所以：
+      * totalPrice ≠ realPrice 是正常的，没有差额要退
+      * 充电失败（0 度）时 realPrice=0，**一分没扣**，只是额度占用
+
+    真正值得报警的只有两种：算了钱却没充上电、实扣超过担保额度。
+    """
     real = s.get('realPrice')
-    if total and total > 0 and used is not None and used <= 0 and s.get('refundStatus') == 0:
-        return (f"【电池充电桩】钱可能白花：订单 {s['orderId']} 付了 {_money(total)}，"
-                f"用电 0 度，退款状态 0（未退）。去小程序「我的-订单」申请退款或找客服。")
-    # 预付多扣：12-02 那单预付 ¥4.00、实扣 ¥3.66，差额 ¥0.34 应退回，
-    # 但 refundStatus=0（无退款记录），钱包余额也是 0 —— 得自己盯。
-    if (total and real is not None and total - real >= 0.01
-            and s.get('refundStatus') == 0):
-        return (f"【电池充电桩】预付款没用完：订单 {s['orderId']} 预付 {_money(total)}，"
-                f"实扣 {_money(real)}，差额 {_money(total - real)} 应退回；"
-                f"refundStatus=0（还没退款记录），去微信账单/小程序订单核一下。")
+    used = s.get('usedElectric')
+    total = s.get('totalPrice')
+    if real and real > 0 and used is not None and used <= 0:
+        return (f"【电池充电桩】可能多扣钱：订单 {s['orderId']} 实扣 {_money(real)}，"
+                f"但计费电量为 0 度。先用后付按实结算，这种不该扣，"
+                f"去微信账单核对，找客服要说明。")
+    if real is not None and total and real > total + 0.01:
+        return (f"【电池充电桩】实扣超过担保额度：订单 {s['orderId']} 额度 {_money(total)}、"
+                f"实扣 {_money(real)}，去账单核对。")
     return None
 
 
@@ -426,11 +438,19 @@ def print_snapshot(s: dict) -> None:
         print(f"  功率   : {s['power']:.0f}W  {s.get('region') or ''}")
     if s.get('priceHint'):
         print(f"  单价   : {s['priceHint']}")
-    print(f"  时长   : {pile.fmt_dur(s.get('usedTime'))}")
+    _m = s.get('realTime')
+    if _m is not None:
+        print(f"  时长   : {_m:.0f} 分（realTime 真实计费时长）")
+    else:
+        print(f"  时长   : {pile.fmt_dur(s.get('usedTime'))}（额度）")
     if s.get('usedElectric') is not None:
         print(f"  用电   : {s['usedElectric']:.2f} 度")
-    print(f"  金额   : {_money(s.get('totalPrice'))}" +
-          (f"  实扣 {_money(s.get('realPrice'))}" if s.get('realPrice') is not None else ''))
+    if s.get('realPrice') is not None:
+        print(f"  金额   : 实扣 {_money(s.get('realPrice'))}"
+              f"（先用后付，按实结算；担保额度 {_money(s.get('totalPrice'))}，不是预付款）")
+    else:
+        print(f"  金额   : 担保额度 {_money(s.get('totalPrice'))}"
+              f"（先用后付，结束才结算）")
     if not s.get('active'):
         print(f"  结束   : {s.get('endText') or '未知'}  ({s.get('endType')})")
 
@@ -507,7 +527,11 @@ def cmd_status(args, cfg: dict) -> int:
         if rows:
             r = rows[0]
             end = pile.END_TYPES.get(str(r.get('endType') or ''), r.get('endType'))
-            print(f"最近一单  {r.get('orderId')}  {_money(r.get('totalPrice'))}  {end}")
+            _real = _f(r.get('realPrice'))
+            _amt = f"实扣 {_money(_real)}" if _real is not None else f"额度 {_money(r.get('totalPrice'))}"
+            _m = _f(r.get('realTime'))
+            _dur = f"{_m:.0f} 分" if _m is not None else '?'
+            print(f"最近一单  {r.get('orderId')}  {_amt}  用 {(_f(r.get('usedElectric')) or 0):.2f} 度  {_dur}  {end}")
         return 0
     for o in olist:
         oid = o.get('orderId')
@@ -566,13 +590,18 @@ def report_end(token: str, cfg: dict, args, st: PileState) -> None:
     end = pile.END_TYPES.get(str(r.get('endType') or ''), r.get('endType') or '未知')
     bad = str(r.get('endType') or '') in pile.BAD_ENDS
     head = '【电池充电桩】充电异常结束' if bad else '【电池充电桩】充电结束'
-    msg = (f"{head}：订单 {oid}，原因 {end}，"
-           f"累计 {_money(r.get('totalPrice'))}，时长 {pile.fmt_dur(_f(r.get('usedTime')))}")
+    mins = _f(r.get('realTime'))
+    real = _f(r.get('realPrice'))
+    used = _f(r.get('usedElectric'))
+    dur = f"时长 {mins:.0f} 分" if mins is not None else f"额度 {pile.fmt_dur(_f(r.get('usedTime')))}"
+    money = (f"实扣 {_money(real)}" if real is not None
+             else f"担保额度 {_money(r.get('totalPrice'))}")
+    msg = f"{head}：订单 {oid}，原因 {end}，{dur}，用电 {(used or 0):.2f} 度，{money}"
     print(f'{time.strftime("%H:%M:%S")}  · {msg}')
     push(cfg, msg, args)
-    if (r.get('totalPrice') or 0) > 0 and (r.get('usedElectric') or 0) <= 0:
-        push(cfg, f"【电池充电桩】这单用电 0 度、收了 {_money(r.get('totalPrice'))}，"
-                  f"退款状态 {r.get('refundStatus')}。金额是按时间收的，不是按电量。", args)
+    if real and real > 0 and (used or 0) <= 0:
+        push(cfg, '【电池充电桩】注意：这单实扣 {:s} 但计费 0 度。'
+                  '先用后付按实结算，正常不该扣，去账单核对。'.format(_money(real)), args)
 
 
 def _f(v):

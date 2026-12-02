@@ -177,6 +177,7 @@ def order_progress(token: str, order_id: str) -> dict:
         'totalPrice': _f(o.get('totalPrice')),
         'realPrice': _f(o.get('realPrice')),
         'usedTime': _f(o.get('usedTime')),
+        'realTime': _f(o.get('realTime')),
         'usedElectric': _f(o.get('usedElectric')),
         'startTime': o.get('startTime'),
         'endTime': o.get('endTime'),
@@ -363,7 +364,8 @@ def snapshot(token: str, order_id: str | None = None, order_row: dict | None = N
         'idle': False,
         'soc': None,                      # 充电桩不对外暴露电池 SOC，只能看功率
         'power': None, 'region': None,
-        'usedTime': _f((row or {}).get('usedTime')),
+        'usedTime': _f((row or {}).get('usedTime')),   # 额度字段（买的秒数），不是真实时长
+        'realTime': _f((row or {}).get('realTime')),   # 真实充电分钟数，结算也按它
         'usedElectric': _f((row or {}).get('usedElectric')),
         'totalPrice': _f((row or {}).get('totalPrice')),
         'realPrice': _f((row or {}).get('realPrice')),
