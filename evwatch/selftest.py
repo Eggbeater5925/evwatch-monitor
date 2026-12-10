@@ -400,6 +400,164 @@ def part_d() -> bool:
     return ok
 
 
+def part_e() -> bool:
+    """E. 电压判充（charge_state）：同一套判据必须适配任意电池规格。
+
+    这里不写任何伏特数做断言 —— 全部用「同样结论」来验证：
+    48/60/72V 铅酸、13/20 串三元、16/23 串铁锂走同一个函数，
+    都必须得到「充电中 → 已充满」的同一条状态序列。
+    """
+    from evwatch.charge_state import (ChargeTracker, PackProfile, norm_chem,
+                                      CHARGING, FULL, AT_PEAK, IDLE, UNKNOWN,
+                                      guess_spec, _demo_curve)
+
+    ok = True
+
+    def run(chem: str, cells: int, declare: str = '', scale: float = 1.0,
+            minutes: int = 480, step: int = 1, intv: bool = False) -> list:
+        prof = PackProfile(pack_id='selftest',
+                           chemistry=norm_chem(declare) if declare else 'unknown',
+                           cells=cells)
+        tr = ChargeTracker(prof)
+        states = []
+        for ts, v in _demo_curve(chem, cells, minutes=minutes, step=step):
+            states.append(tr.update(ts, (float(round(v)) if intv else v) * scale).state)
+        return states
+
+    # 1) 七种规格：都能走完「充电中 → 已充满」，且判满后不再回退
+    cases = [('lead_acid', 24), ('lead_acid', 30), ('lead_acid', 36),
+             ('nmc', 13), ('nmc', 20), ('lfp', 16), ('lfp', 23)]
+    for chem, cells in cases:
+        st = run(chem, cells, declare=chem)
+        tag = f'{chem}/{cells}串'
+        if CHARGING not in st:
+            print(f'  ✗ {tag}：没有识别出充电中')
+            ok = False
+        if st[-1] != FULL:
+            print(f'  ✗ {tag}：最终未判满（最后状态 {st[-1]}）')
+            ok = False
+        if CHARGING in st:
+            i = st.index(CHARGING)
+            if IDLE in st[i:]:
+                print(f'  ✗ {tag}：充电开始后出现了「未充电」，误判掉线')
+                ok = False
+        if FULL in st:
+            i = st.index(FULL)
+            bad = sorted({s for s in st[i:] if s not in (FULL, IDLE)})
+            if bad:
+                print(f'  ✗ {tag}：判满后又回退到 {bad}')
+                ok = False
+    if ok:
+        print(f'  七种规格（铅酸24/30/36、三元13/20、铁锂16/23）全部一致')
+
+    # 2) 铅酸不许在恒压吸收段抢跑：必须等到明显回落之后才判满
+    st = run('lead_acid', 36, declare='lead_acid')
+    if FULL in st:
+        t_full = st.index(FULL)
+        if t_full < 250:
+            print(f'  ✗ 铅酸在 {t_full}min 就判满了，吸收段抢跑')
+            ok = False
+        else:
+            print(f'  铅酸等到 {t_full}min（峰值后明显回落）才判满，没有抢跑')
+    else:
+        print('  ✗ 铅酸未判满')
+        ok = False
+
+    # 3) 缩放不变性：整条曲线电压 ×1.8，结论必须逐点一致
+    a = run('lead_acid', 24, declare='lead_acid')
+    b = run('lead_acid', 24, declare='lead_acid', scale=1.8)
+    if a == b:
+        print('  电压整体 ×1.8 后判定逐点一致 —— 判据里没有绝对电压')
+    else:
+        diff = [i for i, (x, y) in enumerate(zip(a, b)) if x != y][:3]
+        print(f'  ✗ 缩放后判定变了（前几处 {diff}）')
+        ok = False
+
+    # 4) 未声明体系：铅酸靠「回落法」照样能判满（这条不需要历史数据）
+    if run('lead_acid', 36)[-1] == FULL:
+        print('  未声明体系也能判满铅酸（回落法不依赖额定电压与历史）')
+    else:
+        print('  ✗ 未声明体系时铅酸判不出满')
+        ok = False
+
+    # 5) 未声明体系 + 三元：不许硬猜「满」，只到「已到顶」
+    st = run('nmc', 20)
+    if FULL not in st and AT_PEAK in st:
+        print('  未声明体系的三元锂只报「已到顶」，不擅自判满')
+    else:
+        print('  ✗ 未声明体系对三元锂给出了不可靠的「已充满」')
+        ok = False
+
+    # 6) 脏数据：220V 毛刺、0V 掉线都必须被丢掉，且不影响后续判断
+    prof = PackProfile(pack_id='selftest', chemistry='lead_acid', cells=36)
+    tr = ChargeTracker(prof)
+    series = _demo_curve('lead_acid', 36, minutes=480)
+    bad = 0
+    for i, (ts, v) in enumerate(series):
+        if i == 200:
+            if tr.update(ts - 0.5, 220.0).state != UNKNOWN:
+                bad += 1
+            if tr.update(ts - 0.4, 0.0).state != UNKNOWN:
+                bad += 1
+        tr.update(ts, v)
+    if tr.update(series[-1][0] + 60, series[-1][1]).state != FULL:
+        bad += 1
+    ok = ok and bad == 0
+    print(f'  毛刺/掉线剔除：{"OK" if bad == 0 else "FAIL"}')
+
+    # 7) 整数伏特 + 稀疏采样（台铃这类接口的常态）不许抖动
+    flap = []
+    for chem, cells in cases:
+        for step in (1, 2, 5):
+            st = run(chem, cells, declare=chem, step=step, intv=True)
+            segs = sum(1 for i, x in enumerate(st) if i == 0 or x != st[i - 1])
+            if segs > 4:
+                flap.append(f'{chem}/{cells}串/{step}min（{segs}段）')
+    if flap:
+        print(f'  ✗ 整数电压下状态抖动：{", ".join(flap)}')
+        ok = False
+    else:
+        print('  整数伏特 × 1/2/5 分钟采样：21 组组合状态序列都保持 4 段，无抖动')
+
+    # 8) 连续两次充电（中间停放）：两次都要判满，峰值要归档、不能重复入列
+    prof = PackProfile(pack_id='selftest', chemistry='lead_acid', cells=36)
+    tr = ChargeTracker(prof)
+    t, ends = 0.0, []
+    for _ in range(2):
+        for ts, v in _demo_curve('lead_acid', 36, minutes=480):
+            r = tr.update(t + ts, v)
+        ends.append(r.state)
+        t += 480 * 60 + 2 * 3600
+    if ends == [FULL, FULL] and len(prof.peaks) == 1:
+        print('  连续两个充电循环：都判满，峰值归档一次')
+    else:
+        print(f'  ✗ 多循环异常：结束状态={ends} 峰值={prof.peaks}')
+        ok = False
+
+    # 9) 档案存取：体系与串数必须能原样带回
+    p = PackProfile(pack_id='selftest', chemistry='lfp', cells=23, peaks=[58.4, 83.9],
+                    cur_peak=83.95, samples=42)
+    q = PackProfile.from_dict(p.to_dict())
+    if (q.chemistry, q.cells, q.peaks) == ('lfp', 23, [58.4, 83.9]):
+        print('  电池档案存取：OK')
+    else:
+        print(f'  ✗ 电池档案存取丢失：{q.to_dict()}')
+        ok = False
+
+    # 10) 峰值反推串数：标称不可信时靠它，铅酸只能出 6 的倍数
+    bad = [(p, x) for p in (58.56, 65.3, 73.2, 87.84)
+           for x in guess_spec(p) if x['chem'] == 'lead_acid' and x['cells'] % 6]
+    hit = [x for x in guess_spec(87.84) if x['chem'] == 'lead_acid']
+    if bad or not (hit and hit[0]['cells'] == 36):
+        print(f'  ✗ 峰值反推异常：非法铅酸配置={bad}，87.84V 的铅酸候选={hit}')
+        ok = False
+    else:
+        print('  峰值反推串数：铅酸恒为 6 的倍数，87.84V 正确给出 36 串')
+
+    print(f'  电压判充：{"OK" if ok else "FAIL"}')
+    return ok
+
+
 def main() -> int:
     print('A. 离线向量测试')
     ok_a = part_a()
@@ -409,7 +567,9 @@ def main() -> int:
     ok_c = part_c()
     print('D. 铁塔短信登录')
     ok_d = part_d()
-    good = ok_a and ok_b and ok_c and ok_d
+    print('E. 电压判充（通用判据）')
+    ok_e = part_e()
+    good = ok_a and ok_b and ok_c and ok_d and ok_e
     print('结果:', 'PASS' if good else 'FAIL')
     return 0 if good else 1
 
