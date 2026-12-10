@@ -55,6 +55,7 @@ from evwatch.net import urlopen as _urlopen  # noqa: E402
 from evwatch.tower import APPID, BASE, UA, Tower, TowerError, token_info  # noqa: E402
 from evwatch import paths  # noqa: E402
 from evwatch import redact  # noqa: E402
+from evwatch import smsgate  # noqa: E402
 
 try:
     from Crypto.PublicKey import RSA
@@ -147,9 +148,21 @@ def post(path: str, payload: dict, token: str | None = None,
     return obj.get('data') or {}
 
 
-def send_code(cellphone: str, device_id: str = DEFAULT_DEVICE_ID) -> dict:
-    return post('/auth/mobile/user/getValidateCode',
-                send_code_payload(cellphone), device_id=device_id)
+def send_code(cellphone: str, device_id: str = DEFAULT_DEVICE_ID, force: bool = False) -> dict:
+    """发码。与哈啰共用 smsgate 闸门：同一个号码 10 分钟内只允许发一次（风控按号码算）。"""
+    if not force:
+        ok, left = smsgate.allow(cellphone)
+        if not ok:
+            raise TowerError(429, f'发码太频繁，还要等 {left} 秒（防平台风控；手动调试可加 --force）')
+    try:
+        r = post('/auth/mobile/user/getValidateCode',
+                 send_code_payload(cellphone), device_id=device_id)
+    except TowerError as e:
+        if '频繁' in str(e) or '105' in str(e):
+            smsgate.block(cellphone, reason=str(e))
+        raise
+    smsgate.record(cellphone)
+    return r
 
 
 def login_sms(cellphone: str, code: str, open_id: str, device_id: str = DEFAULT_DEVICE_ID,
@@ -406,7 +419,7 @@ def cmd_use_capture(args, session: dict) -> int:
 def cmd_send_code(args, session: dict) -> int:
     device_id = args.device_id or session.get('device_id') or DEFAULT_DEVICE_ID
     print(f'向 {redact.phone(args.mobile)} 发送验证码…')
-    data = send_code(args.mobile, device_id)
+    data = send_code(args.mobile, device_id, force=getattr(args, 'force', False))
     msg = data.get('message') or data
     print(f'  {msg}')
     print(f'  deviceId: {redact.device_id(device_id)}（登录时要用同一个）')
@@ -681,6 +694,7 @@ def main() -> int:
     ap.add_argument('--code-dir', help=f'验证码目录（默认 {ICLOUD_DIR}）')
     ap.add_argument('--code-cmd', help='执行命令取验证码')
     ap.add_argument('--timeout', type=int, default=180, help='等验证码的超时（秒）')
+    ap.add_argument('--force', action='store_true', help='无视发码闸门（同号码 10 分钟一条）')
     ap.add_argument('--open-id', help='微信 openid（默认从 session 或抓包里取）')
     ap.add_argument('--device-id', help='deviceId（默认沿用 session 里的）')
     ap.add_argument('--lng', type=float, default=DEFAULT_LNG, help='经度（登录接口的 coordinateY）')

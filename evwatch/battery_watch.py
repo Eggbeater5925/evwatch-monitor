@@ -445,21 +445,71 @@ def mask_phone(p: str) -> str:
     return redact.phone(p)
 
 
+REL_LOGIN_GAP = 1800        # 两次发码最短间隔（秒）
+REL_LOGIN_BLOCK = 1800      # 撞到 code=105「获取太频繁」后的冷静期（秒）
+
+
+def _relogin_state_path() -> str:
+    return paths.data('.relogin_state.json')
+
+
+def _load_relogin_state() -> dict:
+    try:
+        return json.load(open(_relogin_state_path(), encoding='utf-8'))
+    except Exception:
+        return {}
+
+
+def _save_relogin_state(**kw) -> None:
+    st = _load_relogin_state()
+    st.update(kw)
+    try:
+        with open(_relogin_state_path(), 'w', encoding='utf-8') as fh:
+            json.dump(st, fh, ensure_ascii=False)
+    except OSError:
+        pass
+
+
 def auto_relogin(session: dict, args, session_path: str) -> bool:
-    """登录态失效后自动短信续期。需要 --relogin-mobile + (--code-file | --code-cmd)。"""
+    """登录态失效后自动短信续期。需要 --relogin-mobile + (--code-file | --code-dir | --code-cmd)。
+
+    ⚠️ 这里**任何失败都必须返回 False，不能抛异常**：异常是从 `except ApiError` 分支里抛出去的，
+    会直接终止整个 watch 进程，launchd 30 秒后重启又发一条短信 —— 2026-12-10 就是这样
+    把验证码发到被限流（code=105）的。失败原因写进 data/.relogin_state.json，重启后仍生效。
+    """
     from evwatch.login import login_sms, make_ssid, save_session, send_code, wait_code
 
     ssid = make_ssid()
     print(f'   → 自动续期：向 {mask_phone(args.relogin_mobile)} 发验证码…')
     t0 = time.time()
-    send_code(args.relogin_mobile, ssid)
+    try:
+        send_code(args.relogin_mobile, ssid)
+    except Exception as e:
+        msg = str(e)
+        if 'code=105' in msg:                       # 获取太频繁
+            _save_relogin_state(last_attempt=t0, blocked_until=t0 + REL_LOGIN_BLOCK,
+                                last_result='发码被限流 code=105')
+            print(f'   → 发码被限流（{msg}），{REL_LOGIN_BLOCK // 60} 分钟内不再尝试')
+        else:
+            _save_relogin_state(last_attempt=t0, last_result=f'发码失败 {msg}')
+            print(f'   → 发码失败：{msg}')
+        return False
+
+    _save_relogin_state(last_attempt=t0, last_result='已发码，等验证码')
     code = wait_code(args, t0)
     if not code:
-        print('   → 没拿到验证码，续期失败')
+        print('   → 没拿到验证码，续期失败（快捷指令没把短信写进 iCloud？）')
+        _save_relogin_state(last_attempt=t0, last_result='没拿到验证码')
         return False
-    data = login_sms(args.relogin_mobile, code, ssid)
-    sess = save_session(session_path, args.relogin_mobile, data)
+    try:
+        data = login_sms(args.relogin_mobile, code, ssid)
+        sess = save_session(session_path, args.relogin_mobile, data)
+    except Exception as e:
+        print(f'   → 用验证码登录失败：{e}（验证码过期/串了发码请求都会这样）')
+        _save_relogin_state(last_attempt=t0, last_result=f'登录失败 {e}')
+        return False
     session.update(sess)
+    _save_relogin_state(last_attempt=t0, blocked_until=0, last_result='续期成功')
     print(f"   → 续期成功：token={sess.get('token', '')[:8]}…")
     return True
 
@@ -493,6 +543,7 @@ def main() -> int:
     ap.add_argument('--code-file', help='短信转发的落地文件，轮询取验证码')
     ap.add_argument('--code-dir', help='轮询该目录里最新的文件（iCloud 转发推荐）')
     ap.add_argument('--code-cmd', help='执行命令取验证码')
+    ap.add_argument('--timeout', type=int, default=180, help='等验证码的最长时间（秒）')
     ap.add_argument('--dingtalk', help='钉钉机器人 webhook，覆盖 session.json 里的配置')
     ap.add_argument('--dingtalk-secret', help='钉钉机器人「加签」密钥（没开加签就不用传）')
     ap.add_argument('--webhook', help='企业微信机器人地址')
@@ -597,7 +648,14 @@ def main() -> int:
     sink = CsvSink(args.csv, CSV_HEADER)
     login_alerted = False
     last_print = None
-    last_relogin = 0.0
+    # 续期冷却要跨进程重启生效：以前 last_relogin 只存在内存里，
+    # 进程一崩 launchd 重启就归零，于是每 30 秒发一条验证码。
+    _rel = _load_relogin_state()
+    last_relogin = float(_rel.get('last_attempt') or 0)
+    relogin_blocked_until = float(_rel.get('blocked_until') or 0)
+    if relogin_blocked_until > time.time():
+        print(f"   续期   : 发码限流冷静期中，"
+              f"{int((relogin_blocked_until - time.time()) / 60) + 1} 分钟后才再发")
     last_beat = time.time()
     last_change = time.time()
     idle_nap = args.interval
@@ -658,14 +716,24 @@ def main() -> int:
             elif e.code == LOGIN_EXPIRED:
                 print(f'[{time.strftime("%H:%M:%S")}] 登录态失效 (code=103)')
                 log_ticket_expiry(session)
-                if args.relogin_mobile and (args.code_file or args.code_dir or args.code_cmd) \
-                        and time.time() - last_relogin > 1800:      # 半小时最多试一次，别刷短信
-                    last_relogin = time.time()
+                now = time.time()
+                can_try = (bool(args.relogin_mobile)
+                           and bool(args.code_file or args.code_dir or args.code_cmd)
+                           and now - last_relogin > REL_LOGIN_GAP       # 别刷短信
+                           and now >= relogin_blocked_until)            # 被限流就老实在等
+                if can_try:
+                    last_relogin = now
                     if auto_relogin(session, args, args.session):
+                        print(f'[{time.strftime("%H:%M:%S")}] 登录态已恢复，继续采集')
+                        login_alerted = False
                         continue
+                    relogin_blocked_until = float(_load_relogin_state().get('blocked_until') or 0)
+                elif now < relogin_blocked_until:
+                    print(f'   → 发码限流冷静期中，'
+                          f'{int((relogin_blocked_until - now) / 60) + 1} 分钟后再试')
                 if not login_alerted:
-                    push(session, '【电池监控中断】哈啰登录态已失效（code=103），'
-                                  '需重新抓包更新 token/ticket', args)
+                    push(session, '【电池监控中断】哈啰登录态已失效（code=103），自动短信续期没成功，'
+                                  '需人工处理（看 data/logs/watch.log）', args)
                     login_alerted = True
                 time.sleep(max(args.interval, 900))
                 continue
