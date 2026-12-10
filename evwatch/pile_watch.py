@@ -101,6 +101,11 @@ def stop_reason(p: dict, elapsed: int | None, st, args, now: float | None = None
         if quiet >= args.full_minutes * 60:
             return (f"功率从 {st.peak_power:.0f}W 掉到 ≤{args.idle_watts:g}W 已 "
                     f"{quiet / 60:.0f} 分钟（判为充满或已拔车）")
+    if args.soc_cap and args.soc_cap > 0:
+        bat = read_battery(args.battery_csv, args.battery_max_age)
+        if bat and bat['soc'] >= args.soc_cap:
+            return (f'电池 SOC {bat["soc"]}% ≥ {args.soc_cap:g}%'
+                    f'（{bat["current"]:.1f}A；桩端功率读数 {(p.get("power") or 0):.0f}W）')
     if args.max_money and (p.get('totalPrice') or 0) >= args.max_money:
         return f"累计金额 {_money(p.get('totalPrice'))} 到上限"
     if args.max_hours and elapsed and elapsed / 3600 >= args.max_hours:
@@ -147,27 +152,115 @@ def idle_power_text(s: dict) -> str:
             f"否则会像 10-23 那单一样 ¥1 换 0 度电。")
 
 
+def read_battery(path: str, max_age: float = 300) -> dict | None:
+    """读小哈电池日志最后一行，返回 {soc, current, age}；读不到/过期返回 None。"""
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding='utf-8') as fh:
+            lines = fh.readlines()[-20:]
+    except OSError:
+        return None
+    for line in reversed(lines):
+        q = line.strip().split(',')
+        if len(q) < 6 or q[0] == 'ts':
+            continue
+        try:
+            ts = int(float(q[0])); soc = int(float(q[2]))
+            cur = float(q[4]) if q[4] else 0.0
+        except (ValueError, IndexError):
+            continue
+        age = time.time() - ts
+        if age > max_age:
+            return None
+        return {'soc': soc, 'current': cur, 'age': age}
+    return None
+
+
+def meter_broken_text(s: dict, bat: dict) -> str:
+    return (f"【电池充电桩】桩端报 0W，但电池在充（{bat['soc']}%，{bat['current']:.1f}A）\n"
+            f"订单 {s['orderId']} · 桩的计量或上报坏了\n"
+            f"平台这单会显示 0 度，但实际在充电；结束结算时记得对账")
+
+
+def fee_text(fee: dict, s: dict) -> list[str]:
+    """把 getServiceFeeInfo 的拆分拼成人话，顺带反算单价。
+
+    实测口径：电费 = 度 × 0.68；服务费 = 小时 × 0.70（按时间，不按度）。
+    """
+    out = []
+    ep, sp = fee.get('electricPrice'), fee.get('servicePrice')
+    e = s.get('usedElectric') or 0
+    m = s.get('realTime') or 0
+    if ep is not None:
+        out.append(f"电费 {_money(ep)}" +
+                   (f"（{e:.2f} 度 × {ep / e:.3f} 元/度）" if e > 0 else ''))
+    if sp is not None:
+        out.append(f"服务费 {_money(sp)}" +
+                   (f"（{m:.0f} 分 × {sp / (m / 60):.3f} 元/时）" if m > 0 else ''))
+    return out
+
+
+def real_minutes(s: dict) -> int | None:
+    """按 startTime / endTime 算真实充电分钟。
+
+    不能用 usedTime：实测 12-02 那单 usedTime=720（12 分钟额度），
+    实际从 12:32:41 充到 15:15:48，是 163 分钟。
+    """
+    try:
+        st = time.mktime(time.strptime(s['startTime'], '%Y-%m-%d %H:%M:%S'))
+        et = time.mktime(time.strptime(s['endTime'], '%Y-%m-%d %H:%M:%S'))
+        if et < st:
+            return None
+        return int((et - st) // 60)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def end_text(s: dict) -> str:
     head = '【电池充电桩】充电结束'
     if (s.get('endType') or '') in pile.BAD_ENDS:
         head = '【电池充电桩】充电异常结束'
     bits = [f"订单 {s['orderId']}", f"原因：{s.get('endText') or '未知'}"]
-    if s.get('usedTime') is not None:
-        bits.append(f"时长 {pile.fmt_dur(s['usedTime'])}")
+    # realTime 是真实充电分钟（结算也按它）；usedTime 是买的额度，两者常差一个数量级
+    mins = s.get('realTime')
+    if mins is None:
+        mins = real_minutes(s)
+    if mins is not None:
+        bits.append(f"时长 {mins:.0f} 分")
+    elif s.get('usedTime') is not None:
+        bits.append(f"额度 {pile.fmt_dur(s['usedTime'])}")
     if s.get('usedElectric') is not None:
         bits.append(f"用电 {s['usedElectric']:.2f} 度")
-    bits.append(f"订单金额 {_money(s.get('totalPrice'))}")
     if s.get('realPrice') is not None:
         bits.append(f"实扣 {_money(s['realPrice'])}")
+        if s.get('totalPrice'):
+            bits.append(f"担保额度 {_money(s['totalPrice'])}")
+    else:
+        bits.append(f"担保额度 {_money(s.get('totalPrice'))}")
     return head + '：' + '，'.join(bits)
 
 
 def refund_hint(s: dict) -> str | None:
-    """付了钱但一度电没充到 —— 值得单独提醒一句去核退款"""
-    total, used = s.get('totalPrice'), s.get('usedElectric')
-    if total and total > 0 and used is not None and used <= 0 and s.get('refundStatus') == 0:
-        return (f"【电池充电桩】钱可能白花：订单 {s['orderId']} 付了 {_money(total)}，"
-                f"用电 0 度，退款状态 0（未退）。去小程序「我的-订单」申请退款或找客服。")
+    """只用盯「实扣」异常，不用管 totalPrice。
+
+    这是**先用后付**（payType=7）：`totalPrice` 是信用担保/授权额度（¥1~¥5），
+    不是预付款；平台按结算数据从银行卡扣 `realPrice`。所以：
+      * totalPrice ≠ realPrice 是正常的，没有差额要退
+      * 充电失败（0 度）时 realPrice=0，**一分没扣**，只是额度占用
+
+    真正值得报警的只有两种：算了钱却没充上电、实扣超过担保额度。
+    """
+    real = s.get('realPrice')
+    used = s.get('usedElectric')
+    total = s.get('totalPrice')
+    if real and real > 0 and used is not None and used <= 0:
+        return (f"【电池充电桩】可能多扣钱：订单 {s['orderId']} 实扣 {_money(real)}，"
+                f"但计费电量为 0 度。先用后付按实结算，这种不该扣，"
+                f"去微信账单核对，找客服要说明。")
+    if real is not None and total and real > total + 0.01:
+        return (f"【电池充电桩】实扣超过担保额度：订单 {s['orderId']} 额度 {_money(total)}、"
+                f"实扣 {_money(real)}，去账单核对。")
     return None
 
 
@@ -363,11 +456,19 @@ def print_snapshot(s: dict) -> None:
         print(f"  功率   : {s['power']:.0f}W  {s.get('region') or ''}")
     if s.get('priceHint'):
         print(f"  单价   : {s['priceHint']}")
-    print(f"  时长   : {pile.fmt_dur(s.get('usedTime'))}")
+    _m = s.get('realTime')
+    if _m is not None:
+        print(f"  时长   : {_m:.0f} 分（realTime 真实计费时长）")
+    else:
+        print(f"  时长   : {pile.fmt_dur(s.get('usedTime'))}（额度）")
     if s.get('usedElectric') is not None:
         print(f"  用电   : {s['usedElectric']:.2f} 度")
-    print(f"  金额   : {_money(s.get('totalPrice'))}" +
-          (f"  实扣 {_money(s.get('realPrice'))}" if s.get('realPrice') is not None else ''))
+    if s.get('realPrice') is not None:
+        print(f"  金额   : 实扣 {_money(s.get('realPrice'))}"
+              f"（先用后付，按实结算；担保额度 {_money(s.get('totalPrice'))}，不是预付款）")
+    else:
+        print(f"  金额   : 担保额度 {_money(s.get('totalPrice'))}"
+              f"（先用后付，结束才结算）")
     if not s.get('active'):
         print(f"  结束   : {s.get('endText') or '未知'}  ({s.get('endType')})")
 
@@ -444,7 +545,19 @@ def cmd_status(args, cfg: dict) -> int:
         if rows:
             r = rows[0]
             end = pile.END_TYPES.get(str(r.get('endType') or ''), r.get('endType'))
-            print(f"最近一单  {r.get('orderId')}  {_money(r.get('totalPrice'))}  {end}")
+            _real = _f(r.get('realPrice'))
+            _amt = f"实扣 {_money(_real)}" if _real is not None else f"额度 {_money(r.get('totalPrice'))}"
+            _m = _f(r.get('realTime'))
+            _dur = f"{_m:.0f} 分" if _m is not None else '?'
+            print(f"最近一单  {r.get('orderId')}  {_amt}  用 {(_f(r.get('usedElectric')) or 0):.2f} 度  {_dur}  {end}")
+            try:
+                _fee = pile.service_fee_info(cfg['token'], r.get('orderId'))
+            except Exception:
+                _fee = {}
+            if _fee:
+                for _line in fee_text(_fee, {'usedElectric': _f(r.get('usedElectric')),
+                                             'realTime': _f(r.get('realTime'))}):
+                    print(f"          {_line}")
         return 0
     for o in olist:
         oid = o.get('orderId')
@@ -503,13 +616,24 @@ def report_end(token: str, cfg: dict, args, st: PileState) -> None:
     end = pile.END_TYPES.get(str(r.get('endType') or ''), r.get('endType') or '未知')
     bad = str(r.get('endType') or '') in pile.BAD_ENDS
     head = '【电池充电桩】充电异常结束' if bad else '【电池充电桩】充电结束'
-    msg = (f"{head}：订单 {oid}，原因 {end}，"
-           f"累计 {_money(r.get('totalPrice'))}，时长 {pile.fmt_dur(_f(r.get('usedTime')))}")
+    mins = _f(r.get('realTime'))
+    real = _f(r.get('realPrice'))
+    used = _f(r.get('usedElectric'))
+    dur = f"时长 {mins:.0f} 分" if mins is not None else f"额度 {pile.fmt_dur(_f(r.get('usedTime')))}"
+    money = (f"实扣 {_money(real)}" if real is not None
+             else f"担保额度 {_money(r.get('totalPrice'))}")
+    msg = f"{head}：订单 {oid}，原因 {end}，{dur}，用电 {(used or 0):.2f} 度，{money}"
+    try:
+        fee = pile.service_fee_info(token, oid)
+    except Exception:
+        fee = {}
+    if fee:
+        msg += '\n' + '\n'.join(fee_text(fee, {'usedElectric': used, 'realTime': mins}))
     print(f'{time.strftime("%H:%M:%S")}  · {msg}')
     push(cfg, msg, args)
-    if (r.get('totalPrice') or 0) > 0 and (r.get('usedElectric') or 0) <= 0:
-        push(cfg, f"【电池充电桩】这单用电 0 度、收了 {_money(r.get('totalPrice'))}，"
-                  f"退款状态 {r.get('refundStatus')}。金额是按时间收的，不是按电量。", args)
+    if real and real > 0 and (used or 0) <= 0:
+        push(cfg, '【电池充电桩】注意：这单实扣 {:s} 但计费 0 度。'
+                  '先用后付按实结算，正常不该扣，去账单核对。'.format(_money(real)), args)
 
 
 def _f(v):
@@ -539,6 +663,56 @@ def save_token(path: str, token: str, obtained_at: str) -> dict:
         json.dump(raw, fh, ensure_ascii=False, indent=2)
         fh.write('\n')
     return raw
+
+
+def cmd_fee(args, cfg: dict) -> int:
+    """看某一单的电费 / 服务费拆分（麦希充唯一的费用明细来源）"""
+    tok = cfg['token']
+    oid = args.order_id or (cfg.get('order_id') or '')
+    if not oid:
+        rows = pile.orders(tok, page_size=3)
+        if not rows:
+            print('没有订单')
+            return 0
+        oid = rows[0]['orderId']
+    d = pile.order_detail(oid)
+    d = d.get('data', d) if isinstance(d, dict) else d
+    d = d.get('order', d) if isinstance(d, dict) else d
+    s = {
+        'orderId': oid,
+        'usedElectric': _f(d.get('usedElectric')),
+        'realTime': _f(d.get('realTime')),
+        'usedTime': _f(d.get('usedTime')),
+        'totalPrice': _f(d.get('totalPrice')),
+        'realPrice': _f(d.get('realPrice')),
+        'startTime': d.get('startTime'),
+        'endTime': d.get('endTime'),
+        'endType': str(d.get('endType') or ''),
+    }
+    end = pile.END_TYPES.get(pile.end_code(s['endType']), s['endType'])
+    print(f"订单   : {oid}")
+    if s['startTime']:
+        print(f"时段   : {s['startTime']} → {s['endTime'] or '-'}")
+    print(f"用电   : {(s['usedElectric'] or 0):.2f} 度 · {(s['realTime'] or 0):.0f} 分"
+          f"（额度 {pile.fmt_dur(s['usedTime'])}）")
+    print(f"结束   : {end}")
+    try:
+        fee = pile.service_fee_info(tok, oid)
+    except Exception as e:
+        print(f"费用明细拿不到：{e}")
+        return 1
+    if not fee:
+        print('这一单没有费用记录（未结算或已删除）')
+        return 0
+    for line in fee_text(fee, s):
+        print(f"  {line}")
+    tot = (fee.get('electricPrice') or 0) + (fee.get('servicePrice') or 0)
+    real = fee.get('realPrice')
+    print(f"合计   : {_money(tot)}" +
+          (f"   实际扣款 {_money(real)}" + ('  ✓' if real is not None and abs(real - tot) < 0.011 else '  ⚠️ 对不上')
+           if real is not None else ''))
+    print(f"担保额度: {_money(s['totalPrice'])}（先用后付，不是预付款）")
+    return 0
 
 
 def cmd_settoken(args, cfg: dict) -> int:
@@ -594,7 +768,7 @@ def main() -> int:
 
     ap = argparse.ArgumentParser()
     ap.add_argument('cmd', choices=['ping', 'orders', 'once', 'watch', 'sim', 'settoken',
-                                    'login', 'status', 'stop'])
+                                    'login', 'status', 'stop', 'fee'])
     ap.add_argument('value', nargs='?', help='settoken 用：新 token（也可以写成 --token）')
     ap.add_argument('--config', default=paths.config('pile.json'))
     ap.add_argument('--fallback-session', default=paths.config('session.json'),
@@ -602,6 +776,13 @@ def main() -> int:
     ap.add_argument('--interval', type=int, default=300, help='空闲轮询间隔（秒）')
     ap.add_argument('--interval-active', type=int, default=60, help='充电中轮询间隔（秒）')
     ap.add_argument('--noload-after', type=int, default=180, help='功率持续 0W 多少秒后告警')
+    ap.add_argument('--battery-csv', default=paths.data('battery.csv'),
+                    help='小哈电池日志，用来区分「真没充上」和「桩计量坏了」')
+    ap.add_argument('--battery-max-age', type=float, default=300,
+                    help='电池日志超过 N 秒就当过期')
+    ap.add_argument('--soc-cap', type=float, default=100,
+                    help='电池 SOC 到 N%% 就停（默认 100=充满；0=关）。'
+                         '麦希充不报 SOC，这是最可靠的判满依据')
     ap.add_argument('--csv', default=paths.data('pile.csv'))
     ap.add_argument('--state', default=paths.data('.pile_state.json'))
     ap.add_argument('--heartbeat', type=int, default=30, help='每 N 分钟打一行心跳（0=关闭）')
@@ -644,6 +825,9 @@ def main() -> int:
         print('  {"token": "<抓包 checkPhoneNumber 响应里的 data.token>", '
               '"obtained_at": "2026-10-23 17:20:50"}')
         return 2
+
+    if args.cmd == 'fee':
+        return cmd_fee(args, cfg)
 
     if args.cmd == 'status':
         return cmd_status(args, cfg)
@@ -705,9 +889,10 @@ def main() -> int:
     print(f'解释器 : {sys.executable}')
     print(f'token  : {token_desc(cfg)}')
     print(f'轮询   : 空闲 {args.interval}s / 充电中 {args.interval_active}s')
+    _caps = ([f'电池 SOC ≥{args.soc_cap:g}%'] if args.soc_cap else []) + limits
     print('自动停 : ' + ('已关闭（--no-auto-stop，只监听）' if not auto_stop
-                          else (' / '.join(limits) if limits
-                                else '只在桩报「充满自停」时停；没设金额/时长上限')))
+                          else (' / '.join(_caps) if _caps
+                                else '只在桩报「充满自停」时停；没设 SOC/金额/时长上限')))
     print(f'进度   : 每 {args.progress_min} 分钟一条' if args.progress_min else '进度   : 不推送')
     print(f'推送   : {"钉钉" if (args.dingtalk or cfg.get("dingtalk_webhook")) else "未配置"}')
     _p = str(cfg.get('phone') or '').strip()
@@ -717,9 +902,10 @@ def main() -> int:
     else:
         print('续期   : 未配手机号（session.json 的 mobile），token 失效不会自动重登')
     print(f'CSV    : {os.path.abspath(args.csv)}')
-    print('        判满：有载(≥%gW) → 掉到空载(≤%gW) 持续 %g 分钟'
-          % (args.load_watts, args.idle_watts, args.full_minutes)
-          + ('；或桩报充满自停' if not args.no_auto_stop else ''))
+    print('        判满：电池 SOC ≥ %g%%（读 battery.csv）' % args.soc_cap
+          + '；或桩报充满自停' if args.soc_cap else '        判满：桩报充满自停')
+    print('        备用：有载(≥%gW) → 空载(≤%gW) 持续 %g 分钟'
+          % (args.load_watts, args.idle_watts, args.full_minutes))
 
     try:
         cfg_mtime = os.path.getmtime(args.config)
@@ -738,6 +924,7 @@ def main() -> int:
     fail = 0
     mode = None
     stop_attempted: set[str] = set()
+    meter_warned: set[str] = set()
 
     while True:
         nap = args.interval
@@ -805,6 +992,18 @@ def main() -> int:
                 sink.write([int(time.time()), oid, 1, p.get('status'), el,
                             p.get('totalPrice'), p.get('usedTime'), p.get('usedElectric'),
                             p.get('endType')])
+
+                # 功率一直 0W：真没充上 vs 桩计量坏了，用电池日志区分
+                if (oid not in meter_warned and (p.get('power') or 0) <= 0
+                        and st.started_at and time.time() - st.started_at >= args.noload_after):
+                    meter_warned.add(oid)
+                    bat = read_battery(args.battery_csv, args.battery_max_age)
+                    if bat and bat['current'] > 2:
+                        print('   → 桩端 0W 但电池在充：判为计量异常')
+                        push(cfg, meter_broken_text(p, bat), args)
+                    else:
+                        print('   → 计费了但没充上')
+                        push(cfg, idle_power_text(p), args)
 
                 if args.progress_min and time.time() - last_progress >= args.progress_min * 60:
                     last_progress = time.time()

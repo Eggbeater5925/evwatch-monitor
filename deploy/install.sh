@@ -95,9 +95,9 @@ usage() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --uninstall) MODE=uninstall; shift ;;
-    --status)    MODE=status;    shift ;;
-    --start)     MODE=start;     shift ;;
+    --uninstall|uninstall) MODE=uninstall; shift ;;
+    --status|status)       MODE=status;    shift ;;
+    --start|start)         MODE=start;     shift ;;
     --fg)        MODE=fg;        shift ;;
     --tower)     TARGET=tower;   shift ;;
     --pile)      TARGET=pile;    shift ;;

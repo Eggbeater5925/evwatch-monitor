@@ -1,0 +1,17 @@
+{
+  "_说明": "台铃（TAILG，www.tailgdd.com）。authorization 从抓包里任一 app 接口的请求头取，整串 percent-encode 的密文直接粘进来；粘解码后的 base64 也认，tailg.py 会统一重新 encode。",
+  "authorization": "<抓包请求头里的 authorization 整串>",
+  "obtained_at": "2025-01-01 00:00:00",
+  "language": "zh_CN",
+  "pack_id": "",
+  "_pack_id_说明": "留空 = 用「标称+绑定日期」自动生成。同一块电池别改，否则自标定的峰值档案会另起一份。",
+  "chemistry": "",
+  "_chemistry_说明": "lead_acid / nmc / lfp。**必须校准**：app 里的型号是用户手选的（选不到自己的型号就只能瞎选），接口返回的标称/容量/电量百分比全都不可信，只有 voltage 是真的。跑 `python evwatch/tailg_watch.py calibrate --chem lfp --nominal 64` 自动推算并写入。",
+  "cells": 0,
+  "_cells_说明": "串数，0=未知。校准后会写上；只影响显示和 SoC 粗估，不参与判满。",
+  "nominal_v": 0,
+  "capacity_ah": 0,
+  "_规格说明": "nominal_v / capacity_ah 是用户声明的真实规格，仅用于显示和校准留档，不参与判满。",
+  "_令牌寿命说明": "authorization 是 800 字节 AES 密文，本地解不开也无法续期。失效（code=401/403）只能重新抓包。",
+  "_dingtalk_说明": "不填也行：会从 config/session.json 借 dingtalk_webhook / dingtalk_secret"
+}

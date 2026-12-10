@@ -42,6 +42,7 @@ from evwatch.hb_crypto import UA, APPID  # noqa: E402
 from evwatch.net import urlopen as _urlopen  # noqa: E402
 from evwatch import paths  # noqa: E402
 from evwatch import redact  # noqa: E402
+from evwatch import smsgate  # noqa: E402
 
 API = 'https://api.hellobike.com/api'
 SYSTEM_CODE = 'LB64'
@@ -126,8 +127,21 @@ def login_payload(mobile: str, code: str, ssid: str) -> dict:
             'code': code, 'ssid': ssid}
 
 
-def send_code(mobile: str, ssid: str) -> dict:
-    return _post('user.account.sendCodeV2', send_code_payload(mobile, ssid))
+def send_code(mobile: str, ssid: str, force: bool = False) -> dict:
+    """发码。默认受 smsgate 闸门约束（同号码 10 分钟一条），force=True 只为手动调试用。"""
+    if not force:
+        ok, left = smsgate.allow(mobile)
+        if not ok:
+            raise RuntimeError(f'code=429 msg=发码太频繁，还要等 {left} 秒'
+                               f'（防平台风控；手动调试可加 --force）')
+    try:
+        r = _post('user.account.sendCodeV2', send_code_payload(mobile, ssid))
+    except RuntimeError as e:
+        if '105' in str(e) or '频繁' in str(e):
+            smsgate.block(mobile, reason=str(e))
+        raise
+    smsgate.record(mobile)
+    return r
 
 
 def login_sms(mobile: str, code: str, ssid: str) -> dict:
@@ -186,13 +200,20 @@ def _newest_file(d: str, since: float, skip: set | tuple | None = None) -> str |
 
 
 def wait_code(args, sent_at: float) -> str | None:
-    if args.code:
+    """注意：args 不一定是本文件 argparse 出来的 Namespace ——
+    battery_watch/tower 等调用方传的是自己的 args，里面只有 code_file / code_dir / code_cmd，
+    没有 code 和 timeout。所以一律用 getattr 取默认值，缺了不能炸。"""
+    if getattr(args, 'code', None):
         return args.code
-    if args.code_dir:
-        deadline = time.time() + args.timeout
-        print(f'等待验证码出现在 {args.code_dir} …（最多 {args.timeout}s）')
+    timeout = getattr(args, 'timeout', 180) or 180
+    code_dir = getattr(args, 'code_dir', None)
+    code_file = getattr(args, 'code_file', None)
+    code_cmd = getattr(args, 'code_cmd', None)
+    if code_dir:
+        deadline = time.time() + timeout
+        print(f'等待验证码出现在 {code_dir} …（最多 {timeout}s）')
         while time.time() < deadline:
-            p = _newest_file(args.code_dir, sent_at, getattr(args, 'code_skip', None))
+            p = _newest_file(code_dir, sent_at, getattr(args, 'code_skip', None))
             if p:
                 code = _extract_code(open(p, encoding='utf-8', errors='ignore').read())
                 if code:
@@ -200,25 +221,25 @@ def wait_code(args, sent_at: float) -> str | None:
                     return code
             time.sleep(2)
         return None
-    if args.code_file:
-        deadline = time.time() + args.timeout
-        print(f'等待验证码写入 {args.code_file} …（最多 {args.timeout}s）')
+    if code_file:
+        deadline = time.time() + timeout
+        print(f'等待验证码写入 {code_file} …（最多 {timeout}s）')
         while time.time() < deadline:
             try:
                 # 只认发码之后更新的文件，避免捞到上一次的旧验证码
-                if os.path.getmtime(args.code_file) >= sent_at - 2:
-                    code = _extract_code(open(args.code_file, encoding='utf-8', errors='ignore').read())
+                if os.path.getmtime(code_file) >= sent_at - 2:
+                    code = _extract_code(open(code_file, encoding='utf-8', errors='ignore').read())
                     if code:
                         return code
             except FileNotFoundError:
                 pass
             time.sleep(2)
         return None
-    if args.code_cmd:
-        deadline = time.time() + args.timeout
+    if code_cmd:
+        deadline = time.time() + timeout
         while time.time() < deadline:
             try:
-                out = subprocess.run(args.code_cmd, shell=True, capture_output=True, text=True, timeout=10).stdout
+                out = subprocess.run(code_cmd, shell=True, capture_output=True, text=True, timeout=10).stdout
                 code = _extract_code(out)
                 if code:
                     return code
@@ -269,6 +290,7 @@ def main() -> int:
     ap.add_argument('--ssid', help='默认自动生成，一般不用管')
     ap.add_argument('--session', default=paths.config('session.json'))
     ap.add_argument('--dry-run', action='store_true', help='只打印请求体，不发')
+    ap.add_argument('--force', action='store_true', help='无视发码闸门（同号码 10 分钟一条）')
     args = ap.parse_args()
 
     ssid = args.ssid or make_ssid()
@@ -296,7 +318,11 @@ def main() -> int:
             print(json.dumps(redact.payload(p), ensure_ascii=False, separators=(',', ':')))
             print('（手机号 / 签名已打码；实际请求用的是你传入的真实号码）')
             return 0
-        print('发送结果:', send_code(args.mobile, ssid))
+        try:
+            print('发送结果:', send_code(args.mobile, ssid, force=args.force))
+        except RuntimeError as e:
+            print(f'发码失败：{e}')
+            return 1
         print(f'ssid={redact.ssid(ssid)}（登录时要用同一个）')
         return 0
 
@@ -324,7 +350,11 @@ def main() -> int:
         return 0
     print('发送验证码…')
     t0 = time.time()
-    send_code(args.mobile, ssid)
+    try:
+        send_code(args.mobile, ssid, force=args.force)
+    except RuntimeError as e:
+        print(f'发码失败：{e}')
+        return 1
     print('已发。')
     code = wait_code(args, t0)
     if not code:

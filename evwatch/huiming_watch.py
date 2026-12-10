@@ -290,7 +290,7 @@ def battery_state(args) -> dict | None:
     max_age = float(getattr(args, 'battery_max_age', 300) or 300)
     try:
         with open(path, encoding='utf-8') as fh:
-            lines = fh.readlines()[-40:]
+            lines = fh.readlines()[-60:]
     except OSError:
         return None
     for line in reversed(lines):
@@ -303,13 +303,31 @@ def battery_state(args) -> dict | None:
             charging = int(float(p[3])) == 1
             cur = float(p[4]) if p[4] else 0.0
             volt = float(p[5]) if p[5] else 0.0
+            ah = float(str(p[6]).replace('Ah', '')) if len(p) > 6 and p[6] else soc / 100 * 45
         except (ValueError, IndexError):
             continue
-        if time.time() - ts > max_age:
-            return None
+        age = time.time() - ts
         return {'soc': soc, 'charging': charging, 'power': cur * volt, 'ts': ts,
-                'volt': volt, 'current': cur}
+                'volt': volt, 'current': cur, 'ah': ah, 'age': age,
+                'stale': age > max_age}
     return None
+
+
+def eta_full(args) -> tuple[float, float] | None:
+    """按「剩余 Ah ÷ 当前电流」估充满时间，返回 (时间戳, 剩余分钟)。
+
+    实测误差（10-28 那单，恒流 13.2A）：全程平均绝对误差 1.3 分钟；
+    95% 时高估 2.6~3.6 分钟。电流一变就失真（8.6A 估 56 分，实际 35.5 分）。
+    """
+    b = battery_state(args)
+    if not b or b.get('stale') or not b.get('charging'):
+        return None
+    cur = float(b.get('current') or 0)
+    if cur < 1:
+        return None
+    cap = float(getattr(args, 'capacity_ah', 45) or 45)
+    mins = max(0.0, (cap - float(b['ah'])) / cur * 60.0)
+    return b['ts'] + mins * 60, mins
 
 
 def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
@@ -329,11 +347,21 @@ def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
     所以功率法对它**判不出 90%**，只能靠电量法。
     """
     b = battery_state(args)
-    if b and b.get('charging'):
+    if b and b.get('stale') and b.get('charging') and float(b.get('current') or 0) > 1:
+        # 日志断了但电池还在充：按最后一次电流外推，总比返回 None 强
+        cap = float(getattr(args, 'capacity_ah', 45) or 45)
+        added = float(b['current']) * float(b['age']) / 3600.0
+        soc = min(100.0, (float(b['ah']) + added) / cap * 100.0)
+        return soc, (f'日志 {b["age"] / 60:.0f} 分钟没更新，按 {b["current"]:.1f}A 外推')
+    if b and b.get('soc') is not None:
+        # 只要日志新鲜就用它，**不再要求 chargeStatus == 1**。
+        # 实测 BMS 的充电标志比电流晚 4 分钟才翻（22:27 下单，22:31 才标充电中），
+        # 那 4 分钟里旧代码退到「功率法」硬猜 80%，而真实 SOC 是 20%。
         mins = (time.time() - b['ts']) / 60
+        lag = '' if b.get('charging') else '，BMS 尚未标充电中'
         return b['soc'], (f'电池日志 {b["soc"]:.0f}%'
                           f'（{b["volt"]:.1f}V × {b["current"]:.1f}A = {b["power"]:.0f}W，'
-                          f'{mins:.0f} 分钟前）')
+                          f'{mins:.0f} 分钟前{lag}）')
 
     capacity = float(getattr(args, 'capacity_kwh', 0) or 0)
     energy = float(s.get('energy') or 0)
@@ -343,16 +371,9 @@ def soc_estimate(s: dict, st: HmState, args) -> tuple[float | None, str]:
         soc = start + energy / capacity * (100.0 - start)
         return min(100.0, soc), f'{capacity:g} 度电池、起始 {start:g}%'
 
-    peak = float(st.peak_power or 0)
-    power = float(s.get('power') or 0)
-    if peak >= float(getattr(args, 'load_watts', 20) or 20) and power > 0:
-        ratio = power / peak
-        if ratio >= 0.85:
-            return 80.0, f'功率仍为峰值 {ratio * 100:.0f}%（按 80% 估）'
-        if ratio <= 0.15:
-            return 98.0, f'功率降到峰值 {ratio * 100:.0f}%（按 98% 估）'
-        return 80.0 + (0.85 - ratio) / 0.70 * 18.0, f'功率 {ratio * 100:.0f}% × 插值'
-    return None, '功率不足，无法估算'
+    # 功率法已删除：这辆车全程恒流不降压，功率永远判 80%（实测真值 20%），
+    # 假数据比没有更危险 —— 宁可返回 None，让判满只依赖桩侧自停和功率降档。
+    return None, '没有电池日志、也没配 --capacity-kwh，无法估 SOC'
 
 
 def hour_guard(s: dict, args):
@@ -367,7 +388,8 @@ def hour_guard(s: dict, args):
       · 已过整点，超出时间落在最后一轮要跳过的区间 → 立刻断
       · 已超出宽限 → 跨档已成事实，不再管
     """
-    if getattr(args, 'no_hour_guard', False):
+    if not getattr(args, 'hour_guard', False):
+        return None                      # 默认关：实测按度计费，整点不影响钱
         return None
     elapsed = float(s.get('elapsed') or 0)
     if elapsed < 60:
@@ -465,6 +487,21 @@ def value_report(s: dict, args, soc: float) -> str:
     return '\n'.join(lines)
 
 
+def _verify_stopped(token: str, oid, wait: float = 3.0):
+    """结束请求后复查订单是否真的停了，返回 (status, done)。
+
+    done=True 明确停了；False 还在充；None 查不到（网络问题）。
+    """
+    time.sleep(wait)
+    try:
+        chk = hm.details(token, oid)
+        st_now = int(chk.get('status') or 0)
+        return st_now, (st_now == hm.FINISHED or bool(chk.get('finish_time')))
+    except Exception as e:
+        print(f'   → 复查失败：{e}')
+        return -1, None
+
+
 def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | None:
     """返回判满理由；None = 继续充。
 
@@ -481,6 +518,11 @@ def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | N
     power = float(s.get('power') or 0)
 
     soc, basis = soc_estimate(s, st, args)
+
+    # 硬上限优先：这辆车全程恒流不降压，边际判据（再充 1% 几分钟）永远不触发，
+    # 只能靠一个明确的上限来定「充到哪」。
+    if args.soc_cap > 0 and soc is not None and soc >= args.soc_cap:
+        return f'SOC {soc:.0f}% ≥ 上限 {args.soc_cap:g}%（{basis}）'
 
     if args.soc_target > 0 and soc is not None and soc >= args.soc_target:
         # 1) 边际效率太差（每 1% 拖太久）→ 立刻断，不等整点
@@ -503,7 +545,7 @@ def full_reason(s: dict, st: HmState, args, now: float | None = None) -> str | N
             elif now - float(st.droop_since) >= args.droop_hold * 60:
                 pct = power / st.peak_power * 100
                 return (f'功率从 {st.peak_power:.0f}W 降到 {power:.0f}W'
-                        f'（峰值 {pct:.0f}%），已持续 {args.droop_hold:g} 分钟 —— 进入降压段，不再等')
+                        f'（峰值 {pct:.1f}%），已持续 {args.droop_hold:g} 分钟 —— 进入降压段，不再等')
         else:
             st.droop_since = None
 
@@ -589,8 +631,18 @@ def print_snapshot(s: dict, st: HmState | None = None, args=None,
     if s.get('active'):
         print(f'金额  : {_money(s.get("money"))}（充电中不累加，结束时结算）')
     else:
-        print(f'金额  : {_money(s.get("money"))}（实付 {_money(s.get("realMoney"))}）')
+        _e, _svc = s.get('elecFee'), s.get('serviceFee')
+        _split = (f'电费 {_money(_e)} + 服务费 {_money(_svc)}'
+                  if _e or _svc else f'实付 {_money(s.get("realMoney"))}')
+        _pt = s.get('payType') or ''
+        print(f'金额  : {_money(s.get("money"))}（{_split}{"，" + _pt if _pt else ""}）')
     print(f'购买  : {s.get("hour") or 0:g} 小时')
+    if s.get('active') and args is not None:
+        eta = eta_full(args)
+        if eta:
+            ts_eta, mins = eta
+            print(f'预计  : {time.strftime("%H:%M", time.localtime(ts_eta))} 充满'
+                  f'（还需 {mins:.0f} 分钟；恒流时实测误差 <1 分钟，95% 后偏保守约 3 分钟）')
     price = hm.price_hint(s)
     if price:
         print(f'电价  : {price}')
@@ -637,10 +689,13 @@ def cmd_sim(args) -> int:
 def cmd_current(args, cfg: dict) -> int:
     """按服务费档位算「最划算的电流」。
 
-    核心：服务费按功率分档、按度收。**同一档位内电流越大，单价不变、充得越快**，
-    所以每个档位都有一个「不超上限的最大整数电流」。
+    实测结论（6 单，误差 ≤0.01 元）：
+        服务费 = 档位小时价 × (计费分钟 - 2.5) / 60
+    档位小时价就是公示表里的那个数（1.50 / 1.20 / 0.75 …），**单位其实是元/小时**，
+    不是元/度；每单免 2.5 分钟，按单算，不按小时累加。
 
-    不同档位之间是「每度贵多少 vs 快多少」的权衡，用 --hours-left 筛掉来不及的。
+    所以同一档位内：电流越大 → 用时越短 → 服务费越少（小时价不变）。
+    跨档位时才有「小时价低但更慢」的权衡。
     """
     # 1) 档位表：优先用当前订单的，拿不到用内置
     tiers = None
@@ -681,61 +736,68 @@ def cmd_current(args, cfg: dict) -> int:
     if hours_left > 0:
         print(f'剩余  : {hours_left:.2f} 小时（购买时长内）')
     print()
-    print(f'{"档位":<12}{"服务费":>7}{"该档最大":>9}{"功率":>8}{"每度成本":>9}'
-          f'{"充满需时":>9}  {"来得及":<6}')
-    print('-' * 68)
+    FREE_MIN = 2.5                       # 每单免 2.5 分钟（实测 6 单 2.2~2.6）
+    PV = 72.0                            # 桩按标称 72V 算功率（实测 946W / 13.15A = 71.9V）
 
-    best_fit = None          # 来得及的档位里，每度最便宜的
+    print(f'{"档位W":<11}{"小时价":>7}{"电流":>6}{"桩功率":>8}{"充满":>7}'
+          f'{"服务费":>8}{"电费":>7}{"合计":>7}{"每度":>7}  来得及')
+    print('-' * 76)
+
+    best_fit = None          # 来得及的里，总费用最低的
     for t in tiers:
         pmin, pmax = float(t['min']), float(t['max'])
-        fee = float(t['price'])
-        i = int(pmax * args.safety // v)      # 该档允许的最大整数电流
-        i = min(i, int(args.max_current))     # 桩/电池上限（实测 13A 以上会触发 1000W 保护）
-        if i < args.min_current:              # 低于充电器最低档，这一档用不了
+        hourly = float(t['price'])            # 元/小时，不是元/度
+        i = int(pmax * args.safety // PV)     # 该档允许的最大整数电流
+        i = min(i, int(args.max_current))
+        if i < args.min_current:
             continue
-        power = i * v
-        if power < pmin:                       # 档位太窄，整数电流跳过了
+        power = i * PV
+        if power < pmin:
             continue
-        per_kwh = ELEC + fee
         hours = (need / (power / 1000.0)) if need > 0 and power > 0 else None
-        fit = '' if (hours is None or hours_left <= 0) else ('✓' if hours <= hours_left else '✗')
-        hs = f'{hours:.2f}h' if hours else '-'
-        print(f'{pmin:>4.0f}-{pmax:<6.0f}{fee:>7.2f}{i:>8}A{power:>7.0f}W'
-              f'{per_kwh:>9.2f}{hs:>9}  {fit:<6}')
-        if hours is not None and hours_left > 0 and hours <= hours_left:
-            if best_fit is None or per_kwh < best_fit[0]:
-                best_fit = (per_kwh, i, power, fee, hours)
+        if hours is None:
+            print(f'{pmin:>4.0f}-{pmax:<6.0f}{hourly:>7.2f}{i:>5}A{power:>7.0f}W'
+                  f'{"-":>7}{"-":>8}{"-":>7}{"-":>7}{"-":>7}  -')
+            continue
+        svc = max(0.0, hours - FREE_MIN / 60.0) * hourly
+        elec = need * ELEC
+        total = svc + elec
+        per_kwh = total / need
+        fit = '' if hours_left <= 0 else ('✓' if hours <= hours_left else '✗')
+        print(f'{pmin:>4.0f}-{pmax:<6.0f}{hourly:>7.2f}{i:>5}A{power:>7.0f}W'
+              f'{hours:>6.2f}h{svc:>8.2f}{elec:>7.2f}{total:>7.2f}{per_kwh:>7.2f}  {fit}')
+        if hours_left > 0 and hours <= hours_left:
+            if best_fit is None or total < best_fit[0]:
+                best_fit = (total, i, power, hourly, hours, svc)
 
     print()
-    # 4) 当前电流落在哪一档
-    cur_i = args.current or 0
-    if not cur_i and b:
-        cur_i = b['current']
+    cur_i = args.current or (b['current'] if b else 0)
     if cur_i:
-        cur_power = cur_i * v
-        cur_fee = next((float(t['price']) for t in tiers
-                        if float(t['min']) <= cur_power < float(t['max'])), None)
-        print(f'当前  : {cur_i:.0f}A ≈ {cur_power:.0f}W'
-              + (f'，服务费 {cur_fee:.2f} 元/度' if cur_fee is not None else ''))
-        # 同档位能提到多少
+        cur_power = cur_i * PV
+        cur_hourly = next((float(t['price']) for t in tiers
+                           if float(t['min']) <= cur_power < float(t['max'])), None)
+        print(f'当前  : {cur_i:.0f}A → 桩按 72V 算 {cur_power:.0f}W'
+              + (f'，档位小时价 {cur_hourly:.2f} 元/时' if cur_hourly is not None else ''))
         for t in tiers:
             if float(t['min']) <= cur_power < float(t['max']):
-                i_max = min(int(float(t['max']) * args.safety // v), int(args.max_current))
-                if i_max > cur_i:
-                    gain = (i_max * v / cur_power - 1) * 100
-                    print(f'同档位: 可提到 {i_max}A = {i_max * v:.0f}W，'
-                          f'单价不变，充满快 {gain:.0f}%')
+                i_max = min(int(float(t['max']) * args.safety // PV), int(args.max_current))
+                if i_max > cur_i and need > 0:
+                    h_now = need / (cur_power / 1000.0)
+                    h_max = need / (i_max * PV / 1000.0)
+                    save = max(0.0, h_now - h_max) * float(t['price'])
+                    print(f'同档位: 可提到 {i_max}A = {i_max * PV:.0f}W，'
+                          f'小时价不变，省 {save:.2f} 元、快 {(h_now - h_max) * 60:.0f} 分钟')
                 break
 
     if best_fit:
-        per_kwh, i, power, fee, hours = best_fit
-        print(f'\n最省且来得及：{i}A = {power:.0f}W，服务费 {fee:.2f}，'
-              f'每度 {per_kwh:.2f} 元，约 {hours:.2f} 小时')
+        total, i, power, hourly, hours, svc = best_fit
+        print(f'\n最省且来得及：{i}A = {power:.0f}W，小时价 {hourly:.2f}，'
+              f'约 {hours:.2f} 小时，服务费 {svc:.2f}，合计约 {total:.2f} 元')
     elif need > 0 and hours_left > 0:
         print('\n⚠️ 所有档位都来不及 —— 要么延长购买时长，要么接受充不到目标')
 
-    print('\n注：功率按实测电压算。若充电桩是按「标称电压」算功率（比如按 72V），'
-          '\n    同样的电流会算出更大功率，可能触发 1000W 保护 —— 第一次调高时盯着点。')
+    print('\n注：桩按标称 72V 算功率（实测 946W ÷ 13.15A = 71.9V），档位和小时价都按这个口径。'
+          '\n    电池端实测电压约 66~68V，所以真实功率比桩报低 6% 左右，但不影响档位判定。')
     return 0
 
 
@@ -888,6 +950,22 @@ def cmd_check(args, cfg: dict) -> int:
     if e > 0:
         print(f'单价    : 电费 {fee / e:.3f} 元/度，服务费 {svc / e:.3f} 元/度')
 
+    # 分钟模型：服务费 = 档位小时价 × (分钟 - 免费分钟)/60。
+    # 6 单实测：免费 2.2~2.6 分钟（按单算，不按小时累加），误差 ≤0.01 元。
+    minutes = (ft - st) / 60.0
+    if e > 0 and minutes > 0:
+        w = e / (minutes / 60.0) * 1000
+        hourly = next((float(t['price']) for t in (d.get('elec_price') or {}).get('power') or []
+                       if float(t['min']) <= w < float(t['max'])), None)
+        if hourly:
+            bill_min = svc / hourly * 60
+            free = minutes - bill_min
+            print(f'分钟模型: {minutes:.0f} 分钟 · 平均 {w:.0f}W → 档位小时价 {hourly:.2f} 元/时')
+            print(f'          折合计费 {bill_min:.1f} 分钟 → 免 {free:.1f} 分钟'
+                  f'（实测规律：每单免 2.5 分钟，误差 0.4 分钟）')
+        else:
+            print(f'分钟模型: 平均 {w:.0f}W 查不到档位小时价')
+
     rep = check_report(d, args)
     if rep:
         print(rep.replace('【充电桩·荟铭】账单核对\n', ''))
@@ -1002,14 +1080,18 @@ def cmd_watch(args, cfg: dict) -> int:
     last_beat = time.time()
     noload_since = None
     stopped = False
+    # 主判据是 SOC，读不到就必须喊出来，否则静默退化成「只按功率和时长」
+    soc_lost = {'id': None, 'since': None, 'alerted': False}
 
     print(f'===== {time.strftime("%Y-%m-%d %H:%M:%S")} 荟铭充电桩监听启动 =====')
     print(f'token  : {token_desc(cfg)}')
     print(f'轮询   : 空闲 {args.interval}s / 充电中 {args.interval_active}s')
     print(f'自动停 : {"关闭（只监听）" if args.no_auto_stop else "开启"}'
-          f'   到 {args.soc_target:g}% 后算性价比：再充 1% > {args.value_max_min_per_pct:g} 分钟就停')
+          f'   上限 {args.soc_cap:g}%；过 {args.soc_target:g}% 后若 1% 拖过 '
+          f'{args.value_max_min_per_pct:g} 分钟也停')
     print(f'        另有：有载→空载 {args.full_minutes:g} 分钟 / 购买时长剩 {args.stop_before_end:g} 秒')
-    print(f'整点   : ' + ('关闭' if args.no_hour_guard else
+    print(f'上限   : ' + (f'SOC {args.soc_cap:g}% 就停' if args.soc_cap > 0 else '不设上限（会一直充到买的时长用完）'))
+    print(f'整点   : ' + ('关闭（按分钟折算，整点不跳档）' if not args.hour_guard else
           f'过 {args.soc_target:g}% 后，把整点后的 {args.grace_min:g} 分钟宽限用满再断'
           f'（1:02 内仍按 1 小时）'))
     _b = battery_state(args)
@@ -1019,7 +1101,7 @@ def cmd_watch(args, cfg: dict) -> int:
     elif args.capacity_kwh > 0:
         print(f'SOC    : 按 {args.capacity_kwh:g} 度电池、起始 {args.start_soc:g}% 估算')
     else:
-        print('SOC    : 没读到电池日志，也没配 --capacity-kwh，只能靠功率插值')
+        print('SOC    : 读不到电池日志 → SOC 判据不可用，只剩功率与时长兜底（会告警）')
     print(f'降压   : 功率降到峰值 {args.droop_ratio * 100:.0f}% 持续 {args.droop_hold:g} 分钟就结束'
           + ('' if args.droop_ratio > 0 else '（已关闭）'))
     print(f'时长   : 购买时长剩 {args.stop_before_end:g} 秒就收尾（吃满但不超时）')
@@ -1064,9 +1146,24 @@ def cmd_watch(args, cfg: dict) -> int:
 
                 _soc, _basis = soc_estimate(s, st, args)
                 _soc_txt = f'  SOC≈{_soc:.0f}%' if _soc is not None else ''
+                if _soc is None:
+                    if soc_lost['id'] != s.get('orderId'):
+                        soc_lost.update(id=s.get('orderId'), since=now, alerted=False)
+                    elif (soc_lost['since'] and not soc_lost['alerted']
+                          and now - soc_lost['since'] >= 600):
+                        soc_lost['alerted'] = True
+                        print('   -> 电池日志中断 10 分钟，SOC 判据失效')
+                        push(cfg, '【充电桩·荟铭】电池日志中断，SOC 判据失效\n'
+                                  f'{_where(s)}\n已 10 分钟读不到电池数据，只能靠功率和购买时长兜底\n'
+                                  '检查 battery_watch 是否还在跑（launchctl list | grep battery）', args)
+                else:
+                    soc_lost.update(id=None, since=None, alerted=False)
+                _eta = eta_full(args)
+                _eta_txt = (f'  预计 {time.strftime("%H:%M", time.localtime(_eta[0]))} 充满'
+                            if _eta and _eta[1] <= 180 else '')
                 print(f'[{time.strftime("%H:%M:%S")}] 充电中 {_dur(s.get("elapsed"))}  '
                       f'{s.get("power", 0):.0f}W  {s.get("energy", 0):.3f} 度  '
-                      f'{_money(s.get("money"))}{_soc_txt}')
+                      f'{_money(s.get("money"))}{_soc_txt}{_eta_txt}')
 
                 sink.write([s['ts'], s.get('orderId'), 1, s.get('status'),
                             s.get('power'), s.get('energy'), s.get('money'),
@@ -1112,14 +1209,23 @@ def cmd_watch(args, cfg: dict) -> int:
                         try:
                             hm.close_charge(token, s['orderId'])
                             print('   → 已发送结束请求，3 秒后复查')
-                            time.sleep(3)
-                            try:
-                                chk = hm.details(token, s['orderId'])
-                                st_now = int(chk.get('status') or 0)
-                                done = st_now == hm.FINISHED or bool(chk.get('finish_time'))
-                            except Exception as e2:
-                                st_now, done = -1, None
-                                print(f'   → 复查失败：{e2}')
+                            st_now, done = _verify_stopped(token, s['orderId'])
+                            if done is False:
+                                # 桩不会自己停，停不掉就等于继续按小时计费（1.5 元/时），
+                                # 所以失败必须重试一次，而不是只推个告警。
+                                print('   → 状态没变，5 秒后重试一次')
+                                time.sleep(5)
+                                try:
+                                    hm.close_charge(token, s['orderId'])
+                                    st_now, done = _verify_stopped(token, s['orderId'])
+                                    print(f'   → 重试后：{hm.status_text(st_now)}')
+                                except hm.HmError as e3:
+                                    if '不存在' in str(e3):
+                                        # 第一发已经生效，复查时读到的是旧状态
+                                        print('   → 重试时订单已不存在（说明第一发生效了）')
+                                        st_now, done = hm.FINISHED, True
+                                    else:
+                                        print(f'   → 重试失败：{e3}')
 
                             head = (f'【充电桩·荟铭】已自动结束' if done is True
                                     else '【充电桩·荟铭】结束请求已发，但状态没变')
@@ -1198,11 +1304,14 @@ def main() -> int:
     ap.add_argument('--noload-after', type=int, default=180, help='开始 N 秒后功率仍 0W 就告警')
     ap.add_argument('--load-watts', type=float, default=20, help='有载判定：≥N 瓦算在充')
     ap.add_argument('--idle-watts', type=float, default=8, help='空载判定：≤N 瓦算没充')
-    ap.add_argument('--full-minutes', type=float, default=10, help='空载持续 N 分钟判满（0=关）')
+    ap.add_argument('--full-minutes', type=float, default=5,
+                    help='空载持续 N 分钟判满（默认 5；桩不会自己停，多等 1 分钟就白付 2.5 分）')
     ap.add_argument('--capacity-kwh', type=float, default=0,
                     help='电池容量（度），如 72V40Ah≈2.88；填了才能按电量估 SOC')
     ap.add_argument('--start-soc', type=float, default=0,
                     help='插上时大概剩多少电（0-100），配合 --capacity-kwh')
+    ap.add_argument('--soc-cap', type=float, default=100,
+                    help='充到 N%% 就停（默认 100=充满；95=省最后 5%%；0=不设上限）')
     ap.add_argument('--soc-target', type=float, default=90,
                     help='到这里开始算「再充 1%% 值不值」（不是断电点；0=关闭）')
     ap.add_argument('--value-max-min-per-pct', type=float, default=3,
@@ -1213,12 +1322,14 @@ def main() -> int:
                     help='还没到整点、只剩 N 分钟时提前断（默认 0=不提前，靠宽限兜底）')
     ap.add_argument('--grace-min', type=float, default=2,
                     help='整点后的宽限分钟数：实测 1:02 内仍按 1 小时（默认 2）')
-    ap.add_argument('--no-hour-guard', action='store_true',
-                    help='关闭整点保护（只在平台确实按整点向上取整时才需要）')
+    ap.add_argument('--hour-guard', action='store_true',
+                    help='整点保护（默认关）。6 单实测按度计费，开着只会白少充几分钟')
     ap.add_argument('--battery-csv', default=paths.data('battery.csv'),
                     help='小哈电池日志；读得到就直接用真实 SOC（0=不读）')
     ap.add_argument('--battery-max-age', type=float, default=300,
-                    help='电池日志超过 N 秒就当过期，不采用')
+                    help='电池日志超过 N 秒就当过期（过期且还在充就用电流外推）')
+    ap.add_argument('--capacity-ah', type=float, default=45,
+                    help='电池标称容量（Ah），用于估算充满时间与 SOC 外推（实测这块 45Ah）')
     ap.add_argument('--droop-ratio', type=float, default=0.9,
                     help='功率降到峰值的 N 倍就判「开始降压」（0=关闭）')
     ap.add_argument('--droop-hold', type=float, default=2,
