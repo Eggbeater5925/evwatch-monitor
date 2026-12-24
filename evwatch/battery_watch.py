@@ -360,11 +360,17 @@ class ChargeState:
     """
 
     def __init__(self, low: float = 20, milestones=(80, 90, 100), state_path: str | None = None,
-                 start_push: bool = True):
+                 start_push: bool = True, debounce: int = 2, hold: int = 180):
         self.low = low
         self.milestones = sorted(milestones)
         self.charging: bool | None = None
         self.charge_start: int | None = None
+        # 防抖：连续 N 次轮询都报同一个新状态、且持续 hold 秒才认（见 feed）
+        self.debounce = max(1, int(debounce))
+        self.hold = max(0, int(hold))
+        self._pend: bool | None = None
+        self._pend_n = 0
+        self._pend_since = 0
         self.hit: set[int] = set()
         self.low_alerted = False
         self.last_soc = None
@@ -399,13 +405,31 @@ class ChargeState:
     def feed(self, s: dict) -> list[str]:
         out: list[str] = []
         soc = s.get('soc')
-        now = is_charging(s)
+        raw = is_charging(s)
+
+        # 防抖：chargeStatus 会抖（一次轮询 1、下一次 0 又回到 1），
+        # 不防抖就会反复推「开始充电 / 充电结束」（2026-12-24 凌晨实测刷屏）。
+        # 要连续 debounce 次同样结果、并且持续 hold 秒才切换状态。
+        if self.charging is None:
+            now = raw
+        elif raw == self.charging:
+            self._pend, self._pend_n = None, 0
+            now = self.charging
+        else:
+            if self._pend == raw:
+                self._pend_n += 1
+            else:
+                self._pend, self._pend_n, self._pend_since = raw, 1, s['ts']
+            held = (s['ts'] - self._pend_since) >= self.hold
+            now = raw if (self._pend_n >= self.debounce and held) else self.charging
 
         # 充电状态跳变
         if self.charging is not None and now != self.charging:
             if now:
                 self.charge_start = s['ts']
-                self.hit = set()
+                # 已经越过的里程碑直接标成已推，否则一开充就补一条
+                # 「已充到 82%（本次充电约 0 分钟）」这种没意义的进度
+                self.hit = {m for m in self.milestones if soc is not None and soc >= m}
                 if self.start_push:
                     out.append(start_text(s))
             else:
@@ -537,6 +561,10 @@ def main() -> int:
     ap.add_argument('--no-force', action='store_true',
                     help='不要每次都触发主动查询（省一次请求，但可能更晚拿到新值）')
     ap.add_argument('--state', default=paths.data('.charge_state.json'), help='充电状态文件，重启后不重复推送')
+    ap.add_argument('--flip-confirm', type=int, default=2,
+                    help='充电状态翻转需连续 N 次轮询确认（默认 2；1=防抖关闭）')
+    ap.add_argument('--flip-hold', type=int, default=180,
+                    help='新状态还要持续 N 秒才算数（默认 180；单次抖动只有 1~2 分钟，不够）')
     ap.add_argument('--heartbeat', type=int, default=10,
                     help='每 N 分钟打一行心跳日志（0=关闭），重定向到文件时用来确认活着')
     ap.add_argument('--relogin-mobile', help='登录态失效时自动短信续期（需配合 --code-file/--code-cmd）')
@@ -632,7 +660,9 @@ def main() -> int:
         return 0
 
     st = ChargeState(args.low, milestones, state_path=args.state,
-                     start_push=not args.no_start_push)
+                     start_push=not args.no_start_push,
+                     debounce=getattr(args, 'flip_confirm', 2),
+                     hold=getattr(args, 'flip_hold', 180))
 
     # 启动横幅：重定向到文件时也要能立刻看到「我活着」
     print(f'===== {time.strftime("%Y-%m-%d %H:%M:%S")} 启动 =====')
