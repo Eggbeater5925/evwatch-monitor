@@ -4,11 +4,12 @@
 
 > 用 Python 轮询哈啰「小哈智电」换电电池的电量/充电状态，变化时推送到钉钉。
 > 附带完整协议分析：加密方式、签名算法、接口字段、充电状态机。
-> 另附四个独立工具：**铁塔充电桩「电池停了就掐掉桩」**（见下文）、
+> 另附五个独立工具：**铁塔充电桩「电池停了就掐掉桩」**（见下文）、
 > **麦希充充电桩功率监控**（`pile_watch.py`）—— 盯「这一单到底有没有在充」，
 > 计费了但功率为 0 会立刻告警；**荟铭充电桩监听 + 充满自动停**（`huiming_watch.py`）；
+> **充电啦充电桩监听 + 实时数据**（`chargeland_watch.py`，首 60 分钟免服务费、额定 1200W）；
 > 以及 **台铃（TAILG）整车电压判充**（`tailg_watch.py`，接口只给电压，靠曲线自标定）。
-> 详见 [麦希充-接口分析.md](麦希充-接口分析.md) 与 [荟铭-接口分析.md](荟铭-接口分析.md)。
+> 详见 [麦希充-接口分析.md](麦希充-接口分析.md)、[荟铭-接口分析.md](荟铭-接口分析.md) 与 [充电啦-接口分析.md](充电啦-接口分析.md)。
 
 **⚠️ 请先读免责声明，再往下看。**
 
@@ -343,6 +344,33 @@ bash deploy/install.sh --huiming --restart     # 这个进程不热加载，改�
 注意：这家的 `orders_money` 在充电中一直是 0.00，结束后才结算，
 所以进度推送里的金额显示 ¥0.00 是正常的。接口细节、计费模型见
 **[荟铭-接口分析.md](荟铭-接口分析.md)**。
+
+## 充电啦充电桩：监听 + 实时数据 + 自动结束（可选）
+
+第三家充电平台（`wx.chargeland.cn`）。它比前两家给得全：**实时功率 / 电量 / 费用**、
+**开始充电**、**结束充电** 都有。
+
+```bash
+cp examples/chargeland.example.json config/chargeland.json   # 填 token / openid / unionid
+python3 evwatch/chargeland_watch.py ping          # 验 token + 余额 + 在不在充
+python3 evwatch/chargeland_watch.py status        # 在充带实时数据；不在看最近一单
+python3 evwatch/chargeland_watch.py fee           # 费用拆分：电费 / 服务费 / 合计
+python3 evwatch/chargeland_watch.py sim           # 离线看消息文案
+python3 evwatch/chargeland_watch.py stop          # 试运行；加 --confirm 才真的停
+python3 evwatch/chargeland_watch.py watch --interval 300 --interval-active 60
+```
+
+- **计费**：电费 **1.3 元/度** + 服务费按功率档（**0.5 / 0.7 / 0.8 / 1.0 / 1.4 元/小时**，
+  按「元/小时」不是元/度）、**首 60 分钟免服务费**（15/17 分钟两单服务费 0，63 分钟那单收 1.4）
+- **桩额定 1200W**：三单 1287~1291W 全部 `充电过流` 被掐断（`stopReason=11`）——
+  功率到 1200W 会推一条提醒降电流
+- **自动停**：`--soc-cap 100`（读 `data/battery.csv`）/ `--max-minutes` / `--max-cost`；
+  `--no-auto-stop` 退回纯监听
+- **token**：10 天 JWT（`wxtoken` 头）；`login` 用 `openid/unionid` + `session.json` 的 `mobile`
+  可自动续期；`settoken` 手动贴一份
+- **没有验证码**的登录接口，且实测**服务端不验 JWT 签名**（详见分析文档）
+
+接口细节、计费验证与安全问题见 **[充电啦-接口分析.md](充电啦-接口分析.md)**。
 
 ## 技术要点
 

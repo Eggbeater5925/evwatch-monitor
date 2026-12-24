@@ -9,6 +9,7 @@
 #   bash deploy/install.sh --tower --start          只加载已生成的配置（注册/启动服务）
 #   bash deploy/install.sh --pile                   安装「麦希充充电桩功率监控」服务（独立进程）
 #   bash deploy/install.sh --huiming                安装「荟铭充电桩监听 + 充满自动停」服务（独立进程）
+#   bash deploy/install.sh --chargeland             安装「充电啦充电桩监听 + 自动结束」服务（独立进程）
 #   bash deploy/install.sh --status                 看状态（是否在跑 / 是否开了续期）
 #   bash deploy/install.sh --fg                     前台跑，Ctrl+C 停（带 caffeinate 防睡眠）
 #   bash deploy/install.sh --uninstall              停止并移除
@@ -19,14 +20,14 @@
 #   --code-cmd CMD    用命令取码（邮件/Bark/机器人等）
 #   --mobile MOBILE   等同于 --relogin
 #
-# 四个服务是分开的（com.evwatch.battery / .tower / .pile / .huiming），互不影响：
+# 五个服务是分开的（com.evwatch.battery / .tower / .pile / .huiming / .chargeland），互不影响：
 #   电量监控挂了不影响铁塔结束，铁塔 token 过期也不影响电量推送，充电桩同理。
 #
 # 注意：需要在「终端」里执行（某些受沙箱限制的环境里 launchctl bootstrap 会报 EIO）
 
 set -uo pipefail
 
-TARGET="battery"        # battery | tower | pile | huiming（--tower / --pile / --huiming 切换）
+TARGET="battery"        # battery | tower | pile | huiming | chargeland（--tower / --pile / --huiming / --chargeland 切换）
 DRY_RUN=""              # tower 专用：只判定不停
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 UID_NUM="$(id -u)"
@@ -102,6 +103,7 @@ while [ $# -gt 0 ]; do
     --tower)     TARGET=tower;   shift ;;
     --pile)      TARGET=pile;    shift ;;
     --huiming)   TARGET=huiming; shift ;;
+    --chargeland) TARGET=chargeland; shift ;;
     --dry-run)   DRY_RUN="--dry-run"; shift ;;
     --print-args) MODE=print-args; shift ;;
     --relogin|--mobile) RELOGIN_MOBILE="$2"; shift 2 ;;
@@ -129,6 +131,9 @@ case "$TARGET" in
   huiming) LABEL="com.evwatch.huiming"
          LOG_FILE="$DIR/data/logs/huiming.log"
          ERR_FILE="$DIR/data/logs/huiming.err.log" ;;
+  chargeland) LABEL="com.evwatch.chargeland"
+         LOG_FILE="$DIR/data/logs/chargeland.log"
+         ERR_FILE="$DIR/data/logs/chargeland.err.log" ;;
   *)     LABEL="com.evwatch.battery"
          LOG_FILE="$DIR/data/logs/watch.log"
          ERR_FILE="$DIR/data/logs/watch.err.log" ;;
@@ -190,6 +195,13 @@ elif [ "$TARGET" = huiming ]; then
         --config "$DIR/config/huiming.json"
         --csv "$DIR/data/huiming.csv"
         --state "$DIR/data/.huiming_state.json"
+        --interval 300 --interval-active 60)
+elif [ "$TARGET" = chargeland ]; then
+  # 充电啦：监听 + 实时数据 + stopcharge 自动结束；token 是 10 天 JWT，可 login 自动续期
+  ARGS=("$DIR/evwatch/chargeland_watch.py" watch
+        --config "$DIR/config/chargeland.json"
+        --csv "$DIR/data/chargeland.csv"
+        --state "$DIR/data/.chargeland_state.json"
         --interval 300 --interval-active 60)
 else
   ARGS=("$DIR/evwatch/battery_watch.py" watch
@@ -278,6 +290,12 @@ d=json.load(open(sys.argv[1])); print("obtained_at=" + str(d.get("obtained_at"))
           echo "token   ：$("$PY" -c 'import json,sys,datetime
 d=json.load(open(sys.argv[1])); print("obtained_at=" + str(d.get("obtained_at")))' "$DIR/config/pile.json" 2>/dev/null || echo '?')"
         fi
+      elif [ "$TARGET" = chargeland ]; then
+        echo "自动续期：有（token 是 10 天 JWT；失效时用 openid/unionid + session.json 的 mobile 自动 login）"
+        if [ -f "$DIR/config/chargeland.json" ]; then
+          echo "token   ：$("$PY" -c 'import json,sys,datetime
+d=json.load(open(sys.argv[1])); print("obtained_at=" + str(d.get("obtained_at")))' "$DIR/config/chargeland.json" 2>/dev/null || echo '?')"
+        fi
       elif grep -q "relogin-mobile" "$PLIST"; then
         echo "自动续期：已开启（$(mask_phone "$(grep -A1 'relogin-mobile' "$PLIST" | tail -1 | sed 's/.*<string>\(.*\)<\/string>.*/\1/')")）"
       else
@@ -356,6 +374,9 @@ else
     echo "自动续期：无。token 是 7 天 JWT：抓包后跑"
     echo "  $PY $DIR/evwatch/pile_watch.py settoken \"<token>\""
     echo "  写 pile.json 即可，正在跑的进程会热加载，不用重启。"
+  elif [ "$TARGET" = chargeland ]; then
+    echo "自动续期：有（token 是 10 天 JWT；失效时用 openid/unionid + mobile 自动 login）"
+    echo "  也可手动：$PY $DIR/evwatch/chargeland_watch.py login 或 settoken \"<token>\""
   else
     echo "自动续期：未开启（要开：bash deploy/install.sh --relogin 你的手机号）"
   fi

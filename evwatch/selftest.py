@@ -558,6 +558,103 @@ def part_e() -> bool:
     return ok
 
 
+def part_f() -> bool:
+    """F. 充电啦（chargeland）离线校验：JWT / 状态 / 档位 / 计费文案"""
+    import base64 as _b64
+    import tempfile
+    import time as _time
+
+    from evwatch import chargeland as cl
+    from evwatch import chargeland_watch as cw
+
+    ok = True
+
+    # 1) JWT payload / exp
+    payload = _b64.urlsafe_b64encode(b'{"exp": 4102444800, "username": "13800138000"}').decode().rstrip('=')
+    tok = f'eyJhbGciOiJIUzUxMiJ9.{payload}.fakesig'
+    if cl.token_exp(tok) != 4102444800 or not cl.token_left(tok) > 0:
+        print('  ✗ JWT exp 解析失败')
+        ok = False
+    else:
+        print('  JWT exp 解析：OK')
+
+    # 2) 订单是否进行中：看 payStatus（实测 1=已结束，0=未结算）
+    act = [cl.order_active({'payStatus': 0}), cl.order_active({'payStatus': 1}),
+           cl.order_active({'chargeStatus': -1, 'payStatus': 0}), cl.order_active({})]
+    if act != [True, False, True, False]:
+        print(f'  ✗ order_active 判定异常：{act}')
+        ok = False
+    else:
+        print('  订单进行中判定：OK')
+
+    # 3) 结束原因：stopReasonstr 优先，11 是充电过流
+    if cl.stop_text({'stopReason': 11}) != '充电过流' or \
+            cl.stop_text({'stopReason': 11, 'stopReasonstr': '远程APP停止'}) != '远程APP停止':
+        print('  ✗ stop_text 解析失败')
+        ok = False
+    else:
+        print('  结束原因映射：OK')
+
+    # 4) 小时价按功率落档（超出最高档 → 最高档）
+    rates = [{'startPower': 0, 'endPower': 300, 'cost': 0.5},
+             {'startPower': 300, 'endPower': 500, 'cost': 0.7},
+             {'startPower': 900, 'endPower': 1200, 'cost': 1.4}]
+    got = [cw.hourly_rate_for(p, rates)[0] for p in (100, 400, 950, 1287)]
+    if got != [0.5, 0.7, 1.4, 1.4]:
+        print(f'  ✗ 功率档位：{got}')
+        ok = False
+    else:
+        print('  功率档位（含超 1200W）：OK')
+
+    # 5) 3 笔实测订单的计费：电费 = 度 × 1.3；首 60 分钟免费，之后按整小时向上取整
+    orders = [
+        ('demo-long', 63, 1.324, 1.72, 1.40),
+        ('demo-17m', 17, 0.362, 0.47, 0.00),
+        ('demo-15m', 15, 0.332, 0.43, 0.00),
+    ]
+    for ono, mins, kwh, ca, sa in orders:
+        ok_fee = abs(round(kwh * 1.3, 2) - ca) < 0.011
+        if mins <= 60:
+            ok_fee = ok_fee and sa == 0
+        else:
+            hours = (mins - 60 + 59) // 60
+            ok_fee = ok_fee and abs(hours * 1.4 - sa) < 0.011
+        if not ok_fee:
+            print(f'  ✗ 计费核对失败 {ono}')
+            ok = False
+    if ok:
+        print('  计费核对（3 笔实测）：OK')
+
+    # 6) 停止门槛：SOC / 分钟 / 费用
+    with tempfile.NamedTemporaryFile('w', suffix='.csv', delete=False) as fh:
+        fh.write('ts,batteryNo,soc,chargeStatus,current,volt,remainCapacity,endurance,reportTime\n')
+        fh.write(f'{int(_time.time()) - 5},B,97,1,13.0,67.0,43.0Ah,90km,0\n')
+        bpath = fh.name
+    try:
+        import argparse
+        a = argparse.Namespace(no_auto_stop=False, soc_cap=95, battery_csv=bpath,
+                               battery_max_age=300, max_minutes=0, max_cost=0)
+        r1 = cw.stop_reason({'power': 800}, 10, a)
+        a.soc_cap = 0
+        a.max_minutes = 30
+        r2 = cw.stop_reason({'power': 800}, 31, a)
+        a.max_minutes = 0
+        a.max_cost = 2.0
+        r3 = cw.stop_reason({'power': 800, 'cost': 2.1}, 10, a)
+        a.no_auto_stop = True
+        r4 = cw.stop_reason({'power': 800, 'cost': 9}, 99, a)
+        if not (r1 and r2 and r3 and r4 is None):
+            print(f'  ✗ stop_reason 门槛异常：{r1} / {r2} / {r3} / {r4}')
+            ok = False
+        else:
+            print('  自动停门槛（SOC/分钟/费用）：OK')
+    finally:
+        os.remove(bpath)
+
+    print(f'  充电啦：{"OK" if ok else "FAIL"}')
+    return ok
+
+
 def main() -> int:
     print('A. 离线向量测试')
     ok_a = part_a()
@@ -569,7 +666,9 @@ def main() -> int:
     ok_d = part_d()
     print('E. 电压判充（通用判据）')
     ok_e = part_e()
-    good = ok_a and ok_b and ok_c and ok_d and ok_e
+    print('F. 充电啦（chargeland）')
+    ok_f = part_f()
+    good = ok_a and ok_b and ok_c and ok_d and ok_e and ok_f
     print('结果:', 'PASS' if good else 'FAIL')
     return 0 if good else 1
 

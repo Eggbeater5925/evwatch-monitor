@@ -1,0 +1,14 @@
+{
+  "_说明": "充电啦（wx.chargeland.cn）。token 从抓包任一请求的 wxtoken 请求头取（JWT，10 天）；也可以直接跑 login 用 openid/unionid + 手机号换一份新的。",
+  "token": "<抓包请求头里的 wxtoken 整串 JWT>",
+  "obtained_at": "2025-01-01 00:00:00",
+  "openid": "<wxlogin 请求体里的 openid>",
+  "unionid": "<wxlogin 请求体里的 unionid>",
+  "_openid_说明": "只在 token 失效、自动 login 续期时需要。微信静默登录拿的，和账号绑定；来自抓包 /wx/wxlogin 的请求体。",
+  "charge_code": "0101200XXXX",
+  "gun": 1,
+  "charge_pile": 1,
+  "_charge_code_说明": "上次用的桩编号（订单里的 chargepileNo）；gun / charge_pile 是 startcharge/stopcharge 的参数，实测都是 1。这几项只有 start / stop 需要。",
+  "_手机号说明": "手机号不写在这里。全项目只存一处：config/session.json 的 \"mobile\"。配好它，token 失效时 login 会自动用这个号码换新 token。",
+  "_dingtalk_说明": "不填也行：会从 config/session.json 借 dingtalk_webhook / dingtalk_secret"
+}
