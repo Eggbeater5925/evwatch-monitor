@@ -166,33 +166,87 @@ def _extract_code(text: str) -> str | None:
 
 DEFAULT_SKIP = ('tower_token.txt', 'verify_code.txt')
 
+# 验证码只有 5 分钟有效期（2026-12-11 用户确认）。留 30 秒给登录请求往返，
+# 码龄超过这个值就别拿去撞了 —— iCloud 迟到 9 分钟的码已经作废。
+CODE_MAX_AGE = 270
 
-def _newest_file(d: str, since: float, skip: set | tuple | None = None) -> str | None:
-    """目录里发码之后被写过的最新文件（避开 iCloud 未下载的 .icloud 占位符）
 
-    这个目录现在不只放验证码：还有 tower_token.txt（铁塔 token）和几份 说明*.md。
-    扫目录时必须跳过它们，否则会把 JWT 里某段数字当成验证码。
-    铁塔侧会传自己的 skip（只跳 token 文件），这样它自己的 verify_code.txt 还能被读到。
-    """
+def _candidates(d: str, skip: set | tuple | None = None) -> list[str]:
+    """目录里可能承载验证码的文件（跳过 token / 说明 / iCloud 占位符）"""
     skip = DEFAULT_SKIP if skip is None else skip
-    best: tuple[float, str] | None = None
+    out: list[str] = []
     try:
         names = os.listdir(d)
     except OSError:
-        return None
+        return out
     for name in names:
         if name.startswith('.') or name.endswith('.icloud'):
             continue
         if name in skip or name.startswith('说明') or name.endswith('.md'):
             continue
         p = os.path.join(d, name)
-        if not os.path.isfile(p):
+        if os.path.isfile(p):
+            out.append(p)
+    return out
+
+
+def _read(p: str) -> str:
+    try:
+        return open(p, encoding='utf-8', errors='ignore').read()
+    except OSError:
+        return ''
+
+
+def _snapshot(d: str, skip: set | tuple | None = None) -> dict[str, str]:
+    """发码前把候选文件的内容存一份，之后靠「内容变了」认新验证码。
+
+    为什么不能只看 mtime（2026-12-11 实测）：iCloud 迟到落盘时会把 mtime 改回
+    手机端的原始时间，看起来像旧文件；反过来「等待上传」期间 Mac 上根本看不到文件。
+    内容比对对这两种情况都免疫。
+    """
+    return {p: _read(p) for p in _candidates(d, skip)}
+
+
+def _wake_icloud(d: str, seen: set[str]) -> None:
+    """见到 `.xxx.icloud` 占位符就催一次下载（每个文件只催一次，失败无所谓）。
+    iCloud 没把文件拉到本地时，脚本是读不到内容的，brctl 能让它优先下这个文件。"""
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return
+    for name in names:
+        if not name.endswith('.icloud'):
             continue
+        real = os.path.join(d, name[:-len('.icloud')])
+        if real in seen:
+            continue
+        seen.add(real)
+        try:
+            subprocess.run(['brctl', 'download', real], timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+
+def _pick_code_file(d: str, since: float, skip=None, baseline: dict[str, str] | None = None):
+    """挑出「这次发码之后才出现」的文件。
+
+    有 baseline 时**只认内容变化** —— mtime 不可信：iCloud 迟到落盘会把 mtime 改回
+    手机端的原始时间（看起来是旧文件），而重新下载时又会把 mtime 刷成「现在」
+    （看起来是新文件）。内容才是唯一可靠的判据。
+    没给 baseline（老调用方式）才退回 mtime。
+    """
+    best: tuple[float, str] | None = None
+    for p in _candidates(d, skip):
         try:
             m = os.path.getmtime(p)
         except OSError:
             continue
-        if m < since - 2:
+        if baseline is None:
+            fresh = m >= since - 2
+        else:
+            fresh = baseline.get(p) != _read(p)
+        if not fresh:
             continue
         if best is None or m > best[0]:
             best = (m, p)
@@ -205,34 +259,69 @@ def wait_code(args, sent_at: float) -> str | None:
     没有 code 和 timeout。所以一律用 getattr 取默认值，缺了不能炸。"""
     if getattr(args, 'code', None):
         return args.code
-    timeout = getattr(args, 'timeout', 180) or 180
+    timeout = getattr(args, 'timeout', 300) or 300
     code_dir = getattr(args, 'code_dir', None)
     code_file = getattr(args, 'code_file', None)
     code_cmd = getattr(args, 'code_cmd', None)
+    skip = getattr(args, 'code_skip', None)
     if code_dir:
+        baseline = _snapshot(code_dir, skip)
         deadline = time.time() + timeout
-        print(f'等待验证码出现在 {code_dir} …（最多 {timeout}s）')
+        print(f'等待验证码出现在 {code_dir} …（最多 {timeout}s；验证码本身只有 5 分钟有效）')
+        seen: set[str] = set()
+        stale_warned: set[tuple[str, str]] = set()
+        next_note = time.time() + 60
         while time.time() < deadline:
-            p = _newest_file(code_dir, sent_at, getattr(args, 'code_skip', None))
+            _wake_icloud(code_dir, seen)
+            p = _pick_code_file(code_dir, sent_at, skip, baseline)
             if p:
-                code = _extract_code(open(p, encoding='utf-8', errors='ignore').read())
+                code = _extract_code(_read(p))
                 if code:
-                    print(f'   来自 {os.path.basename(p)}')
-                    return code
+                    # 文件 mtime 是手机写入时刻；now - mtime 就是 iCloud 耽误的时间。
+                    # 超过 4.5 分钟基本已经过了 5 分钟有效期，别再拿去登录（白白撞一次风控）。
+                    try:
+                        age = time.time() - os.path.getmtime(p)
+                    except OSError:
+                        age = 0.0
+                    if age > CODE_MAX_AGE:
+                        if (p, code) not in stale_warned:
+                            stale_warned.add((p, code))
+                            print(f'   {os.path.basename(p)} 里的码已经 {int(age)}s —— '
+                                  f'iCloud 延迟太久，大概率失效，继续等')
+                    else:
+                        print(f'   来自 {os.path.basename(p)}（等了 {int(time.time() - sent_at)}s，'
+                              f'码龄 {int(age)}s）')
+                        return code
+            if time.time() >= next_note:
+                next_note = time.time() + 60
+                print(f'   还在等…（已 {int(time.time() - sent_at)}s）')
             time.sleep(2)
         return None
     if code_file:
+        base_txt = _read(code_file)
         deadline = time.time() + timeout
-        print(f'等待验证码写入 {code_file} …（最多 {timeout}s）')
+        print(f'等待验证码写入 {code_file} …（最多 {timeout}s；验证码只有 5 分钟有效）')
+        next_note = time.time() + 60
+        stale_warned = False
         while time.time() < deadline:
             try:
-                # 只认发码之后更新的文件，避免捞到上一次的旧验证码
-                if os.path.getmtime(code_file) >= sent_at - 2:
-                    code = _extract_code(open(code_file, encoding='utf-8', errors='ignore').read())
+                # mtime 变新，或内容与发码前不同（iCloud 会把源时间保留成手机端写入时刻）
+                if os.path.getmtime(code_file) >= sent_at - 2 or _read(code_file) != base_txt:
+                    code = _extract_code(_read(code_file))
                     if code:
-                        return code
+                        age = time.time() - os.path.getmtime(code_file)
+                        if age > CODE_MAX_AGE:
+                            if not stale_warned:
+                                stale_warned = True
+                                print(f'   文件里的码已经 {int(age)}s，大概率失效，继续等')
+                        else:
+                            print(f'   来自 {os.path.basename(code_file)}（码龄 {int(age)}s）')
+                            return code
             except FileNotFoundError:
                 pass
+            if time.time() >= next_note:
+                next_note = time.time() + 60
+                print(f'   还在等…（已 {int(time.time() - sent_at)}s）')
             time.sleep(2)
         return None
     if code_cmd:
@@ -286,7 +375,7 @@ def main() -> int:
     ap.add_argument('--code-file', help='轮询这个文件里的验证码（短信转发落地）')
     ap.add_argument('--code-dir', help='轮询这个目录里最新的文件（iCloud 转发推荐）')
     ap.add_argument('--code-cmd', help='执行命令从标准输出取验证码')
-    ap.add_argument('--timeout', type=int, default=180)
+    ap.add_argument('--timeout', type=int, default=300)
     ap.add_argument('--ssid', help='默认自动生成，一般不用管')
     ap.add_argument('--session', default=paths.config('session.json'))
     ap.add_argument('--dry-run', action='store_true', help='只打印请求体，不发')

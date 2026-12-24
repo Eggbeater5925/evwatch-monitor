@@ -693,7 +693,7 @@ def main() -> int:
     ap.add_argument('--code-file', help='验证码落地文件')
     ap.add_argument('--code-dir', help=f'验证码目录（默认 {ICLOUD_DIR}）')
     ap.add_argument('--code-cmd', help='执行命令取验证码')
-    ap.add_argument('--timeout', type=int, default=180, help='等验证码的超时（秒）')
+    ap.add_argument('--timeout', type=int, default=300, help='等验证码的超时（秒）；验证码本身只有 5 分钟有效')
     ap.add_argument('--force', action='store_true', help='无视发码闸门（同号码 10 分钟一条）')
     ap.add_argument('--open-id', help='微信 openid（默认从 session 或抓包里取）')
     ap.add_argument('--device-id', help='deviceId（默认沿用 session 里的）')

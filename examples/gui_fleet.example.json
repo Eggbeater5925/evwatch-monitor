@@ -1,0 +1,16 @@
+{
+  "_说明": "可复制到 config/gui_fleet.json。每辆车各自绑定一块电池（battery_id）和一个常用充电桩（charger_id）；single_mode=true 时是单车模式（所有设备都关联同一辆车）。",
+  "single_mode": false,
+  "vehicles": [
+    {"id": "v-1", "name": "台铃 苍穹", "battery_id": "b-1", "charger_id": "c-1"},
+    {"id": "v-2", "name": "小哈通勤车", "battery_id": "b-2", "charger_id": "c-2"}
+  ],
+  "batteries": [
+    {"id": "b-1", "name": "小哈锂电 6445", "source": "xiaoha", "battery_no": "8900000001"},
+    {"id": "b-2", "name": "二号电池", "source": "xiaoha", "battery_no": "8900000002"}
+  ],
+  "chargers": [
+    {"id": "c-1", "name": "铁塔充电桩", "source": "tower", "plug_num": "DTMF00000000001"},
+    {"id": "c-2", "name": "麦希充充电桩", "source": "pile", "plug_num": "PL00000001"}
+  ]
+}

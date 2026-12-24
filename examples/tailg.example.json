@@ -1,7 +1,11 @@
 {
-  "_说明": "台铃（TAILG，www.tailgdd.com）。authorization 从抓包里任一 app 接口的请求头取，整串 percent-encode 的密文直接粘进来；粘解码后的 base64 也认，tailg.py 会统一重新 encode。",
+  "_说明": "台铃（TAILG，www.tailgdd.com）。authorization 从抓包里任一 app 接口的请求头取，整串 percent-encode 的密文直接粘进来；粘解码后的 base64 也认，tailg.py 会统一重新 encode。失效了可跑 `python evwatch/tailg_login.py login --code 123456` 用短信验证码登录换一份。",
   "authorization": "<抓包请求头里的 authorization 整串>",
   "obtained_at": "2025-01-01 00:00:00",
+  "mobile": "",
+  "_mobile_说明": "手机号：tailg_login.py 的默认号码（也可 --mobile 指定）。登录后由 tailg_login.py 自动写入。",
+  "mac_code": "",
+  "_mac_code_说明": "登录接口的 macCode，设备码，随便给个字符串也能过；可留空。",
   "language": "zh_CN",
   "pack_id": "",
   "_pack_id_说明": "留空 = 用「标称+绑定日期」自动生成。同一块电池别改，否则自标定的峰值档案会另起一份。",
@@ -12,6 +16,6 @@
   "nominal_v": 0,
   "capacity_ah": 0,
   "_规格说明": "nominal_v / capacity_ah 是用户声明的真实规格，仅用于显示和校准留档，不参与判满。",
-  "_令牌寿命说明": "authorization 是 800 字节 AES 密文，本地解不开也无法续期。失效（code=401/403）只能重新抓包。",
+  "_令牌寿命说明": "authorization 是 800 字节 AES 密文，本地解不开；失效（code=401/403）用 `python evwatch/tailg_login.py login --code 123456` 短信登录换一份（发码要先在台铃 App 里过滑块）。",
   "_dingtalk_说明": "不填也行：会从 config/session.json 借 dingtalk_webhook / dingtalk_secret"
 }

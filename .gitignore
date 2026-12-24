@@ -24,3 +24,15 @@ __pycache__/
 .workbuddy/
 .idea/
 .vscode/
+
+# ── Go / MyGo 构建与运行产物 ──
+/build/
+/dist/
+/evwatch-gui
+/cmd/evwatch-gui/build/
+/cmd/evwatch-gui/.mygo/
+*.app
+*.dmg
+*.apk
+*.aab
+*.ipa

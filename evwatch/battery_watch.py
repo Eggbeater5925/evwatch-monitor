@@ -498,7 +498,7 @@ def auto_relogin(session: dict, args, session_path: str) -> bool:
     _save_relogin_state(last_attempt=t0, last_result='已发码，等验证码')
     code = wait_code(args, t0)
     if not code:
-        print('   → 没拿到验证码，续期失败（快捷指令没把短信写进 iCloud？）')
+        print('   → 没拿到验证码，续期失败（快捷指令没写进 iCloud，或 iCloud 还在排队上传）')
         _save_relogin_state(last_attempt=t0, last_result='没拿到验证码')
         return False
     try:
@@ -543,7 +543,7 @@ def main() -> int:
     ap.add_argument('--code-file', help='短信转发的落地文件，轮询取验证码')
     ap.add_argument('--code-dir', help='轮询该目录里最新的文件（iCloud 转发推荐）')
     ap.add_argument('--code-cmd', help='执行命令取验证码')
-    ap.add_argument('--timeout', type=int, default=180, help='等验证码的最长时间（秒）')
+    ap.add_argument('--timeout', type=int, default=300, help='等验证码的最长时间（秒）；验证码只有 5 分钟有效')
     ap.add_argument('--dingtalk', help='钉钉机器人 webhook，覆盖 session.json 里的配置')
     ap.add_argument('--dingtalk-secret', help='钉钉机器人「加签」密钥（没开加签就不用传）')
     ap.add_argument('--webhook', help='企业微信机器人地址')

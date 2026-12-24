@@ -558,6 +558,39 @@ def part_e() -> bool:
     return ok
 
 
+def part_f() -> bool:
+    """F. 台铃（TAILG）短信登录链路的离线校验（tailg_login）"""
+    from email.message import Message
+    from evwatch.tailg_login import TailgLoginError, build_login_payload, _header_token, send_code
+
+    ok = True
+    p = build_login_payload('13800138000', '123456', 'DF8674DC3AD2')
+    if list(p) != ['smsCode', 'phone', 'autoCompleteUserDetail', 'macCode']:
+        print(f'  ✗ 登录报文结构不对：{list(p)}')
+        ok = False
+    if p.get('smsCode') != '123456' or p.get('phone') != '13800138000' or p.get('autoCompleteUserDetail') is not True:
+        print(f'  ✗ 登录报文字段不对：{p}')
+        ok = False
+
+    m = Message(); m['Authorization'] = 'ccc%2Fddd%3D'
+    if _header_token(type('R', (), {'headers': m})()) != 'ccc%2Fddd%3D':
+        print('  ✗ 响应头 Authorization 没抠出来')
+        ok = False
+    m2 = Message(); m2['authorization'] = 'Bearer abc'
+    if _header_token(type('R', (), {'headers': m2})()) != 'abc':
+        print('  ✗ Bearer 前缀没剥掉')
+        ok = False
+
+    try:
+        send_code('13800138000', '')
+        ok = False; print('  ✗ 没有 captchaPassToken 也放行发码')
+    except TailgLoginError:
+        pass
+
+    print(f'  台铃短信登录：{"OK" if ok else "FAIL"}')
+    return ok
+
+
 def main() -> int:
     print('A. 离线向量测试')
     ok_a = part_a()
@@ -569,7 +602,9 @@ def main() -> int:
     ok_d = part_d()
     print('E. 电压判充（通用判据）')
     ok_e = part_e()
-    good = ok_a and ok_b and ok_c and ok_d and ok_e
+    print('F. 台铃短信登录')
+    ok_f = part_f()
+    good = ok_a and ok_b and ok_c and ok_d and ok_e and ok_f
     print('结果:', 'PASS' if good else 'FAIL')
     return 0 if good else 1
 

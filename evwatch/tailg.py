@@ -33,6 +33,7 @@ tailg.py — 台铃（TAILG）车辆电池信息
     python evwatch/tailg.py raw                     # 原样打印解析后的 data
 
 前置：把抓包里的 authorization 粘进 config/tailg.json（见 examples/tailg.example.json）
+失效了：python evwatch/tailg_login.py login --code 123456（短信登录，见 tailg_login.py）
 """
 from __future__ import annotations
 

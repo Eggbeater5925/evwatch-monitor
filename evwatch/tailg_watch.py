@@ -238,8 +238,9 @@ def main(argv: list) -> int:
                 print('   已断开充电')
             last = r.state
         except ApiError as e:
-            print(f'  ✗ 接口报错 {e.msg}（code={e.code}）—— 令牌多半失效了，'
-                  f'重新抓一次 authorization 更新 config/tailg.json')
+            print(f'  ✗ 接口报错 {e.msg}（code={e.code}）—— 令牌多半失效了：'
+                  f'先在台铃 App 里点「获取验证码」拿 6 位短信码，再跑 '
+                  f'`python evwatch/tailg_login.py login --code 123456`')
             if e.code in (401, 403):
                 return 2
         except Exception as e:  # noqa: BLE001

@@ -1,0 +1,237 @@
+// Package config is the single source of truth for both evwatch CLI and GUI.
+//
+// One JSON file under os.UserConfigDir()/evwatch/config.json replaces the old
+// Python-era scatter of config/session.json, tailg.json, tower_session.json,
+// pile.json, huiming.json. ImportLegacy reads those files once.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type Vehicle struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Plate     string `json:"plate,omitempty"`
+	BatteryID string `json:"battery_id,omitempty"`
+	ChargerID string `json:"charger_id,omitempty"`
+}
+
+type Battery struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Source    string `json:"source"` // BMS 来源：xiaoha / tailg
+	BatteryNo string `json:"battery_no,omitempty"`
+	// AccountIDs 是这块电池常用的充电平台账号 ID（指向 Config.Accounts，可多选）。
+	// 例如同一块电池既可能在铁塔主号下充，也可能在铁塔小号或麦希充账号下充。
+	AccountIDs []string `json:"account_ids,omitempty"`
+	// Platforms 是由 AccountIDs 派生出的平台渠道列表（tower/pile/huiming），保留作概览与兼容。
+	Platforms []string `json:"platforms,omitempty"`
+	VehicleID string   `json:"vehicle_id,omitempty"`
+}
+
+type Charger struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Source    string `json:"source"`
+	PlugNum   string `json:"plug_num,omitempty"`
+	VehicleID string `json:"vehicle_id,omitempty"`
+}
+
+type WatchConfig struct {
+	IntervalSec       int   `json:"interval_sec"`                  // 静默轮询间隔（秒）
+	IntervalActiveSec int   `json:"interval_active_sec,omitempty"` // 活跃轮询间隔（秒），0=自动 max(30, interval/3)
+	LowPercent        int   `json:"low_percent"`
+	Milestones        []int `json:"milestones"`
+}
+
+type NotifyConfig struct {
+	DingTalkWebhook string `json:"dingtalk_webhook,omitempty"`
+	DingTalkSecret  string `json:"dingtalk_secret,omitempty"`
+	WeComWebhook    string `json:"wecom_webhook,omitempty"`
+	BarkURL         string `json:"bark_url,omitempty"` // 如 https://api.day.app/<设备Key>
+	LocalEnabled    bool   `json:"local_enabled"`      // 本机推送（系统通知）作为推送渠道之一，默认开启
+}
+
+// CodeRelayConfig 跨端验证码中继：手机快捷指令/转发 App 收到短信后直接 HTTP POST
+// 到 evwatch 所在设备，不再依赖 iCloud 云盘目录同步。
+type CodeRelayConfig struct {
+	Enabled     bool   `json:"enabled"`      // 收码 HTTP 服务开关（默认开）
+	Addr        string `json:"addr"`         // 监听地址，默认 0.0.0.0:18765
+	Token       string `json:"token"`        // 局域网/隧道直连 HTTP 的 Bearer 鉴权密钥
+	AutoRelogin bool   `json:"auto_relogin"` // 铁塔 303 掉线时自动发码重登（默认开，受 smsgate 限流保护）
+	// Ntfy 公网信箱：手机在外网（4G/5G）POST 到公网 ntfy 主题，电脑主动出站 HTTPS 拉取，跨网跨 NAT。
+	NtfyEnabled bool   `json:"ntfy_enabled"`         // 默认 true
+	NtfyServer  string `json:"ntfy_server"`          // 默认 https://ntfy.sh（可填自建 ntfy 地址）
+	NtfyTopic   string `json:"ntfy_topic"`           // 随机生成的私密主题名
+	NtfyToken   string `json:"ntfy_token,omitempty"` // 可选：自建 ntfy 开了鉴权时填
+}
+
+type Config struct {
+	Version   int                       `json:"version"`
+	Sources   map[string]map[string]any `json:"sources"`            // xiaoha / tailg / tower / pile / huiming（充电平台存主用账号凭证）
+	Accounts  []Account                 `json:"accounts,omitempty"` // 充电平台多账号（铁塔/麦希充/荟铭可各有多个账号）
+	Vehicles  []Vehicle                 `json:"vehicles,omitempty"`
+	Batteries []Battery                 `json:"batteries,omitempty"`
+	Chargers  []Charger                 `json:"chargers,omitempty"`
+	Watch     WatchConfig               `json:"watch"`
+	Notify    NotifyConfig              `json:"notify"`
+	CodeRelay CodeRelayConfig           `json:"code_relay"`
+	Autostart bool                      `json:"autostart"`
+	UpdatedAt string                    `json:"updated_at,omitempty"`
+}
+
+func DefaultPath() string {
+	d, err := os.UserConfigDir()
+	if err != nil || d == "" {
+		d = os.TempDir()
+	}
+	return filepath.Join(d, "evwatch", "config.json")
+}
+
+func Default() *Config {
+	return &Config{
+		Version: 1,
+		Sources: map[string]map[string]any{},
+		Watch:   WatchConfig{IntervalSec: 60, LowPercent: 20, Milestones: []int{80, 90, 100}},
+		Notify:  NotifyConfig{LocalEnabled: true},
+		CodeRelay: CodeRelayConfig{
+			Enabled: true, AutoRelogin: true, Addr: "0.0.0.0:18765",
+			NtfyEnabled: true, NtfyServer: "https://ntfy.sh",
+		},
+	}
+}
+
+func Load(path string) (*Config, error) {
+	if path == "" {
+		path = DefaultPath()
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return Default(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c := Default()
+	if err := json.Unmarshal(b, c); err != nil {
+		return nil, fmt.Errorf("config %s: %w", path, err)
+	}
+	if c.Sources == nil {
+		c.Sources = map[string]map[string]any{}
+	}
+	if c.Watch.IntervalSec == 0 {
+		c.Watch.IntervalSec = 60
+	}
+	if c.Watch.LowPercent == 0 {
+		c.Watch.LowPercent = 20
+	}
+	if len(c.Watch.Milestones) == 0 {
+		c.Watch.Milestones = []int{80, 90, 100}
+	}
+	if c.CodeRelay.Addr == "" {
+		c.CodeRelay.Addr = "0.0.0.0:18765"
+	}
+	if c.CodeRelay.NtfyServer == "" {
+		c.CodeRelay.NtfyServer = "https://ntfy.sh"
+	}
+	return c, nil
+}
+
+func (c *Config) Save(path string) error {
+	if path == "" {
+		path = DefaultPath()
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	c.UpdatedAt = time.Now().Format("2006-01-02 15:04:05")
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0o600)
+}
+
+func (c *Config) Src(name string) map[string]any {
+	if c.Sources == nil {
+		return nil
+	}
+	if c.Sources[name] == nil {
+		c.Sources[name] = map[string]any{}
+	}
+	return c.Sources[name]
+}
+
+func (c *Config) Str(name, key string) string {
+	v, _ := c.Src(name)[key].(string)
+	return strings.TrimSpace(v)
+}
+
+func readJSONMap(path string) map[string]any {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	return m
+}
+
+func cleanTail(m map[string]any) map[string]any {
+	for k := range m {
+		if strings.HasPrefix(k, "_") || strings.Contains(k, "说明") {
+			delete(m, k)
+		}
+	}
+	return m
+}
+
+// ImportLegacy builds a Config from the old Python files under root/config.
+func ImportLegacy(root string) (*Config, error) {
+	dir := filepath.Join(root, "config")
+	c := Default()
+	if m := readJSONMap(filepath.Join(dir, "session.json")); m != nil {
+		c.Sources["xiaoha"] = cleanTail(m)
+		if w, _ := m["dingtalk_webhook"].(string); w != "" {
+			c.Notify.DingTalkWebhook = w
+		}
+		if s, _ := m["dingtalk_secret"].(string); s != "" {
+			c.Notify.DingTalkSecret = s
+		}
+		if w, _ := m["wecom_webhook"].(string); w != "" {
+			c.Notify.WeComWebhook = w
+		}
+	}
+	if m := readJSONMap(filepath.Join(dir, "tailg.json")); m != nil {
+		c.Sources["tailg"] = cleanTail(m)
+	}
+	if m := readJSONMap(filepath.Join(dir, "tower_session.json")); m != nil {
+		c.Sources["tower"] = cleanTail(m)
+	}
+	if m := readJSONMap(filepath.Join(dir, "pile.json")); m != nil {
+		c.Sources["pile"] = cleanTail(m)
+	}
+	if m := readJSONMap(filepath.Join(dir, "huiming.json")); m != nil {
+		c.Sources["huiming"] = cleanTail(m)
+	}
+
+	// one inferred fleet, same as the GUI's previous default
+	xb, _ := c.Src("xiaoha")["mobile"].(string)
+	_ = xb
+	c.Vehicles = []Vehicle{{ID: "v-1", Name: "台铃 苍穹", BatteryID: "b-1", ChargerID: "c-1"}}
+	c.Batteries = []Battery{{ID: "b-1", Name: "小哈锂电 6445", Source: "xiaoha", BatteryNo: strOf(c.Src("xiaoha"), "battery_no")}}
+	c.Chargers = []Charger{{ID: "c-1", Name: "铁塔充电桩", Source: "tower"}}
+	if len(c.Sources) == 0 {
+		return c, fmt.Errorf("没找到 %s 下旧配置文件", dir)
+	}
+	return c, nil
+}
+
+func strOf(m map[string]any, k string) string { s, _ := m[k].(string); return s }

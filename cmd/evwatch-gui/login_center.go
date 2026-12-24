@@ -1,0 +1,539 @@
+package main
+
+import (
+	"context"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"evwatch/internal/config"
+	"evwatch/internal/source/pile"
+	"evwatch/internal/source/tower"
+	"evwatch/internal/source/xiaoha"
+)
+
+// loginCenterState 登录中心：所有平台登录 + 充电平台账号管理，都在这一页完成。
+type loginCenterState struct {
+	xPhone, xCode, xSSID *ui.Signal[string]
+	tPhone, tCode        *ui.Signal[string]
+	tgPhone              *ui.Signal[string]
+	pPhone, hToken       *ui.Signal[string]
+	note                 *ui.Signal[string]
+	asNew                *ui.Signal[bool]
+	targetNote           *ui.Signal[string]
+	formTab              *ui.Signal[string]
+	scroll               *ui.ScrollState
+	forBatteryID         string
+}
+
+var loginCenter = &loginCenterState{
+	xPhone: ui.NewSignal(""), xCode: ui.NewSignal(""), xSSID: ui.NewSignal(""),
+	tPhone: ui.NewSignal(""), tCode: ui.NewSignal(""), tgPhone: ui.NewSignal(""),
+	pPhone: ui.NewSignal(""), hToken: ui.NewSignal(""),
+	note: ui.NewSignal(""), asNew: ui.NewSignal(false), targetNote: ui.NewSignal(""),
+	formTab: ui.NewSignal("xiaoha"), scroll: ui.NewScrollState(),
+}
+
+func loginFormLabel(v string) string {
+	switch v {
+	case "xiaoha":
+		return "小哈智电（电池 BMS）"
+	case "tower":
+		return "中国铁塔（充电平台）"
+	case "pile":
+		return "麦希充（充电平台）"
+	case "huiming":
+		return "荟铭（充电平台）"
+	case "tailg":
+		return "台铃 TAILG（整车电压）"
+	default:
+		return v
+	}
+}
+
+func prepareNeedsAsNew(platform string) bool {
+	return platform == "tower" || platform == "pile" || platform == "huiming"
+}
+
+func (l *loginCenterState) prepareAddNew(platform, batteryID string) {
+	l.formTab.Set(platform)
+	l.asNew.Set(prepareNeedsAsNew(platform))
+	l.forBatteryID = batteryID
+	l.targetNote.Set("正在新增「" + platformName(platform) + "」账号：登录后会单独建一个新账号，不顶掉老号。")
+}
+
+func (a *app) afterAccountSaved(u *ui.Context, msg string) {
+	u.Post(func() {
+		loginCenter.asNew.Set(false)
+		loginCenter.targetNote.Set("")
+		loginCenter.forBatteryID = ""
+		loginCenter.note.Set(msg)
+		a.syncAccountDrafts(loadSourcesConfig())
+		a.srcVersion.Set(a.srcVersion.Peek() + 1)
+	})
+}
+
+func (a *app) loginCenterView() {
+	ui.ScrollView().TrackScroll(loginCenter.scroll).Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Gap(14), s.MaxWidth(720)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text("登录中心").Style(cardTitle)
+				ui.Spacer()
+				ui.Text("登录在这里管，绑定去「数据源」").Style(small)
+			})
+
+			// 1. 登录表单卡：选平台 → 只看一张表单
+			ui.Column().Style(cardStyle).Children(func() {
+				ui.Text("登录 / 添加账号").Style(s.FontWeight(s.Bold))
+				ui.SelectNamed(loginCenter.formTab, []string{"xiaoha", "tower", "pile", "huiming", "tailg"}, loginFormLabel).Label("选择平台").Style(s.Width(s.Fill), s.MaxWidth(360))
+				ui.Show(func() bool { return prepareNeedsAsNew(loginCenter.formTab.Get()) }, func() {
+					ui.Switch(loginCenter.asNew, "作为新账号添加（不覆盖已登录的其他号）")
+				})
+				ui.Show(func() bool { return loginCenter.targetNote.Get() != "" }, func() {
+					ui.Text(loginCenter.targetNote).Style(small)
+				})
+				ui.Divider()
+				ui.Dynamic(func() {
+					switch loginCenter.formTab.Get() {
+					case "tower":
+						a.loginTowerForm()
+					case "pile":
+						a.loginPileForm()
+					case "huiming":
+						a.loginHuimingForm()
+					case "tailg":
+						a.loginTailgForm()
+					default:
+						a.loginXiaohaForm()
+					}
+				})
+				ui.Show(func() bool { return loginCenter.note.Get() != "" }, func() {
+					ui.Text(loginCenter.note).Style(s.TextColor(s.Palette.Success))
+				})
+			})
+
+			// 2. 充电账号管理：一张卡内分三组，账号行默认纯文本 + 按钮，改名时才弹输入框
+			ui.Column().Style(cardStyle).Children(func() {
+				ui.Text("充电账号管理").Style(s.FontWeight(s.Bold))
+				ui.Text("主用账号 = CLI 不带 --account 时默认用的号；设主用、改名、删除都在下面直接操作。").Style(small)
+				ui.Show(func() bool { return a.srcMsg.Get() != "" }, func() {
+					ui.Text(a.srcMsg).Style(s.TextColor(s.Palette.Success))
+				})
+				for i, p := range platformOrder {
+					if i > 0 {
+						ui.Divider()
+					}
+					p := p
+					ui.Column().Style(s.Gap(8)).Children(func() {
+						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Text(platformName(p)).Style(s.FontWeight(s.Bold))
+							ui.Spacer()
+							ui.Button("+ 添加" + platformShortName(p) + "账号").OnClick(func() {
+								loginCenter.prepareAddNew(p, "")
+								loginCenter.scroll.ScrollTo(0, 0)
+							})
+						})
+						ui.Dynamic(func() {
+							_ = a.srcVersion.Get()
+							_ = a.srcAccIDs.Get()
+							c := loadSourcesConfig()
+							accs := accountsOfPlatform(c, p)
+							if len(accs) == 0 {
+								ui.Text("暂无账号，点右上添加或切换上方平台登录。").Style(small)
+								return
+							}
+							for _, acc := range accs {
+								accID := acc.ID
+								ui.Column().Style(s.Gap(4)).Children(func() {
+									ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+										ui.Text(acc.Name).Style(s.Of(s.FontSize(14), s.FontWeight(s.Bold)))
+										if acc.Primary {
+											ui.Badge("主用")
+										}
+										ui.Spacer()
+										if !acc.Primary {
+											ui.Button("设为主用").OnClick(func() { a.setPrimarySourceAccount(accID) })
+										}
+										ui.Button("改名").OnClick(func() {
+											if a.editingAcc.Peek() == accID {
+												a.editingAcc.Set("")
+											} else {
+												a.editingAcc.Set(accID)
+											}
+										})
+										ui.Button("删除").OnClick(func() { a.deleteSourceAccount(accID) })
+									})
+									ui.Text(func() string { return accountMetaLine(acc, a.privacyOn.Get()) }).Style(small)
+									ui.Show(func() bool { return a.editingAcc.Get() == accID }, func() {
+										ad := a.srcAccDrafts[accID]
+										if ad == nil {
+											return
+										}
+										ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+											ui.TextInput(ad).Label("备注名").Style(s.Width(200))
+											ui.PrimaryButton("保存备注").OnClick(func() {
+												a.renameSourceAccount(accID)
+												a.editingAcc.Set("")
+											})
+											ui.Button("取消").OnClick(func() { a.editingAcc.Set("") })
+										})
+									})
+								})
+							}
+						})
+					})
+				}
+			})
+		})
+	})
+}
+
+func (a *app) loginXiaohaForm() {
+	ui.Text("小哈智电 · 短信登录").Style(s.FontWeight(s.Bold))
+	ui.Text(func() string {
+		_ = loginCenter.note.Get()
+		if loadSourcesConfig().Str("xiaoha", "token") != "" {
+			return "状态：已配置凭证"
+		}
+		return "状态：未登录"
+	}).Style(muted)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.xPhone).Label("手机号").Placeholder("登录手机号").Style(s.Width(200))
+		ui.Button("发验证码").OnClick(func() { loginCenter.sendXiaoh(a) })
+	})
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.xCode).Label("验证码").Placeholder("6 位验证码").Style(s.Width(200))
+		ui.PrimaryButton("小哈登录").OnClick(func() { loginCenter.loginXiaoh(a) })
+	})
+	ui.Text("登录成功自动保存 token/ticket，仪表盘就能拉电量了。").Style(small)
+}
+
+func (a *app) loginTailgForm() {
+	ui.Text("台铃 TAILG · 验证码登录").Style(s.FontWeight(s.Bold))
+	ui.Text(func() string {
+		_ = loginCenter.note.Get()
+		c := loadSourcesConfig()
+		m := c.Str("tailg", "mobile")
+		status := "状态：未登录"
+		if c.Str("tailg", "authorization") != "" {
+			status = "状态：已登录"
+		}
+		return status + " · 当前绑定手机号：" + a.dispMobile(m)
+	}).Style(muted)
+	ui.Text("台铃接口登录时必须带手机号：先在台铃 App 里用手机号获取短信验证码（需滑块），再把同一手机号与收到的 6 位验证码填到下面登录。修改手机号会自动保存到 config.json。").Style(small)
+	ui.Text("登录手机号（可修改保存）").Style(fieldLabel)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.tgPhone).Password(func() bool { return a.privacyOn.Get() }).Label("台铃手机号").Placeholder("输入台铃账号手机号").Style(s.Width(200))
+		ui.Button("保存手机号").OnClick(a.saveTailgPhone)
+	})
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(a.loginCode).Label("6 位验证码").Placeholder("123456").Style(s.Width(180))
+		ui.PrimaryButton("台铃登录").Disabled(func() bool {
+			return a.loginBusy.Get() || strings.TrimSpace(a.loginCode.Get()) == ""
+		}).OnClick(a.doTailgLogin)
+	})
+	ui.Show(func() bool { return a.loginNote.Get() != "" }, func() {
+		ui.Text(a.loginNote).Style(small)
+	})
+	ui.Text("脱敏开启时手机号输入框显示圆点（防截图泄露），顶栏关脱敏可查看/核对明文。").Style(small)
+}
+
+func (a *app) saveTailgPhone() {
+	phone := strings.TrimSpace(loginCenter.tgPhone.Peek())
+	if phone == "" {
+		a.loginNote.Set("手机号不能为空")
+		return
+	}
+	c := loadSourcesConfig()
+	c.Src("tailg")["mobile"] = phone
+	if err := c.Save(effectiveConfigPath()); err != nil {
+		a.loginNote.Set("保存手机号失败: " + err.Error())
+		return
+	}
+	a.loginInfo.Set(loadTailgLoginInfo(a.root.Peek()))
+	loginCenter.note.Set("台铃手机号已保存")
+	a.loginNote.Set("手机号已保存到 config.json")
+}
+
+func (a *app) doTailgLogin() {
+	code := strings.TrimSpace(a.loginCode.Get())
+	if len(code) != 6 {
+		a.loginNote.Set("请输入 6 位短信验证码")
+		return
+	}
+	phone := strings.TrimSpace(loginCenter.tgPhone.Peek())
+	if phone == "" {
+		phone = strings.TrimSpace(loadSourcesConfig().Str("tailg", "mobile"))
+	}
+	if phone == "" {
+		a.loginNote.Set("请先填写台铃手机号再登录")
+		return
+	}
+	root := a.root.Peek()
+	a.loginBusy.Set(true)
+	a.loginNote.Set("正在登录…")
+	c := ui.Current()
+	go func() {
+		uid, err := tailgLoginWithCode(context.Background(), root, code, phone)
+		c.Post(func() {
+			a.loginBusy.Set(false)
+			if err != nil {
+				a.loginNote.Set("登录失败: " + err.Error())
+				a.logf("错误", "台铃登录失败: "+err.Error())
+				return
+			}
+			a.loginInfo.Set(loadTailgLoginInfo(root))
+			a.logf("信息", "台铃登录成功")
+			a.loginNote.Set("登录成功" + func() string {
+				if uid != "" {
+					return "（uid 已隐藏）"
+				}
+				return ""
+			}())
+			a.loginCode.Set("")
+			a.snap.Set(loadSnapshot(root))
+			a.srcVersion.Set(a.srcVersion.Peek() + 1)
+		})
+	}()
+}
+
+func (a *app) loginTowerForm() {
+	ui.Text("中国铁塔 · 短信登录").Style(s.FontWeight(s.Bold))
+	ui.Text(func() string {
+		_ = loginCenter.note.Get()
+		_ = a.srcVersion.Get()
+		c := loadSourcesConfig()
+		if acc := c.PrimaryAccount("tower"); acc != nil {
+			return "主用：" + acc.Name + " · " + map[bool]string{true: "已登录", false: "未配置凭证"}[config.HasAccountCredential("tower", acc.Data)]
+		}
+		return "状态：未配置铁塔账号"
+	}).Style(muted)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.tPhone).Label("手机号").Placeholder("铁塔账号手机号").Style(s.Width(200))
+		ui.Button("发验证码").OnClick(func() { loginCenter.sendTower(a) })
+	})
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.tCode).Label("验证码").Placeholder("6 位验证码").Style(s.Width(200))
+		ui.PrimaryButton("铁塔登录").OnClick(func() { loginCenter.loginTower(a) })
+	})
+}
+
+func (a *app) loginPileForm() {
+	ui.Text("麦希充 · 手机号登录").Style(s.FontWeight(s.Bold))
+	ui.Text(func() string {
+		_ = loginCenter.note.Get()
+		if loadSourcesConfig().Str("pile", "token") != "" {
+			return "状态：已有主用凭证（默认更新主用，除非勾选「作为新账号添加」）"
+		}
+		return "状态：未登录"
+	}).Style(small)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.pPhone).Label("手机号").Style(s.Width(200))
+		ui.Button("麦希充登录").OnClick(func() { loginCenter.loginPile(a) })
+	})
+}
+
+func (a *app) loginHuimingForm() {
+	ui.Text("荟铭 · token 登录").Style(s.FontWeight(s.Bold))
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.hToken).Password(func() bool { return a.privacyOn.Get() }).Label("荟铭 token").Style(s.Width(260))
+		ui.PrimaryButton("保存 token").OnClick(func() { loginCenter.saveHuiming(a) })
+	})
+}
+
+func (l *loginCenterState) sendXiaoh(a *app) {
+	uctx := ui.Current()
+	c := guiConfig(a.root.Get())
+	phone := strings.TrimSpace(l.xPhone.Get())
+	if phone == "" {
+		phone = c.Str("xiaoha", "mobile")
+	}
+	go func() {
+		ssid := xiaoha.MakeSSID()
+		_, err := xiaoha.SendCode(context.Background(), phone, ssid)
+		if err == nil {
+			uctx.Post(func() { l.xSSID.Set(ssid) })
+			l.noteLater(uctx, "小哈验证码已发送，请查收短信后填验证码")
+		} else {
+			l.noteLater(uctx, "小哈发码失败: "+err.Error())
+		}
+	}()
+}
+func (l *loginCenterState) loginXiaoh(a *app) {
+	uctx := ui.Current()
+	c := guiConfig(a.root.Get())
+	phone := strings.TrimSpace(l.xPhone.Get())
+	if phone == "" {
+		phone = c.Str("xiaoha", "mobile")
+	}
+	go func() {
+		d, err := xiaoha.LoginSMS(context.Background(), phone, strings.TrimSpace(l.xCode.Get()), l.xSSID.Get())
+		if err != nil {
+			l.noteLater(uctx, "小哈登录失败: "+err.Error())
+			return
+		}
+		m := c.Src("xiaoha")
+		for _, k := range []string{"token", "ticket", "mobile", "guid", "userNewId"} {
+			if v, ok := d[k]; ok {
+				m[k] = v
+			}
+		}
+		_ = c.Save(config.DefaultPath())
+		l.noteLater(uctx, "小哈登录成功，已写回 config")
+	}()
+}
+func (l *loginCenterState) sendTower(a *app) {
+	uctx := ui.Current()
+	c := guiConfig(a.root.Get())
+	phone := strings.TrimSpace(l.tPhone.Get())
+	if phone == "" {
+		phone = c.Str("tower", "mobile")
+	}
+	go func() {
+		_, err := tower.SendCode(context.Background(), phone, c.Str("tower", "device_id"))
+		if err != nil {
+			l.noteLater(uctx, "铁塔发码失败: "+err.Error())
+		} else {
+			l.noteLater(uctx, "铁塔验证码已发送")
+		}
+	}()
+}
+
+// bindAccountToBattery 把账号 ID 追加到目标电池的 account_ids，并同步 platforms。
+func bindAccountToBattery(c *config.Config, batteryID, accID string) string {
+	if batteryID == "" || accID == "" {
+		return ""
+	}
+	for i := range c.Batteries {
+		b := &c.Batteries[i]
+		if b.ID != batteryID {
+			continue
+		}
+		has := false
+		for _, id := range b.AccountIDs {
+			if id == accID {
+				has = true
+			}
+		}
+		if !has {
+			b.AccountIDs = append(b.AccountIDs, accID)
+		}
+		c.NormalizeBatteryAccounts()
+		return b.Name
+	}
+	return ""
+}
+
+func (l *loginCenterState) loginTower(a *app) {
+	uctx := ui.Current()
+	phone := strings.TrimSpace(l.tPhone.Get())
+	code := strings.TrimSpace(l.tCode.Get())
+	asNew := l.asNew.Get()
+	forBatt := l.forBatteryID
+	c := loadSourcesConfig()
+	if phone == "" {
+		phone = c.Str("tower", "mobile")
+	}
+	// 设备/微信 open_id 若新号没有独立配置，沿用 config 里已有的
+	openID, devID := c.Str("tower", "open_id"), c.Str("tower", "device_id")
+	baseData := config.CopyMap(c.Src("tower"))
+	go func() {
+		d, err := tower.LoginSMS(context.Background(), phone, code, openID, devID, tower.DefaultLng, tower.DefaultLat)
+		if err != nil {
+			l.noteLater(uctx, "铁塔登录失败: "+err.Error())
+			return
+		}
+		if tm, _ := d["tokenMap"].(map[string]any); tm != nil {
+			if tok, _ := tm["access_token"].(string); tok != "" {
+				data := config.CopyMap(baseData)
+				for k, v := range d {
+					if k != "tokenMap" {
+						data[k] = v
+					}
+				}
+				data["authorization"] = tok
+				data["mobile"] = phone
+				cfgOut := loadSourcesConfig()
+				newAcc := cfgOut.UpsertAccount("tower", "", phone, data, asNew)
+				extra := ""
+				if bname := bindAccountToBattery(cfgOut, forBatt, newAcc.ID); bname != "" {
+					extra = "，并已绑定到电池「" + bname + "」"
+				}
+				if err := cfgOut.Save(effectiveConfigPath()); err != nil {
+					l.noteLater(uctx, "铁塔登录成功但保存失败: "+err.Error())
+					return
+				}
+				a.afterAccountSaved(uctx, "铁塔登录成功，已保存账号「"+newAcc.Name+"」（手机 "+maskPhoneShort(phone)+"，"+map[bool]string{true: "新建独立账号", false: "更新账号"}[asNew]+"）"+extra)
+				return
+			}
+		}
+		l.noteLater(uctx, "铁塔登录响应无 token")
+	}()
+}
+func (l *loginCenterState) loginPile(a *app) {
+	uctx := ui.Current()
+	phone := strings.TrimSpace(l.pPhone.Get())
+	asNew := l.asNew.Get()
+	forBatt := l.forBatteryID
+	c := loadSourcesConfig()
+	if phone == "" {
+		phone = c.Str("xiaoha", "mobile")
+	}
+	clientCfg := config.Default()
+	for k, v := range c.Src("pile") {
+		clientCfg.Src("pile")[k] = v
+	}
+	go func() {
+		d, err := pile.New(clientCfg).LoginByPhone(context.Background(), phone)
+		if err != nil {
+			l.noteLater(uctx, "麦希充登录失败: "+err.Error())
+			return
+		}
+		if tok, _ := d["token"].(string); tok != "" {
+			data := config.CopyMap(c.Src("pile"))
+			data["token"] = tok
+			data["mobile"] = phone
+			cfgOut := loadSourcesConfig()
+			newAcc := cfgOut.UpsertAccount("pile", "", phone, data, asNew)
+			extra := ""
+			if bname := bindAccountToBattery(cfgOut, forBatt, newAcc.ID); bname != "" {
+				extra = "，并已绑定到电池「" + bname + "」"
+			}
+			if err := cfgOut.Save(effectiveConfigPath()); err != nil {
+				l.noteLater(uctx, "麦希充登录成功但保存失败: "+err.Error())
+				return
+			}
+			a.afterAccountSaved(uctx, "麦希充登录成功，已保存账号「"+newAcc.Name+"」（手机 "+maskPhoneShort(phone)+"）"+extra)
+		} else {
+			l.noteLater(uctx, "麦希充登录响应无 token")
+		}
+	}()
+}
+func (l *loginCenterState) saveHuiming(a *app) {
+	c := loadSourcesConfig()
+	tok := strings.TrimSpace(l.hToken.Get())
+	if tok == "" {
+		l.note.Set("请先粘贴荟铭 token")
+		return
+	}
+	data := config.CopyMap(c.Src("huiming"))
+	data["token"] = tok
+	mobile := c.Str("huiming", "mobile")
+	forBatt := l.forBatteryID
+	newAcc := c.UpsertAccount("huiming", "", mobile, data, l.asNew.Get())
+	extra := ""
+	if bname := bindAccountToBattery(c, forBatt, newAcc.ID); bname != "" {
+		extra = "，并已绑定到电池「" + bname + "」"
+	}
+	if err := c.Save(effectiveConfigPath()); err != nil {
+		l.note.Set("荟铭 token 保存失败: " + err.Error())
+		return
+	}
+	l.asNew.Set(false)
+	l.targetNote.Set("")
+	l.forBatteryID = ""
+	l.note.Set("荟铭 token 已保存并写入平台账号" + extra)
+}
+
+func (l *loginCenterState) noteLater(u *ui.Context, msg string) { u.Post(func() { l.note.Set(msg) }) }

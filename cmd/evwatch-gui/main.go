@@ -1,0 +1,876 @@
+// evwatch 电巡 — 充电管理控制台.
+//
+// MyGo native UI: one Go program, no web page, drawn by the GPU.
+// Data comes from SQLite (internal/store) and internal/core source clients.
+//
+//	go run .           # 开发运行
+//	go test ./...      # 视图测试（不需要窗口）
+package main
+
+import (
+	"context"
+	_ "embed"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"evwatch/internal/autostart"
+	"evwatch/internal/config"
+	"evwatch/internal/core"
+	"evwatch/internal/smscode"
+)
+
+//go:embed resources/icon.png
+var trayIconData []byte
+
+type app struct {
+	tab              *ui.Signal[int]
+	snap             *ui.Signal[snapshot]
+	root             *ui.Signal[string]
+	draft            *ui.Signal[string]
+	note             *ui.Signal[string]
+	busy             *ui.Signal[bool]
+	liveNote         *ui.Signal[string]
+	xBusy            *ui.Signal[bool]
+	xFailCount       *ui.Signal[int]
+	pollNote         *ui.Signal[string]
+	pollIdleDraft    *ui.Signal[string]
+	pollActiveDraft  *ui.Signal[string]
+	pollSaveMsg      *ui.Signal[string]
+	pnDingHook       *ui.Signal[string]
+	pnDingSecret     *ui.Signal[string]
+	pnWeComHook      *ui.Signal[string]
+	pnBarkURL        *ui.Signal[string]
+	pnDingNote       *ui.Signal[string]
+	pnWeComNote      *ui.Signal[string]
+	pnBarkNote       *ui.Signal[string]
+	pnSaveNote       *ui.Signal[string]
+	xNote            *ui.Signal[string]
+	win              *mygo.Window
+	loginInfo        *ui.Signal[tailgLoginInfo]
+	loginCode        *ui.Signal[string]
+	loginBusy        *ui.Signal[bool]
+	loginNote        *ui.Signal[string]
+	notifyOn         *ui.Signal[bool]
+	hist             *ui.Signal[[]historyPoint]
+	histSel          *ui.Signal[int]
+	cells            *ui.Signal[[]float64]
+	limit            *ui.Signal[chargeLimit]
+	gps              *ui.Signal[gpsPoint]
+	limitDraft       *ui.Signal[string]
+	extraBusy        *ui.Signal[bool]
+	extraNote        *ui.Signal[string]
+	privacyOn        *ui.Signal[bool]
+	xDetail          *ui.Signal[string]
+	srcDrafts        map[string]*batteryDraft
+	srcAccDrafts     map[string]*ui.Signal[string]
+	srcIDs           *ui.Signal[[]string]
+	srcAccIDs        *ui.Signal[[]string]
+	srcVersion       *ui.Signal[int]
+	srcSelected      *ui.Signal[string]
+	srcMsg           *ui.Signal[string]
+	xTab             *ui.Signal[int]
+	editingAcc       *ui.Signal[string]
+	pileBattFilter   *ui.Signal[string]
+	pileMultiNote    *ui.Signal[string]
+	pileMultiResults *ui.Signal[[]accountChargeResult]
+	pileQueryBusy    *ui.Signal[bool]
+	codeBroker       *smscode.Broker
+	relayVer         *ui.Signal[int]
+	relayNote        *ui.Signal[string]
+	relayAutoOn      *ui.Signal[bool]
+	relayEnabledOn   *ui.Signal[bool]
+	relayMu          sync.Mutex
+	relayCancel      context.CancelFunc
+	relayBound       string
+	relayFxInit      bool
+	relayFxAutoInit  bool
+	ntfyEnabledOn    *ui.Signal[bool]
+	ntfyStatus       *ui.Signal[string]
+	ntfyServerDraft  *ui.Signal[string]
+	ntfyCancel       context.CancelFunc
+	ntfyMu           sync.Mutex
+	ntfyTestNote     *ui.Signal[string]
+	ntfyTestCancel   context.CancelFunc
+	smsStatus        *ui.Signal[string]
+	smsOtpGuide      *ui.Signal[string]
+	smsKeepTip       *ui.Signal[string]
+	smsDeduper       *smscode.Deduper
+	smsInboxPolling  bool
+	smsOff           func()
+	alerts           *core.AlertEngine
+	logs             *ui.Signal[[]LogItem]
+	logFilter        *ui.Signal[int]
+	nextLogSeq       int
+	themeApplied     bool
+	guideOpen        *ui.Signal[bool]
+	drawerOpen       *ui.Signal[bool]
+	svcNote          *ui.Signal[string]
+	svcMsg           *ui.Signal[string]
+	dashBattID       *ui.Signal[string]
+	tgStrat          *tgStrategyDraft
+	tgDash           *ui.Signal[tgDashSummary]
+	tgSaveNote       *ui.Signal[string]
+	smsReady         *ui.Signal[bool]
+	size             ui.Reader[ui.Size]
+	tabName          *ui.Signal[string]
+}
+
+func newApp() *app {
+	root := loadSavedRoot()
+	if root == "" {
+		root = appDataRoot()
+	}
+	_ = os.MkdirAll(filepath.Join(root, "config"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "data"), 0o755)
+	first := loadSnapshot(root)
+	if !first.OK {
+		if cached, ok := loadSnapshotFromDB(); ok {
+			first = cached
+		} else {
+			first = snapshot{}
+		}
+	}
+	info := loadTailgLoginInfo(root)
+	hist := loadHistory(root, 24*time.Hour, 500)
+	alerts := core.NewAlertEngine(filepath.Join(root, "data", ".gui_alert_state.json"), nil, 0)
+	loadStateDB("alert_state", &alerts.State)
+	a := &app{
+		tab:             ui.NewSignal(0),
+		snap:            ui.NewSignal(first),
+		root:            ui.NewSignal(root),
+		draft:           ui.NewSignal(root),
+		note:            ui.NewSignal(""),
+		busy:            ui.NewSignal(false),
+		liveNote:        ui.NewSignal(""),
+		xBusy:           ui.NewSignal(false),
+		xFailCount:      ui.NewSignal(0),
+		pollNote:        ui.NewSignal("自适应轮询：启动准备中"),
+		pollIdleDraft:   ui.NewSignal(strconv.Itoa(loadSourcesConfig().Watch.IntervalSec)),
+		pollActiveDraft: ui.NewSignal(strconv.Itoa(loadSourcesConfig().Watch.IntervalActiveSec)),
+		pollSaveMsg:     ui.NewSignal(""),
+		pnDingHook:      ui.NewSignal(loadSourcesConfig().Notify.DingTalkWebhook),
+		pnDingSecret:    ui.NewSignal(loadSourcesConfig().Notify.DingTalkSecret),
+		pnWeComHook:     ui.NewSignal(loadSourcesConfig().Notify.WeComWebhook),
+		pnBarkURL:       ui.NewSignal(loadSourcesConfig().Notify.BarkURL),
+		pnDingNote:      ui.NewSignal(""),
+		pnWeComNote:     ui.NewSignal(""),
+		pnBarkNote:      ui.NewSignal(""),
+		pnSaveNote:      ui.NewSignal(""),
+		xNote:           ui.NewSignal(""),
+		loginInfo:       ui.NewSignal(info),
+		loginCode:       ui.NewSignal(""),
+		loginBusy:       ui.NewSignal(false),
+		loginNote:       ui.NewSignal(""),
+		notifyOn:        ui.NewSignal(true),
+		hist: ui.NewSignalFunc(hist, func(a, b []historyPoint) bool {
+			if len(a) != len(b) {
+				return false
+			}
+			for i := range a {
+				if a[i] != b[i] {
+					return false
+				}
+			}
+			return true
+		}),
+		cells:      ui.NewSignalFunc([]float64(nil), func(a, b []float64) bool { return len(a) == len(b) }),
+		limit:      ui.NewSignal(chargeLimit{}),
+		gps:        ui.NewSignal(gpsPoint{}),
+		limitDraft: ui.NewSignal(""),
+		extraBusy:  ui.NewSignal(false),
+		extraNote:  ui.NewSignal(""),
+		privacyOn:  ui.NewSignal(true),
+		xDetail:    ui.NewSignal(""),
+		srcIDs: ui.NewSignalFunc([]string(nil), func(a, b []string) bool {
+			return equalStrings(a, b)
+		}),
+		srcAccIDs: ui.NewSignalFunc([]string(nil), func(a, b []string) bool {
+			return equalStrings(a, b)
+		}),
+		srcVersion:     ui.NewSignal(0),
+		srcSelected:    ui.NewSignal(""),
+		srcMsg:         ui.NewSignal(""),
+		xTab:           ui.NewSignal(0),
+		editingAcc:     ui.NewSignal(""),
+		pileQueryBusy:  ui.NewSignal(false),
+		pileBattFilter: ui.NewSignal(""),
+		pileMultiNote:  ui.NewSignal(""),
+		pileMultiResults: ui.NewSignalFunc([]accountChargeResult(nil), func(a, b []accountChargeResult) bool {
+			if len(a) != len(b) {
+				return false
+			}
+			for i := range a {
+				if a[i] != b[i] {
+					return false
+				}
+			}
+			return true
+		}),
+		alerts:    alerts,
+		logs:      ui.NewSignalFunc([]LogItem(nil), equalLogItems),
+		logFilter: ui.NewSignal(0),
+		tabName:   ui.NewSignal("仪表盘"),
+	}
+	initSrcCfg := loadSourcesConfig()
+	a.notifyOn.Set(loadSourcesConfig().Notify.LocalEnabled)
+	a.relayNote = ui.NewSignal("")
+	a.initRelayBroker()
+	a.rebuildBatteryDrafts(initSrcCfg)
+	a.syncAccountDrafts(initSrcCfg)
+	if first.XBatteryNo != "" {
+		for _, d := range a.srcDrafts {
+			if d.batteryNo.Peek() == "" {
+				d.batteryNo.Set(first.XBatteryNo)
+			}
+		}
+	}
+	a.guideOpen = ui.NewSignal(false)
+	a.drawerOpen = ui.NewSignal(false)
+	a.svcNote = ui.NewSignal("")
+	a.svcMsg = ui.NewSignal("")
+	a.dashBattID = ui.NewSignal(loadSourcesConfig().Str("ui", "dash_battery_id"))
+	a.tgDash = ui.NewSignal(tgDashSummary{})
+	a.tgSaveNote = ui.NewSignal("")
+	a.tgStrat = newTgStrategyDraft()
+	a.seedTailgHistoryOnce()
+	a.refreshTgStrategyState()
+	loginCenter.tgPhone.Set(loadSourcesConfig().Str("tailg", "mobile"))
+	a.refreshServiceNote()
+	a.histSel = ui.NewSignal(-1)
+	a.smsReady = ui.NewSignal(false)
+	return a
+}
+
+var (
+	pageStyle       = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(16))
+	pageStyleNarrow = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(10))
+	titleStyle      = s.Of(s.FontSize(22), s.FontWeight(s.Bold))
+	muted           = s.TextColor(s.Palette.TextMuted)
+	small           = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	cardStyle       = s.Of(s.Padding(20), s.Gap(10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(14))
+	cardTitle       = s.Of(s.FontSize(15), s.FontWeight(s.Bold))
+	matchText       = s.Of(s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(s.Palette.Success))
+	fieldLabel      = s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+)
+
+func chargeLabel(n int) string {
+	switch n {
+	case 1:
+		return "充电中"
+	case -1:
+		return "已断电"
+	default:
+		return "未充电"
+	}
+}
+
+var tabLabels = []string{"仪表盘", "充电桩", "数据源", "小哈扩展", "推送通知", "登录中心", "日志", "设置"}
+
+func tabIndex(name string) int {
+	for i, n := range tabLabels {
+		if n == name {
+			return i
+		}
+	}
+	return 0
+}
+
+// selectTab switches the active page and refreshes 数据源页草稿（例如刚从登录中心加完新账号返回）。
+func (a *app) selectTab(idx int) {
+	if idx < 0 || idx >= len(tabLabels) {
+		return
+	}
+	a.guideOpen.Set(false)
+	if a.drawerOpen != nil {
+		a.drawerOpen.Set(false)
+	}
+	if tabLabels[idx] == "数据源" {
+		c := loadSourcesConfig()
+		a.rebuildBatteryDrafts(c)
+		a.syncAccountDrafts(c)
+	} else if tabLabels[idx] == "登录中心" {
+		a.syncAccountDrafts(loadSourcesConfig())
+	} else if tabLabels[idx] == "设置" {
+		a.refreshPlatformSettingsStatus()
+	}
+	a.tab.Set(idx)
+	a.tabName.Set(tabLabels[idx])
+}
+
+func (a *app) isNarrow() bool { return a.size != nil && a.size.Get().Width < 600 }
+
+// view is the window: header, tabs, and the selected page.
+// On a phone (<600 DIP) the header stacks and the tabs become a dropdown.
+func (a *app) view() {
+	a.size = ui.Current().Size()
+	applyBrandTheme(a)
+	ui.Show(func() bool { return a.guideOpen.Get() }, a.guideView, func() {
+		ui.Show(func() bool { return a.isNarrow() }, a.mobileShell, a.desktopShell)
+	})
+}
+
+// mobileShell：手机上顶部保留标题 + 脱敏/自动刷新开关，下面两行导航按钮直达 7 个页面。
+func (a *app) mobileShell() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+		// 窄顶栏（约 50 DIP）：菜单按钮 + 当前页标题 + 脱敏开关 + 刷新图标，把屏幕留给内容
+		ui.Row().Style(s.Width(s.Fill), s.Padding(6, 12), s.Gap(10), s.Align(s.Center), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+			mb := ui.Button("")
+			mb.Label("打开导航菜单").Style(s.Width(36), s.Height(36), s.Padding(0), s.BorderWidth(0), s.Background(s.Transparent), s.Justify(s.Center), s.Align(s.Center)).OnClick(func() { a.drawerOpen.Set(true) })
+			mb.Children(func() { ui.Icon(svgFor("menu")).Style(s.Width(22), s.Height(22)) })
+			ui.Text(func() string { return tabLabels[a.tab.Get()] }).Style(s.FontSize(17), s.FontWeight(s.Bold))
+			ui.Spacer()
+			ui.Switch(a.privacyOn, "脱敏")
+			rb := ui.Button("")
+			rb.Label("刷新").Style(s.Width(36), s.Height(36), s.Padding(0), s.BorderWidth(0), s.Background(s.Transparent), s.Justify(s.Center), s.Align(s.Center)).OnClick(a.manualRefreshOnline)
+			rb.Children(func() { ui.Icon(svgFor("refresh")).Style(s.Width(20), s.Height(20)) })
+		})
+		ui.TabPanels(a.tab, a.dashboardView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView).Style(s.Padding(12, 12, 0, 14))
+		// 原生侧滑抽屉（支持手势滑关、点遮罩关闭）
+		a.mobileDrawer(a.drawerOpen, 272, a.mobileDrawerContent)
+	})
+}
+
+func (a *app) mobileDrawerContent() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Padding(18, 14, 16, 16)).Children(func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Padding(6, 4)).Children(func() {
+			ui.Column().Style(s.Width(32), s.Height(32), s.Radius(8), s.Background(s.Palette.Accent), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+				ui.Icon(svgFor("batteryMark")).Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.AccentText))
+			})
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Text("evwatch 电巡").Style(s.FontSize(16), s.FontWeight(s.Bold))
+				ui.Text("充电管理控制台").Style(small)
+			})
+		})
+		ui.Text("导航").Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(4, 4, 8, 4)))
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				for i, label := range tabLabels {
+					idx := i
+					lab := label
+					iconKey := navIconKeys[i]
+					ui.Dynamic(func() {
+						active := a.tab.Get() == idx
+						b := ui.Button("")
+						b.Label(lab).Style(sidebarItemStyle(active)).OnClick(func() { a.selectTab(idx) })
+						b.Children(func() {
+							ui.Icon(svgFor(iconKey)).Style(s.Width(17), s.Height(17))
+							ui.Text(lab).Style(sidebarLabelStyle(active))
+							ui.Spacer()
+							if active {
+								ui.Box().Style(s.Width(5), s.Height(5), s.Radius(3), s.Background(s.Palette.Accent))
+							}
+						})
+					})
+				}
+			})
+		})
+		ui.Divider()
+		gb := ui.Button("")
+		gb.Label("新手引导").Style(sidebarItemStyle(false)).OnClick(func() { a.drawerOpen.Set(false); a.openGuide() })
+		gb.Children(func() {
+			ui.Icon(svgFor("compass")).Style(s.Width(16), s.Height(16))
+			ui.Text("新手引导").Style(sidebarLabelStyle(false))
+		})
+		ui.Text("v2.0").Style(small)
+	})
+}
+
+// desktopShell: a Lobe-style left rail (sidebar) replaces the old top tab row.
+func (a *app) desktopShell() {
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
+		a.sidebarRail()
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0), s.Gap(0)).Children(func() {
+			// 顶部细工具栏：左侧实时电量小胶囊，右侧脱敏/自动刷新/刷新，不再重复大标题
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Padding(10, 20), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(4, 10), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+					ui.Text(func() string {
+						return chargeStatusTitle(a.snap.Get().XChargeStat)
+					}).Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted)))
+				})
+				ui.Spacer()
+				ui.Switch(a.privacyOn, "脱敏防截图")
+				ui.Text("自适应轮询").Style(small)
+				ui.Button("刷新").OnClick(a.manualRefreshOnline)
+			})
+			ui.TabPanels(a.tab, a.dashboardView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView).Style(s.Padding(20, 20, 18, 28))
+		})
+	})
+}
+
+// notifyVoltageChange shows a system notification when a refresh changes the voltage.
+func notifyVoltageChange(name string, before, after float64) {
+	if !mygo.NotificationsSupported() || before == after {
+		return
+	}
+	_ = mygo.NewNotification(mygo.NotificationOptions{
+		Title: "evwatch 电巡",
+		Body:  fmt.Sprintf("%s电压变化：%.2f → %.2f V", name, before, after),
+	}).Show()
+}
+
+// refreshAllOnline refreshes both sources: the zero=empty first-run screen uses it.
+func (a *app) refreshAllOnline() {
+	a.refreshXiaohaOnline()
+	a.refreshTailgOnline()
+	a.queryDashPileOrders()
+}
+
+// refreshXiaohaOnline calls the HelloBike (小哈智电) battery.status and
+// battery.detail APIs from Go (AES-CBC + HMAC-SHA1 ported from hb_crypto.py).
+func (a *app) refreshXiaohaOnline() {
+	if a.xBusy.Get() {
+		return
+	}
+	root := a.root.Get()
+	no := a.snap.Get().XBatteryNo
+	if b, ok := a.selectedDashBattery(); ok && b.Source == "xiaoha" && b.BatteryNo != "" {
+		no = b.BatteryNo
+	}
+	before := a.snap.Get().XVolt
+	prevStat := a.snap.Peek().XChargeStat
+	prevOK := a.snap.Peek().OK
+	a.xBusy.Set(true)
+	a.xNote.Set("正在请求小哈电池接口…")
+	c := ui.Current()
+	go func() {
+		if no == "" {
+			if bs, e := fetchXiaohaBatteryList(context.Background(), root); e == nil && len(bs) > 0 {
+				no = bs[0]
+			}
+		}
+		v, err := fetchXiaohaLive(context.Background(), root, no)
+		c.Post(func() {
+			a.xBusy.Set(false)
+			if err != nil {
+				a.xFailCount.Set(a.xFailCount.Peek() + 1)
+				a.xNote.Set("在线刷新失败: " + err.Error())
+				a.logf("错误", "小哈在线刷新失败: "+err.Error())
+				return
+			}
+			a.xFailCount.Set(0)
+			sn := a.snap.Get()
+			if sn.XBatteryNo == "" {
+				sn.XBatteryNo = no
+			}
+			sn.XVolt = v.Volt
+			sn.XCurrent = v.Current
+			sn.XSOC = v.SOC
+			sn.XChargeStat = v.ChargeStat
+			sn.OK = sn.XVolt > 0 || sn.XSOC > 0
+			if v.Remain != "" {
+				sn.XRemain = v.Remain
+			}
+			if v.Endurance != "" {
+				sn.XEndurance = v.Endurance
+			}
+			if v.Report != "" {
+				sn.XReport = v.Report
+			}
+			recalc(&sn)
+			a.snap.Set(sn)
+			if msg := chargeTransitionAlert(prevStat, sn.XChargeStat, sn.XSOC, sn.XCurrent, prevOK); msg != "" {
+				a.logf("提醒", msg)
+				a.pushAlert(msg)
+			}
+			saveSnapshotDB(sn)
+			a.hist.Set(loadHistory(root, 24*time.Hour, 500))
+			a.cells.Set(v.Cells)
+			a.xDetail.Set(xiaohaDetailLine(v))
+			a.xNote.Set(fmt.Sprintf("在线刷新成功: %.2f V", v.Volt))
+			a.logf("遥测状态", fmt.Sprintf("小哈 %s SOC %.0f%% %.2fV %.1fA %d串", sn.XBatteryNo, sn.XSOC, sn.XVolt, sn.XCurrent, len(v.Cells)))
+			for _, msg := range a.evaluateAlerts(sn) {
+				a.logf("提醒", msg)
+				a.pushAlert(msg)
+			}
+			if a.notifyOn.Get() {
+				notifyVoltageChange("小哈", before, v.Volt)
+			}
+		})
+	}()
+}
+
+// refreshTailgOnline asks the Tailg batteryInfo endpoint for the live voltage,
+// off the main thread, and posts the result back with Context.Post.
+func (a *app) refreshTailgOnline() {
+	if a.busy.Get() {
+		return
+	}
+	root := a.root.Get()
+	before := a.snap.Get().TVolt
+	a.busy.Set(true)
+	a.liveNote.Set("正在请求台铃电池接口…")
+	c := ui.Current()
+	go func() {
+		auth, err := tailgAuthorization(root)
+		var v float64
+		if err == nil {
+			v, err = fetchTailgVoltage(context.Background(), tailgBatteryURL, auth)
+		}
+		c.Post(func() {
+			a.busy.Set(false)
+			if err != nil {
+				if isTailgOfflineErr(err) {
+					a.liveNote.Set("台铃暂未上报电压（电池离线/休眠，登录正常）")
+					a.logf("离线", "台铃在线查询："+err.Error())
+				} else {
+					a.liveNote.Set("在线刷新失败: " + err.Error())
+					a.logf("错误", "台铃在线刷新失败: "+err.Error())
+				}
+				return
+			}
+			sn := a.snap.Get()
+			sn.TVolt = v
+			sn.TTime = time.Now().Format("2006-01-02 15:04:05")
+			recalc(&sn)
+			sn.OK = sn.XVolt > 0 || sn.XSOC > 0
+			a.snap.Set(sn)
+			saveSnapshotDB(sn)
+			a.liveNote.Set(fmt.Sprintf("在线刷新成功: %.1f V", v))
+			a.stepTailgAfterFetch(v)
+			a.logf("遥测状态", fmt.Sprintf("台铃 %.2fV %s", v, a.tgDash.Peek().R.Label()))
+			if a.notifyOn.Get() {
+				notifyVoltageChange("台铃", before, v)
+			}
+		})
+	}()
+}
+
+func (a *app) settingsView() {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Gap(14), s.MaxWidth(680)).Children(func() {
+			ui.Text("设置").Style(cardTitle)
+
+			ui.Column().Style(cardStyle).Children(func() {
+				ui.Text("数据源登录状态").Style(s.FontWeight(s.Bold))
+				ui.Text("凭证管理在「登录中心」，这里只看是否已配置。").Style(small)
+				for _, item := range [][3]string{
+					{"xiaoha", "token", "小哈智电"}, {"tailg", "authorization", "台铃 TAILG"},
+					{"tower", "authorization", "中国铁塔"}, {"pile", "token", "麦希充"}, {"huiming", "token", "荟铭"},
+				} {
+					it := item
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(it[2]).Style(s.FontSize(14))
+						ui.Spacer()
+						ui.Text(func() string {
+							_ = loginCenter.note.Get()
+							_ = a.srcVersion.Get()
+							if loadSourcesConfig().Str(it[0], it[1]) != "" {
+								return "已配置"
+							}
+							return "未配置"
+						}).Style(muted)
+					})
+				}
+				ui.Text(func() string { return "配置文件：" + config.DefaultPath() }).Style(small)
+			})
+
+			ui.Column().Style(cardStyle).Children(func() {
+				ui.Text("偏好设置").Style(s.FontWeight(s.Bold))
+				ui.Switch(a.privacyOn, "脱敏防截图（隐藏电池编号/手机号/token）")
+				ui.Text("自适应轮询（常开，无需开关）").Style(s.FontWeight(s.Bold))
+				ui.Text(a.pollNote).Style(s.FontSize(13))
+				ui.Text("下面两个数字分别控制：平时没充电多久查一次、充电时多久查一次").Style(small)
+				ui.Row().Style(s.Gap(10)).Children(func() {
+					ui.Column().Style(s.Gap(4), s.Width(170)).Children(func() {
+						ui.Text("平时未充电（秒）").Style(fieldLabel)
+						ui.TextInput(a.pollIdleDraft).Label("静默轮询间隔秒数").Placeholder("60").Style(s.Width(s.Fill))
+					})
+					ui.Column().Style(s.Gap(4), s.Width(185)).Children(func() {
+						ui.Text("充电时（秒，0=自动）").Style(fieldLabel)
+						ui.TextInput(a.pollActiveDraft).Label("充电活跃间隔秒数，填0自动").Placeholder("0=自动30秒").Style(s.Width(s.Fill))
+					})
+				})
+				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Button("保存轮询设置").OnClick(a.savePollSettings)
+					ui.Text(a.pollSaveMsg).Style(small)
+				})
+				ui.Text("参考实测：BMS 静置时约 22 分钟才主动上报一次，太快只会拿云端缓存；桩侧订单空闲 120s / 充电 60s 查询，连续失败退避 15 分钟。").Style(small)
+				if runtime.GOOS == "darwin" {
+					ui.Divider()
+					ui.Text("后台自启与服务模式").Style(s.FontWeight(s.Bold))
+					ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+						ui.Button(func() string {
+							_ = a.note.Get()
+							if autostart.GUIInstalled() {
+								return "登录后自启（打开界面）：已开启（点击关闭）"
+							}
+							return "登录后自启（打开界面）：未开启（点击开启）"
+						}).OnClick(a.toggleAutostart)
+						ui.Text(a.note).Style(small)
+					})
+					ui.Text("登录后自启 = 在你输入密码进入桌面后才弹出窗口；GUI 有单实例锁，不会开出第二个窗口。").Style(small)
+					ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+						ui.Button(func() string {
+							_ = a.svcNote.Get()
+							if autostart.ServiceInstalled() {
+								return "服务模式（登录前运行）：已开启（点击关闭）"
+							}
+							return "服务模式（登录前运行）：未开启（点击开启）"
+						}).OnClick(func() { a.toggleSystemService(ui.Current()) })
+					})
+					ui.Text(a.svcNote).Style(small)
+					ui.Text(a.svcMsg).Style(small)
+					ui.Text("服务模式 = 装系统级 LaunchDaemon 跑无界面 evwatch daemon，开机后在登录界面阶段就后台监测与推送（需一次系统管理员授权）。界面程序本身无法在登录前显示窗口，所以服务用无界面监听。").Style(small)
+				}
+				ui.Text(func() string {
+					c := loadSourcesConfig()
+					return fmt.Sprintf("后台监控参数：每 %ds 检查 · 低电提醒 %d%% · 里程碑 %v", c.Watch.IntervalSec, c.Watch.LowPercent, c.Watch.Milestones)
+				}).Style(small)
+			})
+
+			a.relaySettingsPanel()
+		})
+	})
+}
+
+func (a *app) savePollSettings() {
+	idle, err1 := strconv.Atoi(strings.TrimSpace(a.pollIdleDraft.Peek()))
+	if err1 != nil || idle < 15 {
+		a.pollSaveMsg.Set("静默间隔需 ≥15 秒（建议 60~180 秒）")
+		return
+	}
+	active, err2 := strconv.Atoi(strings.TrimSpace(a.pollActiveDraft.Peek()))
+	if err2 != nil || active < 0 {
+		a.pollSaveMsg.Set("活跃间隔填数字秒数（0 表示自动取静默/3，最低 30 秒）")
+		return
+	}
+	c := loadSourcesConfig()
+	c.Watch.IntervalSec = idle
+	c.Watch.IntervalActiveSec = active
+	if err := c.Save(effectiveConfigPath()); err != nil {
+		a.pollSaveMsg.Set("保存失败: " + err.Error())
+		return
+	}
+	pol := core.PollPolicyFromConfig(c.Watch)
+	a.pollNote.Set(pol.ModeText("idle", pol.IdleSec))
+	a.pollSaveMsg.Set(fmt.Sprintf("已保存：静默 %ds / 活跃 %ds（下一轮自动生效）", pol.IdleSec, pol.ActiveSec))
+}
+
+func (a *app) toggleAutostart() {
+	// 每次切换都顺手清理旧的错误 com.evwatch.agent（它曾把 GUI 二进制拼上 daemon 参数启动两个界面）
+	_ = autostart.Uninstall()
+	if autostart.GUIInstalled() {
+		if err := autostart.UninstallGUI(); err != nil {
+			a.note.Set("关闭自启失败: " + err.Error())
+			return
+		}
+		a.note.Set("已关闭登录后界面自启")
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		a.note.Set("找不到程序路径: " + err.Error())
+		return
+	}
+	if _, err := autostart.InstallGUI(exe); err != nil {
+		a.note.Set("开启自启失败: " + err.Error())
+		return
+	}
+	a.note.Set("已开启登录后界面自启（重开界面即生效）")
+}
+func (a *app) reload() {
+	root := strings.TrimSpace(a.root.Get())
+	a.snap.Set(loadSnapshot(root))
+	a.hist.Set(loadHistory(root, 24*time.Hour, 500))
+	a.note.Set("已重新读取 " + time.Now().Format("15:04:05"))
+}
+
+func (a *app) applyRoot() {
+	r := strings.TrimSpace(a.draft.Get())
+	if r == "" {
+		a.note.Set("数据目录不能为空")
+		return
+	}
+	if err := saveRoot(r); err != nil {
+		a.note.Set("保存设置失败：" + err.Error())
+	} else {
+		a.note.Set("已保存数据目录")
+	}
+	a.root.Set(r)
+	a.snap.Set(loadSnapshot(r))
+	a.hist.Set(loadHistory(r, 24*time.Hour, 500))
+}
+
+// --- settings: a tiny JSON file under the user config dir ---
+
+func settingsPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "evwatch-gui", "settings.json")
+}
+
+func loadSavedRoot() string {
+	p := settingsPath()
+	if p == "" {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	// keep it dependency-free: {"root":"..."}
+	s := string(b)
+	const key = `"root"`
+	i := strings.Index(s, key)
+	if i < 0 {
+		return ""
+	}
+	rest := s[i+len(key):]
+	if j := strings.Index(rest, ":"); j >= 0 {
+		rest = rest[j+1:]
+	}
+	return strings.Trim(strings.TrimSpace(rest), `"{} `)
+}
+
+func saveRoot(root string) error {
+	p := settingsPath()
+	if p == "" {
+		return fmt.Errorf("找不到用户配置目录")
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(fmt.Sprintf("{\"root\":%q}\n", root)), 0o644)
+}
+
+// autoLoop ticks every 30s. The toggle switch is a signal; window.Update is
+// the safe way for a goroutine to read it and change UI state.
+// autoLoop 自动刷新常开（无开关）：每 15 秒刷新电池 BMS 与绑定平台订单，并监听充电状态变化推送。
+func (a *app) hasActivePileOrder() bool {
+	for _, r := range a.pileMultiResults.Peek() {
+		if r.Active {
+			return true
+		}
+	}
+	return false
+}
+
+// autoLoop 自适应轮询（常开，无开关，还原旧 battery_watch.py 策略）：
+//
+//	静默（未充电且 |电流|≤0.05A）低频拉电池，充电/有电流切活跃档；
+//	桩侧订单独立按 60s(活跃)/120s(空闲) 节流，不跟着电池每次空刷；
+//	连续失败 ≥3 次退避 15 分钟。
+func (a *app) autoLoop() {
+	lastPile := time.Time{}
+	lastMode := ""
+	timer := time.NewTimer(5 * time.Second) // 启动 5 秒后拉第一轮
+	defer timer.Stop()
+	for {
+		<-timer.C
+		pol := core.PollPolicyFromConfig(loadSourcesConfig().Watch)
+		st := a.snap.Peek()
+		fails := a.xFailCount.Peek()
+		nextSec, mode := pol.NextDelay(st.XChargeStat, st.XCurrent, fails)
+
+		w := a.win
+		if w != nil {
+			w.Update(func() {
+				if lastMode != mode {
+					lastMode = mode
+					msg := pol.ModeText(mode, nextSec)
+					a.pollNote.Set(msg)
+					a.logf("信息", "轮询切换："+msg)
+				} else {
+					a.pollNote.Set(pol.ModeText(mode, nextSec))
+				}
+				if mode != "backoff" && !a.xBusy.Peek() {
+					a.refreshXiaohaOnline()
+				}
+				// 从共享状态文件同步后台守护进程最新的策略读数到界面
+				a.refreshTgStrategyState()
+				if mode != "backoff" && !a.busy.Peek() {
+					cNow := loadSourcesConfig()
+					sc := core.TgStrategyFromConfig(cNow)
+					_, _, lastTS, hasPts := core.LastTailgStrategyState(a.tgConfigDir(), sc)
+					if cNow.Str("tailg", "authorization") != "" && (!hasPts || float64(time.Now().Unix())-lastTS >= float64(sc.IntervalSec)) {
+						a.refreshTailgOnline()
+					}
+				}
+				pileActive := pol.IsBatteryActive(st.XChargeStat, st.XCurrent) || a.hasActivePileOrder()
+				if !a.pileQueryBusy.Peek() && time.Since(lastPile) >= time.Duration(pol.PileInterval(pileActive))*time.Second {
+					a.queryDashPileOrders()
+					lastPile = time.Now()
+				}
+			})
+		}
+		timer.Reset(time.Duration(nextSec) * time.Second)
+	}
+}
+
+func newMainWindow(a *app) *mygo.Window {
+	return mygo.NewWindow(mygo.WindowOptions{
+		Title:     "evwatch 电巡",
+		Width:     980,
+		Height:    720,
+		MinWidth:  760,
+		MinHeight: 560,
+		StateKey:  "main",
+		Content:   ui.View(a.view),
+	})
+}
+
+func (a *app) showWindow() {
+	if a.win == nil || a.win.IsDestroyed() {
+		a.win = newMainWindow(a)
+	}
+	a.win.Show()
+}
+
+func main() {
+	unlock, ok := acquireGUILock()
+	if !ok {
+		// 已有另一个 evwatch 图形界面在运行，直接退出避免双开窗口
+		return
+	}
+	defer unlock()
+	a := newApp()
+	app := mygo.App
+	app.WhenReady(func() {
+		a.win = newMainWindow(a)
+		a.startPlatformRelay()
+		go a.autoLoop()
+
+		// 托盘：关窗不退出，可以从菜单栏显示窗口 / 立即刷新 / 退出。
+		if _, err := mygo.NewTray(mygo.TrayOptions{
+			Icon:           trayIconData,
+			IconIsTemplate: true,
+			ToolTip:        "evwatch 电巡",
+			Menu: mygo.NewMenu([]*mygo.MenuItem{
+				{Label: "显示 evwatch 窗口", Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow() }},
+				{Label: "立即在线刷新", Click: func(*mygo.MenuItem, *mygo.Window) {
+					if a.win != nil {
+						a.win.Update(func() { a.refreshXiaohaOnline(); a.refreshTailgOnline() })
+					}
+				}},
+				mygo.Separator(),
+				{Role: mygo.RoleQuit},
+			}),
+		}); err != nil {
+			log.Println("tray:", err)
+		}
+	})
+	app.OnWindowAllClosed(func() {})
+	if err := app.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// manualRefreshOnline 顶栏「刷新」：立即清零退避计数并真正联网拉取电量与桩侧订单。
+func (a *app) manualRefreshOnline() {
+	a.xFailCount.Set(0)
+	a.pileMultiNote.Set("手动刷新中…")
+	a.refreshAllOnline()
+}
