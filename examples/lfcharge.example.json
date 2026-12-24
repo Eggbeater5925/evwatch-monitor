@@ -1,0 +1,16 @@
+{
+  "_说明": "雷风充电（lfcharge.com，小程序「户外充电」）。不需要 token：所有接口只认 userId（抓包里 token 字段全是空字符串），配一次永久有效。",
+  "user_id": 0,
+  "open_id": "<抓包 QueryOrderChargeService 请求体里的 openId>",
+  "device_qr_no": "<桩二维码编号，QuerySateService 请求里的 deviceQrNo>",
+  "gateway_mac": "<桩的 gatewayMac，订单里有>",
+  "device_no": "<桩的 deviceNo，通常和 gatewayMac 相同>",
+  "device_number": "01",
+  "plug_number": "00",
+  "plug_switch": "00",
+  "_user_id_说明": "抓包任一请求 data 里的 userId（QueryUserInfoByIdService / userOrderIngCheck 都能看到）。",
+  "_open_id_说明": "抓包 QueryOrderChargeService 请求体里的 openId，订单列表/用户信息用。",
+  "_device_qr_no_说明": "充电桩二维码编号（QuerySateService 请求里的 deviceQrNo），用来查站点费率。",
+  "_stop_说明": "gateway_mac / device_no / device_number 优先从订单里取，这里只是兜底；plug_number 是插孔（00 左 / 01 右，实测抓包是 00），只有 stop 自动结束用得到。",
+  "_dingtalk_说明": "不填也行：会从 config/session.json 借 dingtalk_webhook / dingtalk_secret"
+}

@@ -4,12 +4,13 @@
 
 > 用 Python 轮询哈啰「小哈智电」换电电池的电量/充电状态，变化时推送到钉钉。
 > 附带完整协议分析：加密方式、签名算法、接口字段、充电状态机。
-> 另附五个独立工具：**铁塔充电桩「电池停了就掐掉桩」**（见下文）、
+> 另附六个独立工具：**铁塔充电桩「电池停了就掐掉桩」**（见下文）、
 > **麦希充充电桩功率监控**（`pile_watch.py`）—— 盯「这一单到底有没有在充」，
 > 计费了但功率为 0 会立刻告警；**荟铭充电桩监听 + 充满自动停**（`huiming_watch.py`）；
 > **充电啦充电桩监听 + 实时数据**（`chargeland_watch.py`，首 60 分钟免服务费、额定 1200W）；
+> **雷风充电桩监听 + 自动结束**（`lfcharge_watch.py`，不要 token、只认 userId，电费 0.8 元/度 + 功率档服务费）；
 > 以及 **台铃（TAILG）整车电压判充**（`tailg_watch.py`，接口只给电压，靠曲线自标定）。
-> 详见 [麦希充-接口分析.md](麦希充-接口分析.md)、[荟铭-接口分析.md](荟铭-接口分析.md) 与 [充电啦-接口分析.md](充电啦-接口分析.md)。
+> 详见 [麦希充-接口分析.md](麦希充-接口分析.md)、[荟铭-接口分析.md](荟铭-接口分析.md)、[充电啦-接口分析.md](充电啦-接口分析.md) 与 [雷风-接口分析.md](雷风-接口分析.md)。
 
 **⚠️ 请先读免责声明，再往下看。**
 
@@ -371,6 +372,33 @@ python3 evwatch/chargeland_watch.py watch --interval 300 --interval-active 60
 - **没有验证码**的登录接口，且实测**服务端不验 JWT 签名**（详见分析文档）
 
 接口细节、计费验证与安全问题见 **[充电啦-接口分析.md](充电啦-接口分析.md)**。
+
+## 雷风充电桩：监听 + 实时数据 + 自动结束（可选）
+
+第四家充电平台（`user.lfcharge.com`，微信小程序「户外充电」）。**最省心的一家：不需要 token**，
+所有接口只认 `userId`（抓包 137 个请求的 token 字段全是空字符串），配一次永久有效。
+
+```bash
+cp examples/lfcharge.example.json config/lfcharge.json   # 填 user_id / open_id / device_qr_no
+python3 evwatch/lfcharge_watch.py ping          # 验 userId + 余额 + 在不在充 + 站点费率
+python3 evwatch/lfcharge_watch.py status        # 在充带实时数据；不在看最近一单
+python3 evwatch/lfcharge_watch.py fee           # 费用拆分 + 模型反算
+python3 evwatch/lfcharge_watch.py sim           # 离线看消息文案
+python3 evwatch/lfcharge_watch.py stop          # 试运行；加 --confirm 才真的停
+python3 evwatch/lfcharge_watch.py watch --interval 300 --interval-active 60
+```
+
+- **计费**：电费 **0.8 元/度** + 服务费按功率档（**0.2 / 0.45 / 0.65 / 0.8 / 1.6 / 2.3 元/小时**，
+  0-40 / 41-200 / 201-400 / 401-600 / 601-1000 / 1001-1500W），**没有免费时长**
+- **按秒计费**：服务费 = 档位小时价 × 实际秒数 / 3600，合计**四舍五入到 0.1 元**
+  （6 笔实测订单全部吻合到 0.01 元）
+- **预付 + 多退少补**：`payMoney` 是预付，`actualMoney` 才是实扣
+- **自动停**：`--soc-cap 100`（读 `data/battery.csv`）/ `--max-minutes` / `--max-cost`；
+  `--no-auto-stop` 退回纯监听；停止走 `StopReChargeService`（`taskNo` = 订单号 P 开头）
+- **开始充电不接入**：`RechargeService_new` 的 data 是 AES 密文，在小程序里点一下就行
+- ⚠️ 平台侧安全缺陷：**userId 即凭证**（token 传空也能停充），详见分析文档
+
+接口细节、计费验证与安全问题见 **[雷风-接口分析.md](雷风-接口分析.md)**。
 
 ## 技术要点
 

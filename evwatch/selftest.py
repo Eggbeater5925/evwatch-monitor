@@ -655,6 +655,117 @@ def part_f() -> bool:
     return ok
 
 
+def part_g() -> bool:
+    """G. 雷风（lfcharge）离线校验：计费模型 / 档位 / 状态 / 停充门槛"""
+    import argparse
+    import tempfile
+    import time as _time
+
+    from evwatch import lfcharge as lf
+    from evwatch import lfcharge_watch as lw
+
+    ok = True
+
+    # 1) 站点规则解析（抓包 QuerySateService 的 chargingRulesVO）
+    site = {'chargingRulesVO': {
+        'chargingRulesId': 4143, 'settlingVolume': 10, 'chargingRulesName': '电费+服务费0.5元',
+        'chargingComponentList': [
+            {'chargeStrategy': '10', 'start': '00:00', 'ending': '23:59', 'price': 80.0},
+            {'chargeStrategy': '9', 'start': '0', 'ending': '40', 'price': 20.0},
+            {'chargeStrategy': '9', 'start': '41', 'ending': '200', 'price': 45.0},
+            {'chargeStrategy': '9', 'start': '201', 'ending': '400', 'price': 65.0},
+            {'chargeStrategy': '9', 'start': '401', 'ending': '600', 'price': 80.0},
+            {'chargeStrategy': '9', 'start': '601', 'ending': '1000', 'price': 160.0},
+            {'chargeStrategy': '9', 'start': '1001', 'ending': '1500', 'price': 230.0}]}}
+    rules = lf.parse_rules(site)
+    if rules['electricity'] != 0.8 or len(rules['rates']) != 6 or rules['settling'] != 0.1:
+        print(f'  ✗ parse_rules 异常：{rules}')
+        ok = False
+    else:
+        print('  站点规则解析（电费 0.8 + 6 档 + 0.1 结算）：OK')
+
+    # 2) 功率落档（边界含在内）
+    got = [lf.hourly_rate_for(p, rules['rates'])[0] for p in (20, 150, 300, 500, 756, 1200)]
+    if got != [0.2, 0.45, 0.65, 0.8, 1.6, 2.3]:
+        print(f'  ✗ 功率档位：{got}')
+        ok = False
+    else:
+        print('  功率档位（6 档）：OK')
+
+    # 3) 6 笔实测订单计费：电费 0.8 元/度 + 服务费按秒 × 档位小时价，合计四舍五入到 0.1 元
+    orders = [
+        ('125780226', 1795966920000, 1795974298000, 1537, 7560, 450),
+        ('125779253', 1795965688000, 1795966497000, 196, 8830, 50),
+        ('123967749', 1794319609000, 1794327214000, 1717, 8240, 480),
+        ('123965938', 1794318667000, 1794318937000, 52, 6690, 20),
+        ('128059319', 1798093527000, 1798093570000, 0, 0, 0),
+        ('123966706', 1794319039000, 1794319048000, 1, 9470, 0),
+    ]
+    bad = []
+    for oid, st, en, kr, cp, actual in orders:
+        o = {'orderStatus': '2', 'startTime': st, 'endTime': en, 'kwh': str(kr),
+             'chargingPower': str(cp), 'plugPower': '[]'}
+        gotc = round(lf.estimate_fee(o, rules)['total'] * 100)
+        if gotc != actual:
+            bad.append((oid, gotc, actual))
+    if bad:
+        print(f'  ✗ 计费核对失败：{bad}')
+        ok = False
+    else:
+        print('  计费核对（6 笔实测，误差 0 分）：OK')
+
+    # 4) 字段单位换算：plugPower(W) / plugVoltage(0.1V) / plugCurrent(mA) / kwh(千分度) / 金额(分)
+    o = {'plugPower': '["0.0","746.9","756.8"]', 'plugVoltage': '["2325","2335"]',
+         'plugCurrent': '["2","5249","5048"]', 'kwh': '1537',
+         'serviceFee': 328, 'chargeCost': 122, 'actualMoney': 450, 'theChargingTime': 123,
+         'orderStatus': '2', 'endCode': '03', 'endSource': '01',
+         'orderSerialNumber': 'P1795966917991388037'}
+    vals = (lf.power_w(o), lf.voltage_v(o), lf.current_a(o), lf.kwh(o),
+            lf.money(o['serviceFee']), lf.minutes(o), lf.order_no(o))
+    if vals != (756.8, 233.5, 5.048, 1.537, 3.28, 123, 'P1795966917991388037'):
+        print(f'  ✗ 字段解析异常：{vals}')
+        ok = False
+    else:
+        print('  字段单位换算（W / 0.1V / mA / 千分度 / 分）：OK')
+
+    # 5) 状态判定 + 结束原因
+    if not (lf.order_active({'orderStatus': '1'}) and not lf.order_active({'orderStatus': '2'})
+            and not lf.order_active({}) and lf.end_text(o) == '充电器充满或设备停止'
+            and lf.end_text({'endCode': '0E'}) == '远程/手动停止'):
+        print('  ✗ 状态/结束原因判定异常')
+        ok = False
+    else:
+        print('  订单状态与结束原因：OK')
+
+    # 6) 自动停门槛：SOC / 分钟 / 费用（费用看 estCost）
+    with tempfile.NamedTemporaryFile('w', suffix='.csv', delete=False) as fh:
+        fh.write('ts,batteryNo,soc,chargeStatus,current,volt,remainCapacity,endurance,reportTime\n')
+        fh.write(f'{int(_time.time()) - 5},B,100,1,13.0,67.0,43.0Ah,90km,0\n')
+        bpath = fh.name
+    try:
+        a = argparse.Namespace(no_auto_stop=False, soc_cap=100, battery_csv=bpath,
+                               battery_max_age=300, max_minutes=0, max_cost=0)
+        r1 = lw.stop_reason({'power': 750, 'estCost': 1.0}, 10, a)
+        a.soc_cap = 0
+        a.max_minutes = 30
+        r2 = lw.stop_reason({'power': 750, 'estCost': 1.0}, 31, a)
+        a.max_minutes = 0
+        a.max_cost = 2.0
+        r3 = lw.stop_reason({'power': 750, 'estCost': 2.1}, 10, a)
+        a.no_auto_stop = True
+        r4 = lw.stop_reason({'power': 750, 'estCost': 9}, 99, a)
+        if not (r1 and r2 and r3 and r4 is None):
+            print(f'  ✗ stop_reason 门槛异常：{r1} / {r2} / {r3} / {r4}')
+            ok = False
+        else:
+            print('  自动停门槛（SOC/分钟/费用）：OK')
+    finally:
+        os.remove(bpath)
+
+    print(f'  雷风：{"OK" if ok else "FAIL"}')
+    return ok
+
+
 def main() -> int:
     print('A. 离线向量测试')
     ok_a = part_a()
@@ -668,7 +779,9 @@ def main() -> int:
     ok_e = part_e()
     print('F. 充电啦（chargeland）')
     ok_f = part_f()
-    good = ok_a and ok_b and ok_c and ok_d and ok_e and ok_f
+    print('G. 雷风（lfcharge）')
+    ok_g = part_g()
+    good = ok_a and ok_b and ok_c and ok_d and ok_e and ok_f and ok_g
     print('结果:', 'PASS' if good else 'FAIL')
     return 0 if good else 1
 
