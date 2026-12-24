@@ -233,6 +233,8 @@ class LfState:
         self.started_at: int | None = None
         self.noload_alerted = False
         self.over_power_alerted = False
+        self.soc_warned = False
+        self.stop_fail = 0
         self.last_end_no: str | None = None
         self.state_path = state_path
         self._load()
@@ -248,6 +250,8 @@ class LfState:
             self.started_at = d.get('started_at')
             self.noload_alerted = bool(d.get('noload_alerted'))
             self.over_power_alerted = bool(d.get('over_power_alerted'))
+            self.soc_warned = bool(d.get('soc_warned'))
+            self.stop_fail = int(d.get('stop_fail') or 0)
             self.last_end_no = d.get('last_end_no')
         except Exception:
             pass
@@ -260,6 +264,8 @@ class LfState:
                        'order_id': self.order_id, 'started_at': self.started_at,
                        'noload_alerted': self.noload_alerted,
                        'over_power_alerted': self.over_power_alerted,
+                       'soc_warned': self.soc_warned,
+                       'stop_fail': self.stop_fail,
                        'last_end_no': self.last_end_no},
                       open(self.state_path, 'w', encoding='utf-8'), ensure_ascii=False)
         except Exception:
@@ -268,16 +274,26 @@ class LfState:
     def reset_round(self, no: str | None, oid: str | None, ts: int):
         self.order_no, self.order_id = no, oid
         self.started_at = ts
-        self.noload_alerted = self.over_power_alerted = False
+        self.noload_alerted = self.over_power_alerted = self.soc_warned = False
+        self.stop_fail = 0
 
 
-def stop_reason(s: dict, el: int | None, args, st: LfState | None = None) -> str | None:
-    """要不要自动停。返回原因；None = 继续充"""
+_UNSET = object()
+
+
+def stop_reason(s: dict, el: int | None, args, st: LfState | None = None,
+                bat=_UNSET) -> str | None:
+    """要不要自动停。返回原因；None = 继续充
+
+    bat：外部已经读过电池日志就传进来（None = 读不到/过期），避免重复读盘；
+    不传则自己读（selftest / 老调用方式）。
+    """
     if getattr(args, 'no_auto_stop', False):
         return None
     soc_cap = getattr(args, 'soc_cap', 0) or 0
     if soc_cap > 0:
-        bat = read_battery(getattr(args, 'battery_csv', ''), getattr(args, 'battery_max_age', 300))
+        if bat is _UNSET:
+            bat = read_battery(getattr(args, 'battery_csv', ''), getattr(args, 'battery_max_age', 300))
         if bat and bat['soc'] >= soc_cap:
             return (f"电池 SOC {bat['soc']}% ≥ {soc_cap:g}%"
                     f"（{bat['current']:.1f}A；桩端 {(s.get('power') or 0):.0f}W）")
@@ -623,8 +639,24 @@ def cmd_watch(args, cfg: dict) -> int:
                         snap.get('power'), snap.get('voltage'), snap.get('current'),
                         snap.get('quantity'), snap.get('estCost'), snap.get('actualMoney')])
 
-            # 功率 0 太久（真没充上 / 桩没上电）
-            if (snap.get('power') is not None and (snap.get('power') or 0) <= 0
+            # 先算要不要自动停（SOC 读不到要响，不能静默）
+            bat = _UNSET
+            if auto_stop and args.soc_cap > 0:
+                bat = read_battery(args.battery_csv, args.battery_max_age)
+                if bat is None:
+                    if not st.soc_warned and (now - (st.started_at or now)) >= args.noload_after:
+                        st.soc_warned = True
+                        msg = (f'{TAG}读不到最新电池 SOC（battery.csv 超过 {args.battery_max_age:g}s 没更新）——'
+                               f'SOC 自动停暂时失效，只剩 --max-minutes/--max-cost 兜底（订单 {ono}）')
+                        print('   ⚠️ ' + msg)
+                        push(cfg, msg, args)
+                elif st.soc_warned:
+                    st.soc_warned = False
+                    print('   · 电池 SOC 数据恢复')
+            reason = stop_reason(snap, el, args, st, bat=bat)
+
+            # 功率 0 太久（真没充上 / 桩没上电）；即将因满电自动停时不推，免得误报
+            if (not reason and snap.get('power') is not None and (snap.get('power') or 0) <= 0
                     and not st.noload_alerted and st.started_at
                     and now - st.started_at >= args.noload_after):
                 st.noload_alerted = True
@@ -649,12 +681,12 @@ def cmd_watch(args, cfg: dict) -> int:
                 print(f'{time.strftime("%H:%M:%S")}  · 心跳  充电中 {el} 分钟  '
                       f'{snap.get("power") or 0:.0f}W  {_money(snap.get("estCost") or 0)}')
 
-            reason = stop_reason(snap, el, args, st)
+            # 自动停：失败/没生效下一轮继续重试（单次失败不能等于永久放弃）
             if reason and ono not in stop_attempted:
-                stop_attempted.add(ono)
-                print(f'   → 自动结束：{reason}')
+                first_try = (st.stop_fail == 0)
+                print(f'   → 自动结束{"：" if first_try else f"（第 {st.stop_fail + 1} 次重试）："}{reason}')
                 try:
-                    lf.stop_charge(
+                    d = lf.stop_charge(
                         gateway_mac=snap.get('gatewayMac') or cfg.get('gateway_mac') or '',
                         device_no=snap.get('deviceNo') or cfg.get('device_no') or '',
                         device_number=str(snap.get('deviceNumber') or cfg.get('device_number') or '01'),
@@ -662,18 +694,34 @@ def cmd_watch(args, cfg: dict) -> int:
                         plug_switch=str(cfg.get('plug_switch') or '00'),
                         task_no=ono,
                     )
-                    push(cfg, f'{TAG}自动结束充电：{reason}。订单 {ono}，'
-                              f'已充 {el} 分钟，{fee_bits(snap)}', args)
-                    time.sleep(3)
-                    try:
-                        chk = lf.order_status(ono)
-                        ok = str(chk.get('orderStatus')) == '2'
-                        print('   复查：' + ('已结束' if ok else '尚未结束，下一轮再看'))
-                    except lf.LfError as e2:
-                        print(f'   复查失败：{e2}')
+                    if first_try:
+                        push(cfg, f'{TAG}自动结束充电：{reason}。订单 {ono}，'
+                                  f'已充 {el} 分钟，{fee_bits(snap)}', args)
+                    ok = str((d or {}).get('orderStatus')) == '2'
+                    if not ok:
+                        time.sleep(3)
+                        try:
+                            chk = lf.order_status(ono)
+                            ok = str(chk.get('orderStatus')) == '2'
+                        except lf.LfError as e2:
+                            print(f'   复查接口报错：{e2}（停止指令已发出，下一轮再看）')
+                    if ok:
+                        stop_attempted.add(ono)
+                        st.stop_fail = 0
+                        print('   复查：已结束')
+                    else:
+                        st.stop_fail += 1
+                        print(f'   复查：尚未结束（第 {st.stop_fail} 次），下一轮重试')
+                        if st.stop_fail in (1, 3) or st.stop_fail % 5 == 0:
+                            push(cfg, f'{TAG}自动结束未生效（第 {st.stop_fail} 次）：订单 {ono} '
+                                      f'仍在充，下一轮继续重试（想立即停可手动在小程序点结束）', args)
                 except lf.LfError as e:
-                    print(f'   停止失败：{e}')
-                    push(cfg, f'{TAG}自动结束失败：{e}（订单 {ono}）', args)
+                    st.stop_fail += 1
+                    print(f'   停止失败（第 {st.stop_fail} 次）：{e}，下一轮重试')
+                    if st.stop_fail in (1, 3) or st.stop_fail % 5 == 0:
+                        push(cfg, f'{TAG}自动结束失败（第 {st.stop_fail} 次）：{e}（订单 {ono}）'
+                                  f'，下一轮继续重试（想立即停可手动在小程序点结束）', args)
+                st.save()
 
             nap = args.interval_active
 
