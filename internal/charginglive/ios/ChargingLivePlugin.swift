@@ -8,6 +8,38 @@ import UserNotifications
 /// UNNotificationRequest when Live Activities are disabled.
 final class ChargingLivePlugin: NSObject, MyGoPlugin {
     private let notifID = "evwatch_charging_live"
+    private var activeObserver: NSObjectProtocol?
+    private var pendingLive: (title: String, body: String, shortText: String, percent: Int)?
+
+    override init() {
+        super.init()
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self, let pending = self.pendingLive else { return }
+            Task {
+                if await self.upsertLiveActivity(
+                    title: pending.title,
+                    body: pending.body,
+                    shortText: pending.shortText,
+                    percent: pending.percent
+                ) {
+                    self.pendingLive = nil
+                    let center = UNUserNotificationCenter.current()
+                    center.removeDeliveredNotifications(withIdentifiers: [self.notifID])
+                    center.removePendingNotificationRequests(withIdentifiers: [self.notifID])
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let obs = activeObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
 
     private func statusPayload(_ settings: UNNotificationSettings) -> [String: Any] {
         let st = settings.authorizationStatus
@@ -59,6 +91,7 @@ final class ChargingLivePlugin: NSObject, MyGoPlugin {
                     percent: percent
                 )
                 if liveOK {
+                    self.pendingLive = nil
                     // Remove fallback banner if Live Activity is active.
                     center.removeDeliveredNotifications(withIdentifiers: [self.notifID])
                     center.removePendingNotificationRequests(withIdentifiers: [self.notifID])
@@ -67,6 +100,9 @@ final class ChargingLivePlugin: NSObject, MyGoPlugin {
                     }
                     return
                 }
+                // iOS forbids Activity.request() from background; cache so it starts
+                // immediately the next time the user brings the app to foreground.
+                self.pendingLive = (title, body, shortText, percent)
                 // Fallback to silent Notification Center card when Live Activities are unavailable.
                 center.getNotificationSettings { settings in
                     let st = settings.authorizationStatus
@@ -89,6 +125,7 @@ final class ChargingLivePlugin: NSObject, MyGoPlugin {
                 }
             }
         case "clear":
+            self.pendingLive = nil
             Task {
                 for act in Activity<EvwatchChargingAttributes>.activities {
                     await act.end(nil, dismissalPolicy: .immediate)

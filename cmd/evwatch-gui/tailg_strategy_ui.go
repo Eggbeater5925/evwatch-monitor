@@ -137,6 +137,7 @@ func (a *app) stepTailgAfterFetch(v float64) {
 	if core.TgAutoStopFromConfig(loadSourcesConfig()).Enabled {
 		a.runTailgAutoStopBgAsync(r)
 	}
+	a.syncChargingLive(a.snap.Peek())
 }
 
 func tgStateColor(st string) s.Color {

@@ -20,10 +20,10 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.7 更新亮点**
-> - **登录中心输入框体验优化**：补齐全部登录输入框（充电啦 / 雷风 / 麦希充 / 荟铭 / 备注名）的占位提示文本与窄屏自动换行。
-> - **iOS 后台保活与退出提醒**：支持 **「混音静音音频」**（零状态栏/灵动岛图标占用）与 **「低功耗定位」**（隐藏灵动岛蓝标）双模式切换；后台被杀时 3 秒延时弹出普通本地通知提醒，不撞划屏手势。
-> - **多端自动轮询总开关 & 跨端迁移**：支持关闭副设备自动轮询，支持 `.zip` 备份包跨 Mac / 手机导入导出。
+> **v2.0.8 更新亮点**
+> - **iOS 灵动岛前台自动补建**：后台检测到开始充电但受 `ActivityKit` 限制无法后台新建灵动岛时，自动缓存最新状态并在切回前台瞬间立即拉起灵动岛；同步补齐台铃充电阶段的灵动岛 / Live Updates 联动。
+> - **登录中心 & iOS 后台保活**：补齐全部登录输入框占位提示；支持「混音静音音频」与「低功耗定位」双模式保活，支持 3 秒延时退出通知与多端自动轮询总开关。
+> - **跨端数据备份与迁移**：设置页支持导出/导入 `.zip` 备份包（`config.json` + `evwatch.db` + `tailg_strategy_points.json`），Mac 与手机端互通。
 
 ---
 
@@ -104,11 +104,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.7-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.7-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.7-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.7-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.7-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.8-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.8-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.8-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.8-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.8-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 
