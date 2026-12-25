@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.9",
+          "date": "2026-12-26",
+          "localizedDescription": "修复台铃电压长期显示旧缓存（改读 centralControl/carStatus 的 voltage，失败回退 batteryInfo）；修复 evwatch daemon 未接入铁塔自动停桩（小哈充满后桩侧不停）；骑行记录防动能回收误截断。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.9/evwatch-2.0.9-ios-arm64-unsigned.ipa",
+          "size": 8746811,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.8",
           "date": "2026-12-25",
           "localizedDescription": "修复 iOS 后台启动充电时灵动岛无法自动出现的问题（缓存待建状态并在回到前台时立即补建）；修复台铃策略轮询后未同步灵动岛进度的问题。",

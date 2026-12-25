@@ -56,7 +56,7 @@ func TestAboutPageCheckUpdateAndDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, want := range []string{"evwatch 电巡", "检查更新", "立即检查更新", "GitHub 项目主页", "MIT 许可证全文"} {
+	for _, want := range []string{"evwatch 电巡", "电动车电池与充电桩全平台监控工具", "iOS", "检查更新", "立即检查更新", "GitHub 项目主页", "MIT 许可证全文"} {
 		if !tt.HasText(want) {
 			t.Errorf("about page missing %q: %q", want, tt.Texts())
 		}

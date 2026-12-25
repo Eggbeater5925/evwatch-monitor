@@ -26,11 +26,10 @@ func cmdTowerWatch(app *core.App, args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	d := tower.NewStopDecider()
+	guard := newTowerGuard()
 	if *socTarget > 0 {
-		d.TargetSOC = *socTarget
+		guard.decider.TargetSOC = *socTarget
 	}
-	vs := tower.NewValueStop()
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		data, err := app.TowerClient().Charging(ctx)
@@ -95,26 +94,16 @@ func cmdTowerWatch(app *core.App, args []string) int {
 			time.Sleep(time.Duration(*interval) * time.Second)
 			continue
 		}
-		p := tower.PileSample{OrderNum: sn.OrderNum, Current: sn.Current, HasCurrent: sn.Current != 0, ElapsedS: sn.ElapsedS}
 		var b *tower.BattSample
 		if app.XiaohaConfigured() {
 			xs, _, e := app.XiaohaSnapshot(ctx)
 			if e == nil {
-				status := "0"
-				if xs.ChargeStat == 1 {
-					status = "1"
-				} else if xs.ChargeStat == -1 {
-					status = "-1"
-				}
-				b = &tower.BattSample{SOC: int(xs.SOC), HasSOC: true, Status: status, Current: xs.Current, HasCurrent: true}
+				b = xiaohaBattSample(int(xs.SOC), xs.ChargeStat, xs.Current)
 			}
 		}
 		cancel()
 		fmt.Printf("%s tower %s | batt SOC %v\n", time.Now().Format("15:04:05"), sn.Text(), battInfo(b))
-		v := d.Feed(p, b)
-		if v == nil && b != nil {
-			v = vs.Feed(tower.ValueSnap{OrderNum: sn.OrderNum, ElapsedS: sn.ElapsedS, Cost: sn.Cost}, b)
-		}
+		v := guard.feed(sn, b)
 		if v != nil {
 			fmt.Printf("STOP [%s] %s\n", v.Source, v.Reason)
 			if *dry {

@@ -17,15 +17,18 @@ import (
 )
 
 // 骑行记录（移植自 Gitea 贡献提交 497a539 + 241d4e5 的 RideState）：
-// 小哈 BMS 电流放电为负（-6 ~ -35A），静止 0A，待机 -0.1~-0.2A，充电为正。
+// 小哈 BMS 电流放电为负（-6 ~ -35A），静止 0A，待机 -0.1~-0.2A，充电/动能回收为正。
 //   - 车启动：current <= -ride_current（默认 2A）
-//   - 车关闭：连续 ride_silence（默认 600s）没再放电，或充电状态确认（防抖后）
+//   - 骑行途中遇到动能回收（charging=true 或正电流）：不立刻截断行程，而是继续保持骑行；
+//     若后续恢复放电则清零持续充电计时并无缝续接；仅当连续充电满 ChargeEndHold（默认 180s）
+//     且期间无放电，或连续静默满 ride_silence（默认 600s）时，才判定车关闭并结算行程。
 //
 // 结束时推「本次行驶 HH:MM → HH:MM，共 X 分；电量 s0% → s1%（耗 d%）；耗电 x.xxAh ≈ y.yy 度」。
 type RideConfig struct {
-	Enabled     bool
-	RideCurrent float64 // 放电电流阈值 A（默认 2.0）
-	Silence     int     // 静默秒数（默认 600）
+	Enabled       bool
+	RideCurrent   float64 // 放电电流阈值 A（默认 2.0）
+	Silence       int     // 静默秒数（默认 600）
+	ChargeEndHold int     // 骑行中连续充电确认停车秒数（默认 180，防动能回收误截断）
 }
 
 func RideConfigFromConfig(c *config.Config) RideConfig {
@@ -43,20 +46,21 @@ func RideConfigFromConfig(c *config.Config) RideConfig {
 			sil = c.Watch.RideSilence
 		}
 	}
-	return RideConfig{Enabled: enabled, RideCurrent: cur, Silence: sil}
+	return RideConfig{Enabled: enabled, RideCurrent: cur, Silence: sil, ChargeEndHold: 180}
 }
 
 type RideState struct {
-	Riding     bool    `json:"riding"`
-	StartTS    int64   `json:"start_ts,omitempty"`
-	StartSOC   float64 `json:"start_soc"`
-	StartCap   float64 `json:"start_cap"`
-	StartVolt  float64 `json:"start_volt"`
-	LastMoveTS int64   `json:"last_move_ts,omitempty"`
-	LastSOC    float64 `json:"last_soc"`
-	LastCap    float64 `json:"last_cap"`
-	LastVolt   float64 `json:"last_volt"`
-	LastSeenTS int64   `json:"last_seen_ts,omitempty"`
+	Riding      bool    `json:"riding"`
+	StartTS     int64   `json:"start_ts,omitempty"`
+	StartSOC    float64 `json:"start_soc"`
+	StartCap    float64 `json:"start_cap"`
+	StartVolt   float64 `json:"start_volt"`
+	LastMoveTS  int64   `json:"last_move_ts,omitempty"`
+	LastSOC     float64 `json:"last_soc"`
+	LastCap     float64 `json:"last_cap"`
+	LastVolt    float64 `json:"last_volt"`
+	LastSeenTS  int64   `json:"last_seen_ts,omitempty"`
+	ChargeSince int64   `json:"charge_since,omitempty"`
 }
 
 func (r *RideState) reset() {
@@ -242,6 +246,14 @@ func stepRideState(st *RideState, s RideSample, charging bool, cfg RideConfig) (
 	if now == 0 {
 		now = time.Now().Unix()
 	}
+	chargeHold := cfg.ChargeEndHold
+	if chargeHold <= 0 {
+		chargeHold = 180
+	}
+	if cfg.Silence > 0 && chargeHold > cfg.Silence {
+		chargeHold = cfg.Silence
+	}
+
 	move := s.Current <= -cfg.RideCurrent
 	if move {
 		if !st.Riding {
@@ -250,11 +262,29 @@ func stepRideState(st *RideState, s RideSample, charging bool, cfg RideConfig) (
 		}
 		st.LastMoveTS, st.LastSOC, st.LastCap, st.LastVolt = now, s.SOC, s.Cap, s.Volt
 		st.LastSeenTS = now
+		st.ChargeSince = 0
 		return false, RideRecord{}
 	}
 	if st.Riding {
+		if charging || s.Current >= cfg.RideCurrent {
+			st.LastSeenTS = now
+			if st.ChargeSince == 0 {
+				st.ChargeSince = now
+			}
+			if now-st.ChargeSince >= int64(chargeHold) {
+				var rec RideRecord
+				ended := st.StartTS > 0 && st.LastMoveTS > 0
+				if ended {
+					rec = RideRecordFromState(*st)
+				}
+				st.reset()
+				return ended, rec
+			}
+			return false, RideRecord{}
+		}
+		st.ChargeSince = 0
 		idle := now - st.LastSeenTS
-		if charging || idle >= int64(cfg.Silence) {
+		if idle >= int64(cfg.Silence) {
 			var rec RideRecord
 			ended := st.StartTS > 0 && st.LastMoveTS > 0
 			if ended {

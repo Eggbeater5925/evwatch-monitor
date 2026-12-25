@@ -435,6 +435,7 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 		alertDir = filepath.Dir(cfgPath)
 	}
 	eng := core.NewAlertEngine(filepath.Join(alertDir, "alerts_state.json"), c.Watch.Milestones, c.Watch.LowPercent)
+	var xsBatt *tower.BattSample
 
 	if app.XiaohaConfigured() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -446,6 +447,7 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 		} else {
 			charging := sn.ChargeStat == 1
 			active = charging || sn.Current > 0.05 || sn.Current < -0.05
+			xsBatt = xiaohaBattSample(int(sn.SOC), sn.ChargeStat, sn.Current)
 			fmt.Printf("%s xiaoha %.2fV %.1fA SOC %.0f%% charging=%v\n", time.Now().Format("15:04:05"), sn.Volt, sn.Current, sn.SOC, charging)
 			if st, e := store.Open(""); e == nil {
 				_ = st.AddBatterySample(store.Sample{TS: time.Now().Unix(), Volt: sn.Volt, SOC: sn.SOC, Current: sn.Current, ChargeStatus: sn.ChargeStat, BatteryNo: no, Report: sn.Report, Remain: sn.Remain, Endurance: sn.Endurance})
@@ -542,7 +544,20 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 		if e != nil {
 			fmt.Printf("%s tower ERROR %v\n", time.Now().Format("15:04:05"), e)
 		} else {
-			fmt.Printf("%s tower %s\n", time.Now().Format("15:04:05"), tower.SnapshotFromData(d).Text())
+			sn := tower.SnapshotFromData(d)
+			fmt.Printf("%s tower %s\n", time.Now().Format("15:04:05"), sn.Text())
+			if v := daemonTowerGuard.feed(sn, xsBatt); v != nil {
+				fmt.Printf("%s tower STOP [%s] %s\n", time.Now().Format("15:04:05"), v.Source, v.Reason)
+				ctx2, c2 := context.WithTimeout(context.Background(), 20*time.Second)
+				e := app.TowerClient().EndCharge(ctx2, sn.PlugID, sn.OrderNum, true)
+				c2()
+				if e != nil {
+					fmt.Printf("%s tower 自动停桩失败: %v\n", time.Now().Format("15:04:05"), e)
+				} else {
+					fmt.Printf("%s tower 已结束桩侧订单 %s\n", time.Now().Format("15:04:05"), sn.OrderNum)
+					pushMergedNotify(c.Notify, fmt.Sprintf("【电池充满已自动停桩】\n%s\n订单：%s（%s）", v.Reason, sn.OrderNum, sn.Station))
+				}
+			}
 		}
 	}
 	return active, xErr, pol

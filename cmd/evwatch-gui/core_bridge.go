@@ -63,7 +63,8 @@ func tailgAuthorization(root string) (string, error) {
 }
 
 func fetchTailgVoltage(ctx context.Context, endpoint, auth string) (float64, error) {
-	return tg.FetchVoltageAt(ctx, endpoint, auth)
+	_ = endpoint
+	return tg.FetchVoltage(ctx, tg.Credentials{Authorization: auth})
 }
 
 type tailgLoginInfo struct {

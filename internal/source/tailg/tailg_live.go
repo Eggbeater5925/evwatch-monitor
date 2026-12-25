@@ -15,7 +15,9 @@ import (
 )
 
 const tailgBatteryURL = "https://www.tailgdd.com/v1/api/app/mine/batteryInfo"
-const tailgUA = "TLSmartBike/3.5.4 (iPhone; iOS 26.6.1; Scale/3.00)"
+const tailgCarStatusURL = "https://www.tailgdd.com/v1/api/app/centralControl/carStatus"
+const tailgCarStatusBody = `{"phoneMode:":"台铃智能"}`
+const tailgUA = "TLSmartBike/3.5.6 (iPhone; iOS 26.6.2; Scale/3.00)"
 
 // tailgAuthorization reads config/tailg.json's authorization (already percent-encoded).
 func tailgAuthorization(root string) (string, error) {
@@ -37,7 +39,18 @@ func tailgAuthorization(root string) (string, error) {
 }
 
 func fetchTailgVoltage(ctx context.Context, endpoint, auth string) (float64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader("{}"))
+	return fetchTailgVoltageBody(ctx, endpoint, "{}", auth)
+}
+
+// fetchTailgCarStatusVoltage reads voltage from centralControl/carStatus.
+// 2026-12-25 实测：batteryInfo 可能长期返回旧缓存（甚至没有 voltage 字段），
+// 而 carStatus 的 voltage 是新的（不靠 App 下拉刷新）。这是主读法。
+func fetchTailgCarStatusVoltage(ctx context.Context, endpoint, auth string) (float64, error) {
+	return fetchTailgVoltageBody(ctx, endpoint, tailgCarStatusBody, auth)
+}
+
+func fetchTailgVoltageBody(ctx context.Context, endpoint, body, auth string) (float64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
@@ -57,7 +70,7 @@ func fetchTailgVoltage(ctx context.Context, endpoint, auth string) (float64, err
 		io.Copy(io.Discard, resp.Body)
 		return 0, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return 0, err
 	}
@@ -68,7 +81,7 @@ func fetchTailgVoltage(ctx context.Context, endpoint, auth string) (float64, err
 			Voltage float64 `json:"voltage"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &obj); err != nil {
+	if err := json.Unmarshal(respBody, &obj); err != nil {
 		return 0, err
 	}
 	if obj.Code != 0 {

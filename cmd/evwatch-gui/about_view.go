@@ -62,10 +62,10 @@ func (a *app) aboutView() {
 					ui.Column().Style(s.Gap(3), s.Grow(1), s.Shrink(1)).Children(func() {
 						ui.Text("evwatch 电巡").Style(s.Of(s.FontSize(21), s.FontWeight(s.Bold)))
 						ui.Text("版本 v" + update.CurrentVersion + " · MIT 开源许可").Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)))
-						ui.Text("小哈智电 × 台铃 · 多品牌电池与充电桩监控").Style(muted)
+						ui.Text("电动车电池与充电桩全平台监控工具").Style(muted)
 					})
 				})
-				ui.Text("原生跨平台界面（macOS / Windows / Android）+ 无界面 CLI + 后台守护服务，配置与历史数据只保存在本机。").Style(small)
+				ui.Text("MyGo 原生跨平台界面（macOS / Windows / Android / iOS）· 无界面 CLI · 后台守护服务，配置与历史数据只保存在本机。").Style(small)
 				ui.Row().Style(s.Gap(18), s.Wrap(true)).Children(func() {
 					ui.Link("GitHub 项目主页", projectRepoURL).Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
 					ui.Link("提交问题反馈 (Issues)", projectRepoURL+"/issues").Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))

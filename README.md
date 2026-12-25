@@ -20,10 +20,10 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.8 更新亮点**
-> - **iOS 灵动岛前台自动补建**：后台检测到开始充电但受 `ActivityKit` 限制无法后台新建灵动岛时，自动缓存最新状态并在切回前台瞬间立即拉起灵动岛；同步补齐台铃充电阶段的灵动岛 / Live Updates 联动。
-> - **登录中心 & iOS 后台保活**：补齐全部登录输入框占位提示；支持「混音静音音频」与「低功耗定位」双模式保活，支持 3 秒延时退出通知与多端自动轮询总开关。
-> - **跨端数据备份与迁移**：设置页支持导出/导入 `.zip` 备份包（`config.json` + `evwatch.db` + `tailg_strategy_points.json`），Mac 与手机端互通。
+> **v2.0.9 更新亮点**
+> - **台铃电压实时值修复**：`app/mine/batteryInfo` 返回的是服务端旧缓存（会长期停在同一个数，甚至没有 `voltage` 字段）。改为先读 `app/centralControl/carStatus` 的 `voltage`，失败再回退 `batteryInfo`（vphone 实测：小哈涨到 67.36V 时 batteryInfo 仍 67.3V，App 下拉刷新才变 67.4V；carStatus 的电压一直是新值）。
+> - **小哈充满自动停铁塔修复**：`evwatch daemon` 以前只打印铁塔在充快照，从未把快照＋小哈 BMS 喂给 StopDecider/ValueStop，自动停只在独立的 `evwatch tower watch` 命令里（却没进程跑）——导致小哈 21:43 已满、桩到 23:07 才停，多扣 1 小时 24 分。现在 daemon 每轮判停，判满即 `endCharge`。
+> - **骑行记录防动能回收误截断**：骑行途中短暂 `charging=true`/正电流（动能回收）不再立刻结算行程；连续充电满 180 秒且无放电才判停车，期间恢复放电会无缝续接。
 
 ---
 
@@ -104,11 +104,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.8-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.8-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.8-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.8-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.8-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.9-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.9-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.9-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.9-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.9-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 
@@ -253,7 +253,7 @@ go test ./...                         # Go 全部单元与 UI 测试
 ## 相关文档
 
 - [数据库存储说明](docs/数据库存储.md) · [跨端验证码续签方案](docs/跨端验证码续签方案.md)
-- [小哈智电接口分析](docs/小哈智电-接口分析.md) · [台铃接口分析](docs/台铃-接口分析.md) · [铁塔充电策略](docs/铁塔-充电策略.md)
+- [小哈智电接口分析](docs/小哈智电-接口分析.md) · [台铃接口分析](docs/台铃-接口分析.md) · [台铃电压刷新验证](docs/台铃-电压刷新验证.md) · [铁塔充电策略](docs/铁塔-充电策略.md)
 - [麦希充接口分析](docs/麦希充-接口分析.md) · [荟铭接口分析](docs/荟铭-接口分析.md) · [荟铭充电策略](docs/荟铭-充电策略.md)
 - [充电啦接口分析](docs/充电啦-接口分析.md) · [雷风接口分析](docs/雷风-接口分析.md)
 

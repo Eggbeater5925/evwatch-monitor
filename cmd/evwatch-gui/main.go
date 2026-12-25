@@ -547,7 +547,7 @@ func (a *app) refreshXiaohaOnline() {
 	}()
 }
 
-// refreshTailgOnline asks the Tailg batteryInfo endpoint for the live voltage,
+// refreshTailgOnline asks the Tailg carStatus endpoint for the live voltage,
 // off the main thread, and posts the result back with Context.Post.
 func (a *app) refreshTailgOnline() {
 	if a.busy.Get() {

@@ -56,17 +56,57 @@ func TestRideTrackerFlow(t *testing.T) {
 func TestRideTrackerEndsOnChargingConfirmAndDisabled(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/ride_state.json"
-	tr := NewRideTracker(path, RideConfig{Enabled: true, RideCurrent: 2.0, Silence: 600})
+	tr := NewRideTracker(path, RideConfig{Enabled: true, RideCurrent: 2.0, Silence: 600, ChargeEndHold: 180})
 	tr.Feed(RideSample{TS: 100, Current: -5, SOC: 30, Cap: 10, Volt: 64}, false)
-	// charging=true 也立刻判车关闭
-	got := tr.Feed(RideSample{TS: 130, Current: 3, SOC: 30, Cap: 10, Volt: 64}, true)
+	// 短暂 charging=true（如动能回收）不立刻结束骑行
+	if got := tr.Feed(RideSample{TS: 130, Current: 3, SOC: 30, Cap: 10, Volt: 64}, true); len(got) != 0 {
+		t.Fatalf("short charging should not end ride: %v", got)
+	}
+	// 连续充电满 180 秒且无放电，确认停车插枪充电并结束骑行
+	got := tr.Feed(RideSample{TS: 310, Current: 8, SOC: 31, Cap: 10.2, Volt: 65}, true)
 	if len(got) != 1 || !strings.Contains(got[0], "本次行驶") {
-		t.Fatalf("charging should end ride: %v", got)
+		t.Fatalf("sustained charging should end ride: %v", got)
 	}
 	// 关闭功能：无消息、无状态
 	off := NewRideTracker(dir+"/ride2.json", RideConfig{Enabled: false, RideCurrent: 2, Silence: 600})
 	if got := off.Feed(RideSample{TS: 100, Current: -10, SOC: 30}, false); got != nil {
 		t.Fatalf("disabled tracker should be silent: %v", got)
+	}
+}
+
+func TestRideTrackerContinuesAcrossRegen(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/ride_state.json"
+	tr := NewRideTracker(path, RideConfig{Enabled: true, RideCurrent: 2.0, Silence: 600, ChargeEndHold: 180})
+
+	// 1. 起步放电
+	if msgs, rec := tr.FeedResult(RideSample{TS: 1000, Current: -8, SOC: 80, Cap: 20.0, Volt: 66}, false); len(msgs) != 0 || rec != nil {
+		t.Fatalf("start should not end: %v %+v", msgs, rec)
+	}
+	// 2. 途中动能回收（正电流 + charging=true）持续 80 秒，不应打断骑行
+	if msgs, rec := tr.FeedResult(RideSample{TS: 1120, Current: 6, SOC: 80, Cap: 20.0, Volt: 66.2}, true); len(msgs) != 0 || rec != nil {
+		t.Fatalf("regen start should not end: %v %+v", msgs, rec)
+	}
+	if msgs, rec := tr.FeedResult(RideSample{TS: 1200, Current: 12, SOC: 81, Cap: 20.2, Volt: 66.5}, true); len(msgs) != 0 || rec != nil {
+		t.Fatalf("regen mid should not end: %v %+v", msgs, rec)
+	}
+	// 3. 恢复放电，无缝续接同一段骑行
+	if msgs, rec := tr.FeedResult(RideSample{TS: 1260, Current: -7, SOC: 78, Cap: 19.5, Volt: 65.4}, false); len(msgs) != 0 || rec != nil {
+		t.Fatalf("resume discharge should not end: %v %+v", msgs, rec)
+	}
+	if st := rideLoad(path); !st.Riding || st.StartTS != 1000 || st.ChargeSince != 0 {
+		t.Fatalf("expected continuous ride with cleared ChargeSince, got %+v", st)
+	}
+	// 4. 停车插枪充电持续满 180 秒，结算为完整的一段骑行（EndTS 取最后一次放电点 1260）
+	if msgs, rec := tr.FeedResult(RideSample{TS: 1500, Current: 10, SOC: 78, Cap: 19.5, Volt: 66.0}, true); len(msgs) != 0 || rec != nil {
+		t.Fatalf("charge start should wait hold window: %v %+v", msgs, rec)
+	}
+	msgs, rec := tr.FeedResult(RideSample{TS: 1680, Current: 10, SOC: 79, Cap: 19.8, Volt: 66.2}, true)
+	if len(msgs) != 1 || rec == nil {
+		t.Fatalf("expected single ride end after sustained charge, got msgs=%v rec=%+v", msgs, rec)
+	}
+	if rec.StartTS != 1000 || rec.EndTS != 1260 || rec.Duration != 260 {
+		t.Fatalf("unexpected merged ride record: %+v", rec)
 	}
 }
 
@@ -110,6 +150,7 @@ func TestFeedResultAndExtractRidesFromSamples(t *testing.T) {
 		{Sample: RideSample{TS: base + 1000, Current: 0, SOC: 75, Cap: 18.5, Volt: 65}},
 		{Sample: RideSample{TS: base + 2000, Current: -4, SOC: 74, Cap: 18.2, Volt: 64.8}},
 		{Sample: RideSample{TS: base + 2120, Current: 3, SOC: 74, Cap: 18.2, Volt: 65.2}, Charging: true},
+		{Sample: RideSample{TS: base + 2300, Current: 8, SOC: 75, Cap: 18.4, Volt: 65.5}, Charging: true},
 	}
 	got := ExtractRidesFromSamples(samples, cfg)
 	if len(got) != 2 {
