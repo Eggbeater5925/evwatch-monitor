@@ -91,3 +91,23 @@ func TestMultiAccountUpsertPrimaryAndRemove(t *testing.T) {
 		t.Fatalf("Sources[tower] credential should be cleared when last account deleted: %q", c.Str("tower", "authorization"))
 	}
 }
+
+func TestLfchargeCredentialUsesUserID(t *testing.T) {
+	// 雷风没有 token，凭证是 user_id（抓包 token 字段全空）
+	if AccountCredentialKey("lfcharge") != "user_id" {
+		t.Fatalf("lfcharge credential key = %q, want user_id", AccountCredentialKey("lfcharge"))
+	}
+	if !HasAccountCredential("lfcharge", map[string]any{"user_id": "1000001"}) {
+		t.Fatal("HasAccountCredential(lfcharge) should accept user_id")
+	}
+	if HasAccountCredential("lfcharge", map[string]any{"token": "x"}) {
+		t.Fatal("HasAccountCredential(lfcharge) must not accept token only")
+	}
+	c := Default()
+	c.Src("lfcharge")["user_id"] = "1000001"
+	c.EnsureAccounts()
+	acc := c.PrimaryAccount("lfcharge")
+	if acc == nil || acc.ID != "acc-lfcharge-1" || !HasAccountCredential("lfcharge", acc.Data) {
+		t.Fatalf("lfcharge account migrate failed: %+v", acc)
+	}
+}
