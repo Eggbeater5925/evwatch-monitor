@@ -236,6 +236,12 @@ type Snapshot struct {
 	GatewayMac string
 	DeviceNo   string
 	DeviceNum  string
+
+	StartTime int64 // 毫秒
+	EndTime   int64 // 毫秒
+	EndCode   string
+	EndSource string
+	PlugState string
 }
 
 func (s *Snapshot) Text() string {
@@ -299,8 +305,39 @@ func (c *Client) Snapshot(ctx context.Context) (*Snapshot, error) {
 	s.Actual = fnum(src["actualMoney"]) / 100
 	s.PayMoney = fnum(src["payMoney"]) / 100
 	s.Minutes = int(fnum(src["theChargingTime"]))
+	s.StartTime = int64(fnum(src["startTime"]))
+	s.EndTime = int64(fnum(src["endTime"]))
+	s.EndCode = sstr(src["endCode"])
+	s.EndSource = sstr(src["endSource"])
+	s.PlugState = sstr(src["plugState"])
 	s.GatewayMac = sstr(src["gatewayMac"])
 	s.DeviceNo = sstr(src["deviceNo"])
 	s.DeviceNum = sstr(src["deviceNumber"])
 	return s, nil
+}
+
+// SiteInfo 站点信息 + 计费规则（QuerySateService）。
+func (c *Client) SiteInfo(ctx context.Context, deviceQrNo string) (map[string]any, error) {
+	d, e := c.call(ctx, "QuerySateService", map[string]any{"deviceQrNo": deviceQrNo})
+	if e != nil {
+		return nil, e
+	}
+	m, _ := d.(map[string]any)
+	return m, nil
+}
+
+// Orders 我的充电订单（分页，最新在前）。
+func (c *Client) Orders(ctx context.Context) ([]map[string]any, error) {
+	d, e := c.call(ctx, "QueryOrderChargeService", map[string]any{"userId": c.Cred.UserID, "pageNo": 0, "pageSize": 10})
+	if e != nil {
+		return nil, e
+	}
+	arr, _ := d.([]any)
+	out := make([]map[string]any, 0, len(arr))
+	for _, x := range arr {
+		if m, ok := x.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }

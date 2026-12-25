@@ -239,6 +239,10 @@ type Snapshot struct {
 	StopText    string
 	Temperature float64
 	ChargeTime  float64
+
+	ChargeStatus  any
+	PayStatus     any
+	ServiceAmount float64
 }
 
 func (s *Snapshot) Text() string {
@@ -294,7 +298,12 @@ func (c *Client) Snapshot(ctx context.Context) (*Snapshot, error) {
 	s.Quantity = num(o["chargeQuantity"])
 	s.ChargeLong = num(o["chargeLongtime"])
 	s.Cost = num(o["chargeAmount"])
+	s.ServiceAmount = num(o["serviceAmount"])
 	s.TotalAmount = num(o["totalAmount"])
+	s.ChargeStatus = o["chargeStatus"]
+	s.PayStatus = o["payStatus"]
+	s.StopReason = str(o["stopReason"])
+	s.StopText = str(o["stopReasonstr"])
 	s.Power = s.ChargePower
 	if s.Active {
 		if rd, e := c.RealData(ctx, s.OrderNo, s.ChargeCode, s.Gun); e == nil && rd != nil {
@@ -312,4 +321,20 @@ func (c *Client) Snapshot(ctx context.Context) (*Snapshot, error) {
 		}
 	}
 	return s, nil
+}
+
+// PileInfo 桩信息 + 费率模板（getChargepileInfo）。
+func (c *Client) PileInfo(ctx context.Context, chargeCode string) (map[string]any, error) {
+	o, e := c.do(ctx, "/wx/wxchargestation/getChargepileInfo", map[string]any{"code": chargeCode}, false)
+	if e != nil {
+		return nil, e
+	}
+	d, _ := o["data"].(map[string]any)
+	if d == nil {
+		return map[string]any{}, nil
+	}
+	if inner, ok := d["data"].(map[string]any); ok {
+		return inner, nil
+	}
+	return d, nil
 }

@@ -12,6 +12,8 @@ import (
 
 	"evwatch/internal/config"
 	"evwatch/internal/proclock"
+	"evwatch/internal/source/chargeland"
+	"evwatch/internal/source/lfcharge"
 	"evwatch/internal/source/tower"
 )
 
@@ -56,6 +58,11 @@ type TailgOrderInfo struct {
 	Key           string // "platform:accountID:orderID"
 	PlugID        any    // 铁塔 endCharge 需要的 plugId
 	ElapsedMin    float64
+	ChargeCode    string // 充电啦停单需要
+	Gun           int
+	GatewayMac    string // 雷风停单需要
+	DeviceNo      string
+	DeviceNumber  string
 }
 
 // TailgAutoStopState 持久化的判停进度（<configDir>/tailg_autostop.json），GUI 与后台守护共享，
@@ -165,6 +172,10 @@ func tailgPlatformLabel(p string) string {
 		return "麦希充"
 	case "huiming":
 		return "荟铭充电"
+	case "chargeland":
+		return "充电啦"
+	case "lfcharge":
+		return "雷风"
 	}
 	return p
 }
@@ -269,6 +280,32 @@ func queryTailgActiveOrders(ctx context.Context, cfg *config.Config) ([]TailgOrd
 						OrderID: sn.OrderID, ElapsedMin: math.Max(0, em),
 					}
 				}
+			case "chargeland":
+				sn, e := app.ChargelandClientForAccount(&accCopy).Snapshot(cctx)
+				if e != nil {
+					err = e
+					break
+				}
+				if sn != nil && sn.Active && sn.OrderNo != "" {
+					em := chargeland.ElapsedMinutes(sn, time.Now().Unix())
+					found = &TailgOrderInfo{
+						Platform: "chargeland", Account: accCopy, AccountID: accCopy.ID, AccountName: accCopy.Name,
+						OrderID: sn.OrderNo, ChargeCode: sn.ChargeCode, Gun: sn.Gun, ElapsedMin: math.Max(0, float64(em)),
+					}
+				}
+			case "lfcharge":
+				sn, e := app.LfchargeClientForAccount(&accCopy).Snapshot(cctx)
+				if e != nil {
+					err = e
+					break
+				}
+				if sn != nil && sn.Active && sn.OrderNo != "" {
+					found = &TailgOrderInfo{
+						Platform: "lfcharge", Account: accCopy, AccountID: accCopy.ID, AccountName: accCopy.Name,
+						OrderID: sn.OrderNo, GatewayMac: sn.GatewayMac, DeviceNo: sn.DeviceNo, DeviceNumber: sn.DeviceNum,
+						ElapsedMin: math.Max(0, float64(lfcharge.ElapsedMinutes(sn, time.Now().Unix()))),
+					}
+				}
 			}
 			if found != nil {
 				found.PlatformLabel = tailgPlatformLabel(found.Platform)
@@ -303,6 +340,12 @@ func executeTailgOrderStop(ctx context.Context, cfg *config.Config, o TailgOrder
 		return err
 	case "huiming":
 		_, err := app.HuimingClientForAccount(&o.Account).CloseCharge(sctx, o.OrderID)
+		return err
+	case "chargeland":
+		_, err := app.ChargelandClientForAccount(&o.Account).StopCharge(sctx, o.OrderID, o.ChargeCode, o.Gun, 1)
+		return err
+	case "lfcharge":
+		_, err := app.LfchargeClientForAccount(&o.Account).StopCharge(sctx, o.GatewayMac, o.DeviceNo, o.DeviceNumber, "", "", o.OrderID)
 		return err
 	}
 	return fmt.Errorf("不支持的平台 %s", o.Platform)

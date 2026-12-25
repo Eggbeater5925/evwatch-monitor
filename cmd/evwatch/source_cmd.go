@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"evwatch/internal/config"
@@ -568,6 +569,63 @@ func cmdPile(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "ping", "status", "once", "orders", "sim", "settoken":
+			if !app.PileConfigured() && args[0] != "sim" {
+				fmt.Fprintln(os.Stderr, "pile 未配置")
+				return 1
+			}
+			if args[0] == "sim" {
+				fake := &pile.Snapshot{OrderID: "PILEDEMO", Active: true, Power: 120, RealTime: 20, RealPrice: 1.5}
+				fmt.Println(fake.Text())
+				return 0
+			}
+			ctx, cancel := withTimeout()
+			defer cancel()
+			switch args[0] {
+			case "orders":
+				rows, e := app.PileClient().Orders(ctx)
+				if e != nil {
+					fmt.Fprintln(os.Stderr, e)
+					return 1
+				}
+				for _, r := range rows {
+					b, _ := json.Marshal(r)
+					fmt.Println(string(b))
+				}
+				return 0
+			case "settoken":
+				if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+					fmt.Fprintln(os.Stderr, "usage: evwatch pile settoken <token>")
+					return 2
+				}
+				c.Src("pile")["token"] = strings.TrimSpace(args[1])
+				if e := c.Save(config.DefaultPath()); e != nil {
+					fmt.Fprintln(os.Stderr, e)
+					return 1
+				}
+				fmt.Println("pile token 已写入 config")
+				return 0
+			}
+			sn, e := app.PileClient().Snapshot(ctx)
+			if e != nil {
+				fmt.Fprintln(os.Stderr, e)
+				return 1
+			}
+			if args[0] == "once" {
+				b, _ := json.MarshalIndent(sn, "", "  ")
+				fmt.Println(string(b))
+				return 0
+			}
+			if args[0] == "ping" {
+				fmt.Println("pile token 有效 · " + sn.Text())
+				return 0
+			}
+			fmt.Println(sn.Text())
+			return 0
+		}
+	}
 	if len(args) > 0 && args[0] == "watch" {
 		fs := flag.NewFlagSet("pile watch", flag.ContinueOnError)
 		once := fs.Bool("once", false, "one tick")
@@ -633,6 +691,45 @@ func cmdHuiming(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
+	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "ping", "status", "once", "orders":
+			if !app.HuimingConfigured() {
+				fmt.Fprintln(os.Stderr, "huiming 未配置")
+				return 1
+			}
+			ctx, cancel := withTimeout()
+			defer cancel()
+			if args[0] == "orders" {
+				rows, e := app.HuimingClient().Orders(ctx)
+				if e != nil {
+					fmt.Fprintln(os.Stderr, e)
+					return 1
+				}
+				for _, r := range rows {
+					b, _ := json.Marshal(r)
+					fmt.Println(string(b))
+				}
+				return 0
+			}
+			sn, e := app.HuimingClient().Snapshot(ctx)
+			if e != nil {
+				fmt.Fprintln(os.Stderr, e)
+				return 1
+			}
+			if args[0] == "once" {
+				b, _ := json.MarshalIndent(sn, "", "  ")
+				fmt.Println(string(b))
+				return 0
+			}
+			if args[0] == "ping" {
+				fmt.Println("huiming token 有效 · " + sn.Text())
+				return 0
+			}
+			fmt.Println(sn.Text())
+			return 0
+		}
 	}
 	if len(args) > 0 && args[0] == "watch" {
 		fs := flag.NewFlagSet("huiming watch", flag.ContinueOnError)

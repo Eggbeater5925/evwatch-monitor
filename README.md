@@ -72,9 +72,11 @@ go build -o evwatch ./cmd/evwatch
 | `evwatch tailg` | 查询台铃整车电压（策略在 GUI 与 daemon 中持续执行） |
 | `evwatch tower status` / `watch` / `stop` / `start` / `relogin` | 铁塔订单、自动停充守护、结束/恢复订单、登录续签 |
 | `evwatch pile watch` / `huiming watch` | 麦希充、荟铭充电监控（支持 `--once`） |
-| `evwatch chargeland status` / `stop` | 充电啦充电桩当前状态 / 结束在充订单 |
-| `evwatch lfcharge status` / `stop` | 雷风充电桩当前状态 / 结束在充订单 |
-| `evwatch daemon [--once] [--interval N]` | 后台监控守护进程：自适应轮询小哈 + 按策略间隔采样台铃，触发推送 |
+| `evwatch chargeland ping`/`status`/`orders`/`once`/`fee`/`sim`/`watch`/`stop` | 充电啦充电桩：状态/订单/费用/离线演示/监听自动停（`--soc-cap --max-minutes --max-cost --no-auto-stop --progress-min` 等）/停单 |
+| `evwatch lfcharge ping`/`status`/`orders`/`once`/`fee`/`sim`/`watch`/`stop` | 雷风充电桩：同上 |
+| `evwatch pile ping`/`status`/`once`/`orders`/`sim`/`settoken`/`watch` | 麦希充：同理（含 settoken 写 token） |
+| `evwatch huiming ping`/`status`/`once`/`orders`/`watch` | 荟铭：同理 |
+| `evwatch daemon [--once] [--interval N] [--flip-confirm N] [--flip-hold N] [--ride-current A] [--ride-silence S] [--no-ride]` | 后台监控守护进程：自适应轮询小哈 + 按策略间隔采样台铃，触发推送；可临时覆盖防抖/骑行阈值 |
 | `evwatch db stats` / `import-csv` | 查看 SQLite 统计、迁移旧 CSV 数据 |
 | `evwatch autostart show` / `install` / `uninstall` | 无界面后台自启项管理 |
 

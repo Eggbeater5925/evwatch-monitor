@@ -34,3 +34,4 @@ examples/*.local.json
 *.aab
 *.ipa
 __pycache__/
+/evwatch

@@ -37,11 +37,11 @@ Usage:
   evwatch tower status|list|watch|stop|start|login-send|login|relogin|whoami
   evwatch pile [login --phone]|watch [--once]
   evwatch huiming [watch --once]
-  evwatch chargeland status|stop
-  evwatch lfcharge status|stop
+  evwatch chargeland ping|status|orders|once|fee|sim|watch|stop
+  evwatch lfcharge ping|status|orders|once|fee|sim|watch|stop
   evwatch db path|init|stats|import-csv [--battery file]
   evwatch autostart show|status|install|uninstall
-  evwatch daemon [--once] [--interval seconds]
+  evwatch daemon [--once] [--interval seconds] [--flip-confirm N] [--flip-hold N] [--ride-current A] [--ride-silence S] [--no-ride]
 
 Config file: os.UserConfigDir()/evwatch/config.json
 `)
@@ -302,14 +302,61 @@ func cmdAutostart(args []string) int {
 	return 2
 }
 
+// daemon 覆盖参数（旧 battery_watch 的 --flip-confirm / --flip-hold / --ride-* 命令行开关）。
+type daemonOverrideOpts struct {
+	applied               bool
+	flipConfirm, flipHold int
+	rideCurrent           float64
+	rideSilence           int
+	noRide                bool
+}
+
+var daemonOverrides daemonOverrideOpts
+
+func (o *daemonOverrideOpts) apply(c *config.Config) {
+	if !o.applied {
+		return
+	}
+	if o.flipConfirm >= 0 {
+		c.Watch.FlipConfirm = o.flipConfirm
+	}
+	if o.flipHold >= 0 {
+		c.Watch.FlipHold = o.flipHold
+	}
+	if o.noRide {
+		c.Watch.RideEnabled = config.BoolPtr(false)
+	} else if o.rideSilence > 0 {
+		c.Watch.RideEnabled = config.BoolPtr(true)
+	}
+	if o.rideCurrent > 0 {
+		c.Watch.RideCurrent = o.rideCurrent
+	}
+	if o.rideSilence > 0 {
+		c.Watch.RideSilence = o.rideSilence
+	}
+}
+
 func cmdDaemon(args []string) int {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	once := fs.Bool("once", false, "run one tick and exit")
 	interval := fs.Int("interval", 0, "seconds (0 = adaptive from config watch)")
 	cfgPath := fs.String("config", "", "config.json path (default user config dir)")
+	flipConfirm := fs.Int("flip-confirm", -1, "充电状态翻转需连续 N 次确认（1=关闭防抖；覆盖 watch.flip_confirm）")
+	flipHold := fs.Int("flip-hold", -1, "新状态需持续 N 秒才认（覆盖 watch.flip_hold）")
+	rideCurrent := fs.Float64("ride-current", 0, "放电电流阈值 A（默认 2.0，覆盖 watch.ride_current）")
+	rideSilence := fs.Int("ride-silence", 0, "静默 N 秒判车关闭（默认 600，覆盖 watch.ride_silence）")
+	noRide := fs.Bool("no-ride", false, "关闭骑行记录")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	daemonOverrides = struct {
+		applied               bool
+		flipConfirm, flipHold int
+		rideCurrent           float64
+		rideSilence           int
+		noRide                bool
+	}{applied: *flipConfirm >= 0 || *flipHold >= 0 || *rideCurrent > 0 || *rideSilence > 0 || *noRide,
+		flipConfirm: *flipConfirm, flipHold: *flipHold, rideCurrent: *rideCurrent, rideSilence: *rideSilence, noRide: *noRide}
 	dir := filepath.Dir(config.DefaultPath())
 	if strings.TrimSpace(*cfgPath) != "" {
 		dir = filepath.Dir(*cfgPath)
@@ -380,6 +427,7 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 		fmt.Fprintln(os.Stderr, "config:", err)
 		return false, true, core.PollPolicyFromConfig(config.WatchConfig{})
 	}
+	daemonOverrides.apply(c)
 	pol = core.PollPolicyFromConfig(c.Watch)
 	app := core.New(c)
 	alertDir := filepath.Dir(config.DefaultPath())
