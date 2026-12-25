@@ -225,6 +225,12 @@ func (a *app) backupCard() {
 						a.rebuildBatteryDrafts(cfg)
 						a.syncAccountDrafts(cfg)
 						a.notifyOn.Set(cfg.Notify.LocalEnabled)
+						a.autoPollOn.Set(cfg.Watch.AutoPollEnabled())
+						if cfg.Watch.IOSKeepAliveMode == "audio" {
+							a.iosKeepAliveMode.Set("audio")
+						} else {
+							a.iosKeepAliveMode.Set("location")
+						}
 						a.initPushRuleDrafts()
 						a.snap.Set(loadSnapshot(a.root.Peek()))
 						a.hist.Set(loadHistory(a.root.Peek(), 24*time.Hour, 500))

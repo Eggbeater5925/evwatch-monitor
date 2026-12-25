@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.6",
+          "date": "2026-12-25",
+          "localizedDescription": "新增多端自动轮询总开关；iOS 后台保活支持「混音静音音频」与「低功耗定位（隐藏蓝标）」双模式，并新增上滑退出秒弹与 120s 本地通知看门狗提醒。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.6/evwatch-2.0.6-ios-arm64-unsigned.ipa",
+          "size": 8737721,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.5",
           "date": "2026-12-25",
           "localizedDescription": "新增跨端数据备份与迁移（导出/导入 .zip 备份包，适配 Mac 与手机互通及 iOS 文件选择器）；包含 iOS 灵动岛充电进度、低功耗后台定位保活与通知授权引导。",

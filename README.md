@@ -20,10 +20,10 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.5 更新亮点**
-> - **跨端数据备份与迁移**：设置页新增 **「导出备份包 (.zip)」** 与 **「导入备份包 (.zip)」**，一键打包 `config.json`、`evwatch.db` 与 `tailg_strategy_points.json`，支持 Mac 导出后通过隔空投送 / iCloud 云盘直接导入 iPhone 或 Android 并立即生效（已实测适配 iOS 文件选择器）。
-> - **iOS 自签版 & 灵动岛**：WidgetKit 灵动岛（紧凑态 / 展开态）与锁屏实时活动（`ActivityKit`）、3km 低功耗后台定位保活、本机通知授权引导；提供 **全能签 / LCSign / 轻松签 / AltStore / SideStore** 软件源 `ios-repo.json`。
-> - **Android 16+ 原生 Live Updates**：免上架白名单，原生适配 **HyperOS 超级岛 & 小米背屏** 与 **ColorOS 17 流体云实时活动**。
+> **v2.0.6 更新亮点**
+> - **多端自动轮询总开关**：设置页新增 **「自动轮询总开关」**，多设备同时使用时可关闭副设备的定时轮询，仅保留手动刷新，避免重复高频请求接口。
+> - **iOS 后台保活升级**：支持 **「混音静音音频」**（零状态栏/灵动岛图标占用）与 **「低功耗定位」**（隐藏灵动岛蓝标）双模式切换；保活期间新增 **「上滑退出秒弹 + 120s 本地通知看门狗」**，后台被杀时自动发本地通知提醒。
+> - **跨端数据备份与迁移**：设置页支持导出/导入 `.zip` 备份包（`config.json` + `evwatch.db` + `tailg_strategy_points.json`），Mac 与手机端互通。
 
 ---
 
@@ -104,11 +104,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.5-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.5-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.5-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.5-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.5-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.6-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.6-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.6-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.6-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.6-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

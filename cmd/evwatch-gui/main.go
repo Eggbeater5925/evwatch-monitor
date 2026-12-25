@@ -45,6 +45,7 @@ type app struct {
 	liveNote          *ui.Signal[string]
 	xBusy             *ui.Signal[bool]
 	xFailCount        *ui.Signal[int]
+	autoPollOn        *ui.Signal[bool]
 	pollNote          *ui.Signal[string]
 	pollIdleDraft     *ui.Signal[string]
 	pollActiveDraft   *ui.Signal[string]
@@ -140,6 +141,7 @@ type app struct {
 	themeApplied      bool
 	guideOpen         *ui.Signal[bool]
 	iosKeepAliveOn    *ui.Signal[bool]
+	iosKeepAliveMode  *ui.Signal[string]
 	iosKeepAliveNote  *ui.Signal[string]
 	backupNote        *ui.Signal[string]
 	drawerOpen        *ui.Signal[bool]
@@ -188,6 +190,7 @@ func newApp() *app {
 		liveNote:        ui.NewSignal(""),
 		xBusy:           ui.NewSignal(false),
 		xFailCount:      ui.NewSignal(0),
+		autoPollOn:      ui.NewSignal(loadSourcesConfig().Watch.AutoPollEnabled()),
 		pollNote:        ui.NewSignal("自适应轮询：启动准备中"),
 		pollIdleDraft:   ui.NewSignal(strconv.Itoa(loadSourcesConfig().Watch.IntervalSec)),
 		pollActiveDraft: ui.NewSignal(strconv.Itoa(loadSourcesConfig().Watch.IntervalActiveSec)),
@@ -276,11 +279,16 @@ func newApp() *app {
 	a.svcNote = ui.NewSignal("")
 	a.svcIsOn = ui.NewSignal(false)
 	a.svcMsg = ui.NewSignal("")
+	initKA := initSrcCfg.Watch.IOSKeepAliveMode
+	if initKA != ioskeepalive.ModeAudio {
+		initKA = ioskeepalive.ModeLocation
+	}
 	a.iosKeepAliveOn = ui.NewSignal(initSrcCfg.Watch.IOSKeepAlive)
+	a.iosKeepAliveMode = ui.NewSignal(initKA)
 	a.iosKeepAliveNote = ui.NewSignal("")
 	a.backupNote = ui.NewSignal("")
 	if runtime.GOOS == "ios" && initSrcCfg.Watch.IOSKeepAlive {
-		go a.applyIOSKeepAlive(true, false)
+		go a.applyIOSKeepAlive(true, initKA, false)
 	}
 	a.dashBattID = ui.NewSignal(loadSourcesConfig().Str("ui", "dash_battery_id"))
 	a.tgDash = ui.NewSignal(tgDashSummary{})
@@ -614,7 +622,9 @@ func (a *app) settingsView() {
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.Text("偏好设置").Style(s.FontWeight(s.Bold))
 				ui.Switch(a.privacyOn, "脱敏防截图（隐藏电池编号/手机号/token）")
-				ui.Text("自适应轮询（常开，无需开关）").Style(s.FontWeight(s.Bold))
+				ui.Switch(a.autoPollOn, "自动轮询总开关（关闭后本端不再定时请求接口，仅保留手动刷新）").OnChange(func() {
+					a.toggleAutoPoll()
+				})
 				ui.Text(a.pollNote).Style(s.FontSize(13))
 				ui.Text("下面两个数字分别控制：平时没充电多久查一次、充电时多久查一次").Style(small)
 				ui.Row().Style(s.Gap(10), s.Align(s.End), s.Wrap(true)).Children(func() {
@@ -693,7 +703,32 @@ func (a *app) settingsView() {
 							return "后台保活：未开启（点击开启）"
 						}).OnClick(func() {
 							want := !a.iosKeepAliveOn.Peek()
-							go a.applyIOSKeepAlive(want, true)
+							mode := a.iosKeepAliveMode.Peek()
+							go a.applyIOSKeepAlive(want, mode, true)
+						})
+						ui.Button(func() string {
+							if a.iosKeepAliveMode.Get() == ioskeepalive.ModeAudio {
+								return "保活方式：静音音频（点击切定位）"
+							}
+							return "保活方式：低功耗定位（点击切静音音频）"
+						}).OnClick(func() {
+							next := ioskeepalive.ModeAudio
+							if a.iosKeepAliveMode.Peek() == ioskeepalive.ModeAudio {
+								next = ioskeepalive.ModeLocation
+							}
+							a.iosKeepAliveMode.Set(next)
+							if a.iosKeepAliveOn.Peek() {
+								go a.applyIOSKeepAlive(true, next, true)
+							} else {
+								c := loadSourcesConfig()
+								c.Watch.IOSKeepAliveMode = next
+								_ = c.Save(effectiveConfigPath())
+								if next == ioskeepalive.ModeAudio {
+									a.iosKeepAliveNote.Set("已切换为混音静音音频保活（零状态栏图标占用）")
+								} else {
+									a.iosKeepAliveNote.Set("已切换为 3km 低功耗定位保活（建议系统设置选「始终」）")
+								}
+							}
 						})
 						ui.Button("系统定位设置").OnClick(func() {
 							go func() { _ = ioskeepalive.OpenSettings(context.Background()) }()
@@ -702,7 +737,7 @@ func (a *app) settingsView() {
 					ui.Show(func() bool { return a.iosKeepAliveNote.Get() != "" }, func() {
 						ui.Text(func() string { return a.iosKeepAliveNote.Get() }).Style(small)
 					})
-					ui.Text("使用 3km 最低精度后台定位维持进程存活（不持续唤醒 GPS，耗电低）；开启后切后台或锁屏仍可持续轮询并执行满充自动停充。请在系统设置中将定位权限设为「始终」。").Style(small)
+					ui.Text("• 静音音频：混音模式不打断听歌，状态栏/灵动岛零图标占用（通话结束后自动续播）。\n• 低功耗定位：3km 粗略定位且已隐藏后台蓝标，系统定位设为「始终」后不占灵动岛。").Style(small)
 				}
 
 				ui.Text(func() string {
@@ -715,6 +750,24 @@ func (a *app) settingsView() {
 			a.relaySettingsPanel()
 		})
 	})
+}
+
+func (a *app) toggleAutoPoll() {
+	on := a.autoPollOn.Peek()
+	c := loadSourcesConfig()
+	c.Watch.AutoPoll = &on
+	if err := c.Save(effectiveConfigPath()); err != nil {
+		a.pollSaveMsg.Set("保存轮询总开关失败: " + err.Error())
+		return
+	}
+	if on {
+		pol := core.PollPolicyFromConfig(c.Watch)
+		a.pollNote.Set(pol.ModeText("idle", pol.IdleSec))
+		a.pollSaveMsg.Set("已开启自动轮询")
+	} else {
+		a.pollNote.Set("自动轮询已关闭（仅手动点击「刷新」时请求接口）")
+		a.pollSaveMsg.Set("已关闭自动轮询（多端并发时推荐只留一台设备开启）")
+	}
 }
 
 func (a *app) savePollSettings() {
@@ -867,6 +920,13 @@ func (a *app) autoLoop() {
 		w := a.win
 		if w != nil {
 			w.Update(func() {
+				if !a.autoPollOn.Peek() {
+					if lastMode != "paused" {
+						lastMode = "paused"
+						a.pollNote.Set("自动轮询已关闭（仅手动点击「刷新」时请求接口）")
+					}
+					return
+				}
 				if lastMode != mode {
 					lastMode = mode
 					msg := pol.ModeText(mode, nextSec)
@@ -968,7 +1028,10 @@ func (a *app) manualRefreshOnline() {
 	a.refreshAllOnline()
 }
 
-func (a *app) applyIOSKeepAlive(enable, saveCfg bool) {
+func (a *app) applyIOSKeepAlive(enable bool, mode string, saveCfg bool) {
+	if mode != ioskeepalive.ModeAudio {
+		mode = ioskeepalive.ModeLocation
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var (
@@ -976,7 +1039,7 @@ func (a *app) applyIOSKeepAlive(enable, saveCfg bool) {
 		err error
 	)
 	if enable {
-		st, err = ioskeepalive.Start(ctx)
+		st, err = ioskeepalive.Start(ctx, mode)
 	} else {
 		st, err = ioskeepalive.Stop(ctx)
 	}
@@ -996,18 +1059,21 @@ func (a *app) applyIOSKeepAlive(enable, saveCfg bool) {
 	if saveCfg {
 		c := loadSourcesConfig()
 		c.Watch.IOSKeepAlive = st.Active
+		c.Watch.IOSKeepAliveMode = mode
 		_ = c.Save(effectiveConfigPath())
 	}
 	var note string
 	switch {
 	case !enable:
 		note = "后台保活已关闭（切后台后系统将按默认策略挂起进程）"
+	case st.Active && st.Mode == ioskeepalive.ModeAudio:
+		note = "混音静音音频保活运行中 ✓（状态栏/灵动岛零图标占用）"
 	case st.Active && st.Always:
-		note = "后台保活运行中 ✓（定位权限：始终允许，切后台/锁屏可稳定轮询）"
+		note = "低功耗定位保活运行中 ✓（权限：始终允许，已隐藏灵动岛蓝标）"
 	case st.Active:
-		note = "后台保活运行中（当前为「使用期间」定位，建议点右侧「系统定位设置」改为「始终」）"
+		note = "低功耗定位保活运行中（当前为「使用期间」，系统仍会显示蓝标；改「始终」或切「静音音频」可消除）"
 	case st.Status == "denied" || st.Status == "restricted":
-		note = "定位权限被拒绝，无法开启后台保活；请点「系统定位设置」授予权限"
+		note = "定位权限被拒绝；可点「系统定位设置」授权，或切换为「静音音频」保活"
 	default:
 		note = "后台保活未激活（状态：" + st.Status + "）"
 	}

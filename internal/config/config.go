@@ -45,6 +45,7 @@ type Charger struct {
 }
 
 type WatchConfig struct {
+	AutoPoll          *bool `json:"auto_poll,omitempty"`           // 自动轮询总开关，nil 默认开启；false 时 GUI 不定时请求接口
 	IntervalSec       int   `json:"interval_sec"`                  // 静默轮询间隔（秒）
 	IntervalActiveSec int   `json:"interval_active_sec,omitempty"` // 活跃轮询间隔（秒），0=自动 max(30, interval/3)
 	LowPercent        int   `json:"low_percent"`
@@ -56,8 +57,14 @@ type WatchConfig struct {
 	RideEnabled *bool   `json:"ride_enabled,omitempty"`
 	RideCurrent float64 `json:"ride_current,omitempty"` // 放电电流阈值 A，默认 2.0
 	RideSilence int     `json:"ride_silence,omitempty"` // 静默秒数，默认 600
-	// iOS 后台保活（自签模式使用低功耗定位维持后台轮询）
-	IOSKeepAlive bool `json:"ios_keepalive,omitempty"`
+	// iOS 后台保活（自签模式使用低功耗定位或混音静音音频维持后台轮询）
+	IOSKeepAlive     bool   `json:"ios_keepalive,omitempty"`
+	IOSKeepAliveMode string `json:"ios_keepalive_mode,omitempty"` // "location" | "audio"
+}
+
+// AutoPollEnabled reports whether GUI automatic background polling is enabled (default true).
+func (w WatchConfig) AutoPollEnabled() bool {
+	return w.AutoPoll == nil || *w.AutoPoll
 }
 
 // NotifyRules 控制各类告警是否推送与阈值参数；开关用 *bool 以区分「未设置（默认开）」与「用户关闭」。

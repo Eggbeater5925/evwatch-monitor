@@ -4,9 +4,9 @@
     "ios": {
       "sources": ["ios/*.swift"],
       "class": "KeepAlivePlugin",
-      "frameworks": ["CoreLocation", "UIKit"],
+      "frameworks": ["CoreLocation", "UIKit", "AVFoundation", "UserNotifications"],
       "infoPlist": {
-        "UIBackgroundModes": ["location"],
+        "UIBackgroundModes": ["location", "audio"],
         "NSLocationWhenInUseUsageDescription": "用于电巡在充电监控期间保持后台运行，及时完成满充自动停单与电量提醒。",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "用于电巡在切后台或锁屏后持续巡检电池与充电桩状态，请在系统设置中选择「始终」。"
       }
