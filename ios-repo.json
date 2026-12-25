@@ -24,7 +24,7 @@
           "date": "2026-12-25",
           "localizedDescription": "新增多端自动轮询总开关；iOS 后台保活支持「混音静音音频」与「低功耗定位（隐藏蓝标）」双模式，并新增上滑退出秒弹与 120s 本地通知看门狗提醒。",
           "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.6/evwatch-2.0.6-ios-arm64-unsigned.ipa",
-          "size": 8737721,
+          "size": 8737889,
           "minOSVersion": "17.0"
         },
         {

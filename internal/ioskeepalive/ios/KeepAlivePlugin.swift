@@ -179,10 +179,13 @@ final class KeepAlivePlugin: NSObject, MyGoPlugin, CLLocationManagerDelegate {
 
     private func postTerminateNoticeNow() {
         let content = UNMutableNotificationContent()
-        content.title = "evwatch 后台监控已退出"
-        content.body = "后台保活已被划掉停止，如需继续监测充电与自动停充请点击重新打开。"
+        content.title = "evwatch 后台已退出"
+        content.body = "点击重新打开以恢复充电监测"
         content.sound = .default
-        let req = UNNotificationRequest(identifier: watchdogID, content: content, trigger: nil)
+        content.interruptionLevel = .timeSensitive
+        // Delay 12s so users who clear all apps in the switcher finish before the banner appears.
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 12, repeats: false)
+        let req = UNNotificationRequest(identifier: watchdogID, content: content, trigger: trigger)
         UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
     }
 
