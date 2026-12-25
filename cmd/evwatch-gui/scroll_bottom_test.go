@@ -37,7 +37,7 @@ func TestSettingsAndPushScrollAllTheWayToBottom(t *testing.T) {
 			tt.Scroll(ui.Point{X: size[0] / 2, Y: 400}, 0, 1500)
 			tt.Frame()
 		}
-		rp, ok := tt.Find("测试按钮测的是当前输入框草稿；点「保存推送配置」后才会写入 config.json 并生效。")
+		rp, ok := tt.Find("还没有推送记录。可点上方「发送模拟充满提醒」立即体验推送样式与投递结果。")
 		if !ok || rp.Y+rp.H > size[1] {
 			t.Errorf("push page bottom clipped: size=%v found=%v bottom=%.1f windowH=%.1f", size, ok, rp.Y+rp.H, size[1])
 		} else {

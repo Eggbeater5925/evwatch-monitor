@@ -102,9 +102,10 @@ func Bark(text, barkURL string) error {
 		return fmt.Errorf("notify: 未配置 Bark 地址")
 	}
 	// Bark JSON API：POST 到设备 URL（保留 URL 自带参数），响应 {"code":200,"message":...}
+	title, body := SplitTitleBody(text)
 	payload := map[string]any{
-		"title": "电池提醒",
-		"body":  text,
+		"title": title,
+		"body":  body,
 	}
 	b, _ := json.Marshal(payload)
 	u := strings.TrimRight(strings.TrimSpace(barkURL), "/")
@@ -162,4 +163,36 @@ func PushResults(c config.NotifyConfig, text string) []ChannelResult {
 	}()
 	wg.Wait()
 	return out
+}
+
+// SplitTitleBody 把多行通知拆成标题与正文：Bark 和本机系统通知用短标题 + 清晰正文。
+func SplitTitleBody(text string) (title, body string) {
+	text = strings.TrimSpace(text)
+	parts := strings.SplitN(text, "\n", 2)
+	first := strings.TrimSpace(parts[0])
+	rest := ""
+	if len(parts) == 2 {
+		rest = strings.TrimSpace(parts[1])
+	}
+	if strings.HasPrefix(first, "【") {
+		if idx := strings.Index(first, "】"); idx > 0 {
+			tag := first[len("【"):idx]
+			subject := strings.TrimSpace(first[idx+len("】"):])
+			if subject != "" {
+				title = tag + " · " + subject
+			} else {
+				title = tag
+			}
+			if rest != "" {
+				return title, rest
+			}
+		}
+	}
+	if rest != "" {
+		return first, rest
+	}
+	if title != "" {
+		return title, first
+	}
+	return "evwatch 电巡", text
 }

@@ -400,7 +400,22 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 				_ = st.AddBatterySample(store.Sample{TS: time.Now().Unix(), Volt: sn.Volt, SOC: sn.SOC, Current: sn.Current, ChargeStatus: sn.ChargeStat, BatteryNo: no, Report: sn.Report, Remain: sn.Remain, Endurance: sn.Endurance})
 				st.Close()
 			}
-			for _, m := range eng.Evaluate(no, int(sn.SOC), charging) {
+			rules := core.ResolveAlertRules(c)
+			sample := core.AlertSample{
+				BatteryNo:  no,
+				Volt:       sn.Volt,
+				Current:    sn.Current,
+				SOC:        sn.SOC,
+				ChargeStat: sn.ChargeStat,
+				Charging:   charging,
+				Remain:     sn.Remain,
+				Endurance:  sn.Endurance,
+				CapacityAh: sn.AH,
+				EnvTemp:    sn.EnvTemp,
+				MosTemp:    sn.MosTemp,
+				HasTemp:    sn.EnvTemp != 0 || sn.MosTemp != 0,
+			}
+			for _, m := range eng.EvaluateWith(sample, rules, filepath.Join(alertDir, "alerts_state.json")) {
 				parts := []string{}
 				for _, r := range notify.PushResults(c.Notify, m) {
 					if !r.Configured {
@@ -433,10 +448,10 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 				}
 				fmt.Printf("%s tailg %.2fV %s（%s）\n", time.Now().Format("15:04:05"), v, r.Label(), r.Reason)
 				if r.State == core.StateFull && prevState != core.StateFull && sc.NotifyFull {
-					pushMergedNotify(c.Notify, fmt.Sprintf("台铃已充满：%.2fV（%s）", v, r.Reason))
+					pushMergedNotify(c.Notify, core.FormatTailgFullNotice(v, r.Reason))
 				}
 				if r.State == core.StateCharging && prevState != core.StateCharging && sc.NotifyStart {
-					pushMergedNotify(c.Notify, fmt.Sprintf("台铃开始充电：%.2fV（电压上升）", v))
+					pushMergedNotify(c.Notify, core.FormatTailgStartNotice(v))
 				}
 			}
 		}

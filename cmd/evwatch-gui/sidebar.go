@@ -1,6 +1,7 @@
 package main
 
 import (
+	"evwatch/internal/update"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -46,7 +47,7 @@ func (a *app) sidebarRail() {
 			ui.Icon(svgFor("compass")).Style(s.Width(16), s.Height(16))
 			ui.Text("新手引导").Style(sidebarLabelStyle(false))
 		})
-		ui.Text("v2.0").Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(8, 4, 0, 4)))
+		ui.Text("v" + update.CurrentVersion).Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(8, 4, 0, 4)))
 	})
 }
 

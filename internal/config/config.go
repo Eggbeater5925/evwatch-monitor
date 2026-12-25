@@ -51,13 +51,26 @@ type WatchConfig struct {
 	Milestones        []int `json:"milestones"`
 }
 
-type NotifyConfig struct {
-	DingTalkWebhook string `json:"dingtalk_webhook,omitempty"`
-	DingTalkSecret  string `json:"dingtalk_secret,omitempty"`
-	WeComWebhook    string `json:"wecom_webhook,omitempty"`
-	BarkURL         string `json:"bark_url,omitempty"` // 如 https://api.day.app/<设备Key>
-	LocalEnabled    bool   `json:"local_enabled"`      // 本机推送（系统通知）作为推送渠道之一，默认开启
+// NotifyRules 控制各类告警是否推送与阈值参数；开关用 *bool 以区分「未设置（默认开）」与「用户关闭」。
+type NotifyRules struct {
+	Start        *bool  `json:"start,omitempty"`         // 开始充电提醒，默认开
+	End          *bool  `json:"end,omitempty"`           // 充电结束/断电提醒，默认开
+	Milestones   *bool  `json:"milestones,omitempty"`    // 充电里程碑/满充提醒，默认开
+	Low          *bool  `json:"low,omitempty"`           // 低电量提醒，默认开
+	LowPercent   int    `json:"low_percent,omitempty"`   // 低电量阈值 %（0 表示用 watch.low_percent 或默认 20）
+	MilestoneCSV string `json:"milestone_csv,omitempty"` // 自定义里程碑，如 "80,90,100"
 }
+
+type NotifyConfig struct {
+	DingTalkWebhook string      `json:"dingtalk_webhook,omitempty"`
+	DingTalkSecret  string      `json:"dingtalk_secret,omitempty"`
+	WeComWebhook    string      `json:"wecom_webhook,omitempty"`
+	BarkURL         string      `json:"bark_url,omitempty"` // 如 https://api.day.app/<设备Key>
+	LocalEnabled    bool        `json:"local_enabled"`      // 本机推送（系统通知）作为推送渠道之一
+	Rules           NotifyRules `json:"rules,omitempty"`
+}
+
+func BoolPtr(b bool) *bool { return &b }
 
 // CodeRelayConfig 跨端验证码中继：手机快捷指令/转发 App 收到短信后直接 HTTP POST
 // 到 evwatch 所在设备，不再依赖 iCloud 云盘目录同步。

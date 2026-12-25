@@ -28,6 +28,7 @@ import (
 	"evwatch/internal/config"
 	"evwatch/internal/core"
 	"evwatch/internal/smscode"
+	"evwatch/internal/update"
 )
 
 //go:embed resources/icon.png
@@ -55,6 +56,19 @@ type app struct {
 	pnWeComNote      *ui.Signal[string]
 	pnBarkNote       *ui.Signal[string]
 	pnSaveNote       *ui.Signal[string]
+	pnLowPct         *ui.Signal[string]
+	pnMilestones     *ui.Signal[string]
+	pnRuleStart      *ui.Signal[bool]
+	pnRuleEnd        *ui.Signal[bool]
+	pnRuleMile       *ui.Signal[bool]
+	pnRuleLow        *ui.Signal[bool]
+	pnTgStart        *ui.Signal[bool]
+	pnTgFull         *ui.Signal[bool]
+	pnAllNote        *ui.Signal[string]
+	upd              *ui.Signal[updateState]
+	updAPIURL        string
+	downloadDir      string
+	updAutoDone      bool
 	xNote            *ui.Signal[string]
 	win              *mygo.Window
 	loginInfo        *ui.Signal[tailgLoginInfo]
@@ -111,6 +125,9 @@ type app struct {
 	alerts           *core.AlertEngine
 	logs             *ui.Signal[[]LogItem]
 	logFilter        *ui.Signal[int]
+	logMu            sync.Mutex
+	logBuf           []LogItem
+	logHost          *ui.Context
 	nextLogSeq       int
 	themeApplied     bool
 	guideOpen        *ui.Signal[bool]
@@ -143,8 +160,8 @@ func newApp() *app {
 	}
 	info := loadTailgLoginInfo(root)
 	hist := loadHistory(root, 24*time.Hour, 500)
-	alerts := core.NewAlertEngine(filepath.Join(root, "data", ".gui_alert_state.json"), nil, 0)
-	loadStateDB("alert_state", &alerts.State)
+	// GUI 与后台 daemon 共用配置目录下的 alerts_state.json（跨进程锁内重读），避免两边各推一遍
+	alerts := core.NewAlertEngine(sharedAlertStatePath(), loadSourcesConfig().Watch.Milestones, loadSourcesConfig().Watch.LowPercent)
 	a := &app{
 		tab:             ui.NewSignal(0),
 		snap:            ui.NewSignal(first),
@@ -224,6 +241,8 @@ func newApp() *app {
 	}
 	initSrcCfg := loadSourcesConfig()
 	a.notifyOn.Set(loadSourcesConfig().Notify.LocalEnabled)
+	a.initPushRuleDrafts()
+	a.upd = ui.NewSignal(updateState{StatusText: "尚未检查更新"})
 	a.relayNote = ui.NewSignal("")
 	a.initRelayBroker()
 	a.rebuildBatteryDrafts(initSrcCfg)
@@ -275,7 +294,7 @@ func chargeLabel(n int) string {
 	}
 }
 
-var tabLabels = []string{"仪表盘", "充电桩", "数据源", "小哈扩展", "推送通知", "登录中心", "日志", "设置"}
+var tabLabels = []string{"仪表盘", "充电桩", "数据源", "小哈扩展", "推送通知", "登录中心", "日志", "设置", "关于"}
 
 func tabIndex(name string) int {
 	for i, n := range tabLabels {
@@ -313,6 +332,10 @@ func (a *app) isNarrow() bool { return a.size != nil && a.size.Get().Width < 600
 // view is the window: header, tabs, and the selected page.
 // On a phone (<600 DIP) the header stacks and the tabs become a dropdown.
 func (a *app) view() {
+	if a.logHost == nil {
+		a.logHost = ui.Current()
+		a.logHost.Post(a.syncLogsOnMount)
+	}
 	a.size = ui.Current().Size()
 	applyBrandTheme(a)
 	ui.Show(func() bool { return a.guideOpen.Get() }, a.guideView, func() {
@@ -335,7 +358,7 @@ func (a *app) mobileShell() {
 			rb.Label("刷新").Style(s.Width(36), s.Height(36), s.Padding(0), s.BorderWidth(0), s.Background(s.Transparent), s.Justify(s.Center), s.Align(s.Center)).OnClick(a.manualRefreshOnline)
 			rb.Children(func() { ui.Icon(svgFor("refresh")).Style(s.Width(20), s.Height(20)) })
 		})
-		ui.TabPanels(a.tab, a.dashboardView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView).Style(s.Padding(12, 12, 0, 14))
+		ui.TabPanels(a.tab, a.dashboardView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(12, 12, 0, 14))
 		// 原生侧滑抽屉（支持手势滑关、点遮罩关闭）
 		a.mobileDrawer(a.drawerOpen, 272, a.mobileDrawerContent)
 	})
@@ -382,7 +405,7 @@ func (a *app) mobileDrawerContent() {
 			ui.Icon(svgFor("compass")).Style(s.Width(16), s.Height(16))
 			ui.Text("新手引导").Style(sidebarLabelStyle(false))
 		})
-		ui.Text("v2.0").Style(small)
+		ui.Text("v" + update.CurrentVersion).Style(small)
 	})
 }
 
@@ -403,21 +426,12 @@ func (a *app) desktopShell() {
 				ui.Text("自适应轮询").Style(small)
 				ui.Button("刷新").OnClick(a.manualRefreshOnline)
 			})
-			ui.TabPanels(a.tab, a.dashboardView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView).Style(s.Padding(20, 20, 18, 28))
+			ui.TabPanels(a.tab, a.dashboardView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(20, 20, 18, 28))
 		})
 	})
 }
 
 // notifyVoltageChange shows a system notification when a refresh changes the voltage.
-func notifyVoltageChange(name string, before, after float64) {
-	if !mygo.NotificationsSupported() || before == after {
-		return
-	}
-	_ = mygo.NewNotification(mygo.NotificationOptions{
-		Title: "evwatch 电巡",
-		Body:  fmt.Sprintf("%s电压变化：%.2f → %.2f V", name, before, after),
-	}).Show()
-}
 
 // refreshAllOnline refreshes both sources: the zero=empty first-run screen uses it.
 func (a *app) refreshAllOnline() {
@@ -437,9 +451,6 @@ func (a *app) refreshXiaohaOnline() {
 	if b, ok := a.selectedDashBattery(); ok && b.Source == "xiaoha" && b.BatteryNo != "" {
 		no = b.BatteryNo
 	}
-	before := a.snap.Get().XVolt
-	prevStat := a.snap.Peek().XChargeStat
-	prevOK := a.snap.Peek().OK
 	a.xBusy.Set(true)
 	a.xNote.Set("正在请求小哈电池接口…")
 	c := ui.Current()
@@ -479,10 +490,6 @@ func (a *app) refreshXiaohaOnline() {
 			}
 			recalc(&sn)
 			a.snap.Set(sn)
-			if msg := chargeTransitionAlert(prevStat, sn.XChargeStat, sn.XSOC, sn.XCurrent, prevOK); msg != "" {
-				a.logf("提醒", msg)
-				a.pushAlert(msg)
-			}
 			saveSnapshotDB(sn)
 			a.hist.Set(loadHistory(root, 24*time.Hour, 500))
 			a.cells.Set(v.Cells)
@@ -492,9 +499,6 @@ func (a *app) refreshXiaohaOnline() {
 			for _, msg := range a.evaluateAlerts(sn) {
 				a.logf("提醒", msg)
 				a.pushAlert(msg)
-			}
-			if a.notifyOn.Get() {
-				notifyVoltageChange("小哈", before, v.Volt)
 			}
 		})
 	}()
@@ -507,7 +511,6 @@ func (a *app) refreshTailgOnline() {
 		return
 	}
 	root := a.root.Get()
-	before := a.snap.Get().TVolt
 	a.busy.Set(true)
 	a.liveNote.Set("正在请求台铃电池接口…")
 	c := ui.Current()
@@ -539,9 +542,6 @@ func (a *app) refreshTailgOnline() {
 			a.liveNote.Set(fmt.Sprintf("在线刷新成功: %.1f V", v))
 			a.stepTailgAfterFetch(v)
 			a.logf("遥测状态", fmt.Sprintf("台铃 %.2fV %s", v, a.tgDash.Peek().R.Label()))
-			if a.notifyOn.Get() {
-				notifyVoltageChange("台铃", before, v)
-			}
 		})
 	}()
 }
@@ -581,7 +581,7 @@ func (a *app) settingsView() {
 				ui.Text("自适应轮询（常开，无需开关）").Style(s.FontWeight(s.Bold))
 				ui.Text(a.pollNote).Style(s.FontSize(13))
 				ui.Text("下面两个数字分别控制：平时没充电多久查一次、充电时多久查一次").Style(small)
-				ui.Row().Style(s.Gap(10)).Children(func() {
+				ui.Row().Style(s.Gap(10), s.Align(s.End), s.Wrap(true)).Children(func() {
 					ui.Column().Style(s.Gap(4), s.Width(170)).Children(func() {
 						ui.Text("平时未充电（秒）").Style(fieldLabel)
 						ui.TextInput(a.pollIdleDraft).Label("静默轮询间隔秒数").Placeholder("60").Style(s.Width(s.Fill))
@@ -590,10 +590,10 @@ func (a *app) settingsView() {
 						ui.Text("充电时（秒，0=自动）").Style(fieldLabel)
 						ui.TextInput(a.pollActiveDraft).Label("充电活跃间隔秒数，填0自动").Placeholder("0=自动30秒").Style(s.Width(s.Fill))
 					})
-				})
-				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 					ui.Button("保存轮询设置").OnClick(a.savePollSettings)
-					ui.Text(a.pollSaveMsg).Style(small)
+				})
+				ui.Show(func() bool { return a.pollSaveMsg.Get() != "" }, func() {
+					ui.Text(func() string { return a.pollSaveMsg.Get() }).Style(small)
 				})
 				ui.Text("参考实测：BMS 静置时约 22 分钟才主动上报一次，太快只会拿云端缓存；桩侧订单空闲 120s / 充电 60s 查询，连续失败退避 15 分钟。").Style(small)
 				if runtime.GOOS == "darwin" {

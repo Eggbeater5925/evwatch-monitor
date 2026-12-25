@@ -11,7 +11,8 @@ func (a *app) pushAlert(text string) {
 	localSeg := "本机 未开启"
 	localOK := false
 	if nc.LocalEnabled && mygoNotifSupported() {
-		if err := newLocalNotification("小哈电巡", text); err == nil {
+		title, body := notify.SplitTitleBody(text)
+		if err := newLocalNotification(title, body); err == nil {
 			localSeg, localOK = "本机 ✓", true
 		} else {
 			localSeg = "本机 ✗(" + shortChannelErr(err) + ")"

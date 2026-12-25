@@ -39,19 +39,45 @@ func equalLogItems(a, b []LogItem) bool {
 	return true
 }
 
+// appendLogItem 可从任意后台 goroutine 安全调用：日志切片由 logMu 保护，而 MyGo Signal.Set
+// 必须在 UI 线程执行（Signal.Set 同步触发 effect 并使用全局上下文栈，后台 goroutine 直接 Set
+// 会和主线程帧内重建并发踩踏同一根栈，曾引发 pop slice bounds out of range panic）。
 func (a *app) appendLogItem(it LogItem) {
+	a.logMu.Lock()
 	a.nextLogSeq++
 	it.Seq = a.nextLogSeq
 	if it.Time == "" {
 		it.Time = time.Now().Format("15:04:05")
 	}
 	it.Msg = redactSensitiveText(it.Msg)
-	old := a.logs.Peek()
-	n := append(append([]LogItem{}, old...), it)
+	n := append(append([]LogItem{}, a.logBuf...), it)
 	if len(n) > 200 {
 		n = n[len(n)-200:]
 	}
-	a.logs.Set(n)
+	a.logBuf = n
+	out := append([]LogItem(nil), n...)
+	host := a.logHost
+	a.logMu.Unlock()
+
+	if host != nil {
+		host.Post(func() { a.logs.Set(out) })
+	}
+	// 窗口/Tester 尚未挂载时先只写入 logBuf，挂载首帧由 view() 在 UI 线程一次性同步到 a.logs。
+}
+
+// logSnapshot 线程安全地返回当前日志快照（供后台或测试在无 UI 帧时读取，不直接 Peek 无锁 Signal）。
+func (a *app) logSnapshot() []LogItem {
+	a.logMu.Lock()
+	defer a.logMu.Unlock()
+	return append([]LogItem(nil), a.logBuf...)
+}
+
+func (a *app) syncLogsOnMount() {
+	a.logMu.Lock()
+	defer a.logMu.Unlock()
+	if len(a.logBuf) > 0 {
+		a.logs.Set(append([]LogItem(nil), a.logBuf...))
+	}
 }
 
 // logf 记录一条普通运行/状态日志（不订阅信号，goroutine 与 UI 线程都可调用）。
@@ -114,7 +140,7 @@ func (a *app) logView() {
 			ui.Text("运行日志").Style(cardTitle)
 			ui.Text("推送事件合并成一条，看清时间、内容、各渠道结果").Style(small)
 			ui.Spacer()
-			ui.Button("清空日志").OnClick(func() { a.logs.Set(nil) })
+			ui.Button("清空日志").OnClick(func() { a.logMu.Lock(); a.logBuf = nil; a.logMu.Unlock(); a.logs.Set(nil) })
 		})
 		// 筛选切换按钮
 		ui.Row().Style(s.Gap(8)).Children(func() {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -114,10 +116,37 @@ func tailgLoginWithCode(ctx context.Context, root, code, mobile string) (string,
 // keep core imported for callers to use gradually
 var _ = core.New
 
+func sharedAlertStatePath() string {
+	return filepath.Join(filepath.Dir(effectiveConfigPath()), "alerts_state.json")
+}
+
 func (a *app) evaluateAlerts(sn snapshot) []string {
-	msgs := a.alerts.Evaluate(sn.XBatteryNo, int(sn.XSOC), sn.XChargeStat == 1)
-	saveStateDB("alert_state", a.alerts.State)
-	return msgs
+	c := loadSourcesConfig()
+	rules := core.ResolveAlertRules(c)
+	capAh := estimateCapacityAh(sn.XRemain, sn.XSOC)
+	sample := core.AlertSample{
+		Name:       a.batteryAliasFor(sn.XBatteryNo),
+		BatteryNo:  sn.XBatteryNo,
+		Volt:       sn.XVolt,
+		SOC:        sn.XSOC,
+		Current:    sn.XCurrent,
+		ChargeStat: sn.XChargeStat,
+		Charging:   sn.XChargeStat == 1,
+		Remain:     sn.XRemain,
+		Endurance:  sn.XEndurance,
+		CapacityAh: capAh,
+	}
+	return a.alerts.EvaluateWith(sample, rules, sharedAlertStatePath())
+}
+
+// estimateCapacityAh 由剩余容量与当前 SOC 反推满充容量，用于估算还需多久充满（误差比固定默认更小）。
+func estimateCapacityAh(remainStr string, soc float64) float64 {
+	s := strings.TrimSpace(strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(remainStr)), "AH"))
+	remainAh, err := strconv.ParseFloat(s, 64)
+	if err == nil && remainAh > 0 && soc >= 5 && soc <= 100 {
+		return remainAh / (soc / 100)
+	}
+	return 0
 }
 
 type historyPoint = core.HistoryPoint

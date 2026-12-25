@@ -32,13 +32,13 @@ func TestPushAlertMergesChannelsIntoSingleLogEntry(t *testing.T) {
 	a.pushAlert("电池推送测试：SOC 达到 90%")
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		items := a.logs.Peek()
+		items := a.logSnapshot()
 		if len(items) > 0 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	items := a.logs.Peek()
+	items := a.logSnapshot()
 	pushCnt := 0
 	var got LogItem
 	for _, it := range items {

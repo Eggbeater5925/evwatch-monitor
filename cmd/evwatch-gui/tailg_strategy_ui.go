@@ -129,10 +129,10 @@ func (a *app) stepTailgAfterFetch(v float64) {
 		return
 	}
 	if r.State == core.StateFull && prevState != core.StateFull && sc.NotifyFull {
-		a.pushAlert(fmt.Sprintf("台铃已充满：%.2f V（%s）", v, r.Reason))
+		a.pushAlert(core.FormatTailgFullNotice(v, r.Reason))
 	}
 	if r.State == core.StateCharging && prevState != core.StateCharging && sc.NotifyStart {
-		a.pushAlert(fmt.Sprintf("台铃开始充电：%.2f V（电压在涨）", v))
+		a.pushAlert(core.FormatTailgStartNotice(v))
 	}
 }
 
@@ -258,7 +258,7 @@ func (a *app) tailgStrategyPanel() {
 	d := a.tgStrat
 	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 		ui.Text("台铃电压充电策略 · 配置与校准").Style(s.FontWeight(s.Bold))
-		ui.Text("沿用原策略：只凭电压序列判断「充电中 / 已到顶 / 已充满」，不走台铃 App 不可信的百分比。改完保存后界面与后台守护服务同时生效。").Style(small)
+		ui.Text("沿用原策略：只凭电压序列判断「充电中 / 已到顶 / 已充满」，不走台铃 App 不可信的百分比。参数改完点「保存并校准策略」生效；下方开关即点即生效。").Style(small)
 
 		// 化学体系按钮：2×2 等宽排列，窄屏不出现 3+1 落单
 		ui.Text("化学体系").Style(fieldLabel)
@@ -337,10 +337,18 @@ func (a *app) tailgStrategyPanel() {
 			ui.Text("优先级：串数 > 满充电压 > 标称电压").Style(small)
 		})
 
-		ui.Switch(d.NotifyFull, "进入「已充满」时推送")
-		ui.Switch(d.NotifyStart, "进入「充电中」时推送")
+		ui.Switch(d.NotifyFull, "进入「已充满」时推送").OnChange(func() {
+			a.autoSaveTailgSwitch(false, d.NotifyFull.Peek(), "台铃页")
+		})
+		ui.Switch(d.NotifyStart, "进入「充电中」时推送").OnChange(func() {
+			a.autoSaveTailgSwitch(true, d.NotifyStart.Peek(), "台铃页")
+		})
 		ui.Show(func() bool { return d.Chem.Get() == "unknown" }, func() {
-			ui.Switch(d.AllowHoldUnknown, "未声明体系时也允许「持平」判满（铅酸不建议开）")
+			ui.Switch(d.AllowHoldUnknown, "未声明体系时也允许「持平」判满（铅酸不建议开）").OnChange(func() {
+				a.persistConfigNow(func(c *config.Config) {
+					c.Src("tailg")["allow_hold_unknown"] = d.AllowHoldUnknown.Peek()
+				}, a.tgSaveNote, "开关已自动生效")
+			})
 		})
 
 		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
