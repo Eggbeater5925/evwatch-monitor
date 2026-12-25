@@ -62,6 +62,7 @@ type app struct {
 	pnRuleEnd         *ui.Signal[bool]
 	pnRuleMile        *ui.Signal[bool]
 	pnRuleLow         *ui.Signal[bool]
+	pnRuleRide        *ui.Signal[bool]
 	pnTgStart         *ui.Signal[bool]
 	pnTgFull          *ui.Signal[bool]
 	pnAllNote         *ui.Signal[string]

@@ -31,6 +31,7 @@ func (a *app) initPushRuleDrafts() {
 	a.pnRuleEnd = ui.NewSignal(r.End)
 	a.pnRuleMile = ui.NewSignal(r.Milestones)
 	a.pnRuleLow = ui.NewSignal(r.Low)
+	a.pnRuleRide = ui.NewSignal(core.RideConfigFromConfig(c).Enabled)
 	tg := c.Src("tailg")
 	a.pnTgStart = ui.NewSignal(tgBoolDefault(tg, "notify_start", true))
 	a.pnTgFull = ui.NewSignal(tgBoolDefault(tg, "notify_full", true))
@@ -239,6 +240,9 @@ func (a *app) pushRulesCard() {
 		})
 		ui.Switch(a.pnRuleLow, "非充电时低于阈值推送低电量提醒").OnChange(func() {
 			a.autoSaveRuleSwitch("low", a.pnRuleLow.Peek())
+		})
+		ui.Switch(a.pnRuleRide, "骑行记录推送（车启动/关闭：推本次行驶时长与电量消耗）").OnChange(func() {
+			a.autoSaveRuleSwitch("ride", a.pnRuleRide.Peek())
 		})
 		ui.Divider()
 		ui.Text("台铃电压充电策略推送（开关即点即生效，与台铃页同步）").Style(fieldLabel)
@@ -451,6 +455,8 @@ func (a *app) autoSaveRuleSwitch(which string, v bool) {
 			c.Notify.Rules.Milestones = config.BoolPtr(v)
 		case "low":
 			c.Notify.Rules.Low = config.BoolPtr(v)
+		case "ride":
+			c.Watch.RideEnabled = config.BoolPtr(v)
 		}
 	}, a.pnSaveNote, "开关已自动生效")
 }

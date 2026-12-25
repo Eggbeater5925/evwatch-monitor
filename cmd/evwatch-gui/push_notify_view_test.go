@@ -186,3 +186,26 @@ func strInts(in []int) []string {
 	}
 	return out
 }
+
+func TestPushRideRecordSwitchAutoSaves(t *testing.T) {
+	seedTempSourcesConfig(t, sampleSourcesConfig())
+	a := newApp()
+	tt := ui.NewTester(a.view, 980, 2000)
+	if err := tt.Click("推送通知"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("骑行记录推送（车启动/关闭：推本次行驶时长与电量消耗）") {
+		t.Fatalf("ride switch missing: %q", tt.Texts())
+	}
+	if err := tt.Click("骑行记录推送（车启动/关闭：推本次行驶时长与电量消耗）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	saved, err := config.Load(effectiveConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Watch.RideEnabled == nil || *saved.Watch.RideEnabled {
+		t.Fatalf("ride switch click should auto-save Watch.RideEnabled=false: %+v", saved.Watch.RideEnabled)
+	}
+}
