@@ -114,7 +114,7 @@ func fetchGpsPoint(ctx context.Context, s hbSession, batteryNo string) (gpsPoint
 			out.Lat = v
 		}
 		if v, ok := loc["locateTime"]; ok && v != nil {
-			out.Time = fmt.Sprint(v)
+			out.Time = gpsTime(v)
 		}
 		if out.Address != "" || out.Lat != 0 || out.Lng != 0 {
 			return out, nil
