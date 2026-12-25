@@ -766,6 +766,79 @@ def part_g() -> bool:
     return ok
 
 
+def part_h() -> bool:
+    """H. 骑行记录（车启动/车关闭）：放电判定、静默/充电结束、电量消耗文案、状态落盘"""
+    import tempfile
+
+    from evwatch import battery_watch as bw
+
+    ok = True
+    fd, path = tempfile.mkstemp(suffix='.json')
+    os.close(fd)
+    os.remove(path)   # 让 RideState 自己新建
+
+    def snap(ts, soc, cur, cap='17.10Ah', volt=64.95, rt=None):
+        return {'ts': ts, 'soc': soc, 'current': cur, 'remainCapacity': cap,
+                'volt': volt, 'reportTime': rt or ts * 1000}
+
+    try:
+        r = bw.RideState(2.0, 300, path)
+        # 1) 待机 -0.17A 不算车启动
+        if r.feed(snap(1000, 39, -0.17, '17.55Ah')) or r.riding:
+            print('  ✗ 待机电流被当成骑行')
+            ok = False
+        # 2) 放电 -6.32A 车启动：记录起点
+        t = 1798101000
+        r.feed(snap(t, 38, -6.32, '17.10Ah', 64.95))
+        if not (r.riding and r.start_ts == t and r.start_soc == 38 and r.last_move_ts == t):
+            print(f'  ✗ 车启动未记录：%r' % {k: getattr(r, k) for k in bw.RIDE_FIELDS})
+            ok = False
+        # 3) 红灯 200s 无放电 → 不结束
+        if r.feed(snap(t + 100, 38, 0.0)) or r.feed(snap(t + 200, 38, 0.0)):
+            print('  ✗ 短暂停顿被误判车关闭')
+            ok = False
+        # 4) 再放电 -23.36A 更新终点（用 reportTime 的事件时间）
+        r.feed(snap(t + 300, 37, -23.36, '16.65Ah', 64.06, rt=(t + 240) * 1000))
+        if r.last_move_ts != t + 240 or r.last_soc != 37:
+            print('  ✗ 终点未更新')
+            ok = False
+        # 5) 静默 300s → 车关闭，推一条汇总
+        msgs = r.feed(snap(t + 600, 37, 0.0, '16.65Ah'))
+        want = ('【电池】', '本次行驶', '38% → 37%', '0.45Ah', '4 分 0 秒')
+        if len(msgs) != 1 or any(x not in msgs[0] for x in want):
+            print(f'  ✗ 车关闭文案异常：{msgs}')
+            ok = False
+        else:
+            print('  车启动/关闭文案：OK')
+        if r.riding or r.start_ts is not None:
+            print('  ✗ 车关闭后状态未清空')
+            ok = False
+        # 6) 落盘恢复
+        r.feed(snap(t + 700, 37, -12.0, '16.65Ah'))
+        r2 = bw.RideState(2.0, 300, path)
+        if not (r2.riding and r2.start_ts == t + 700 and r2.start_soc == 37):
+            print('  ✗ 状态落盘/恢复失败')
+            ok = False
+        # 7) 充电确认 → 立即结束
+        msgs2 = r2.feed(snap(t + 760, 37, 2.47, '16.65Ah'), charging=True)
+        if len(msgs2) != 1 or r2.riding:
+            print('  ✗ 充电确认未结束行程')
+            ok = False
+        # 8) 结束后落盘状态
+        if bw.RideState(2.0, 300, path).riding:
+            print('  ✗ 结束后状态仍显示骑行')
+            ok = False
+        if ok:
+            print('  骑行记录（放电判定/静默/充电/落盘）：OK')
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    print(f'  骑行记录：{"OK" if ok else "FAIL"}')
+    return ok
+
+
 def main() -> int:
     print('A. 离线向量测试')
     ok_a = part_a()
@@ -781,7 +854,9 @@ def main() -> int:
     ok_f = part_f()
     print('G. 雷风（lfcharge）')
     ok_g = part_g()
-    good = ok_a and ok_b and ok_c and ok_d and ok_e and ok_f and ok_g
+    print('H. 骑行记录（车启动/车关闭）')
+    ok_h = part_h()
+    good = ok_a and ok_b and ok_c and ok_d and ok_e and ok_f and ok_g and ok_h
     print('结果:', 'PASS' if good else 'FAIL')
     return 0 if good else 1
 

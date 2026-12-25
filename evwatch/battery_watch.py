@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -464,6 +465,153 @@ class ChargeState:
         return out
 
 
+# ────────────────────────── 骑行记录（车启动 / 车关闭） ──────────────────────────
+#
+# 小哈 BMS 的电流（current）在骑行放电时是**负值**（实测 -6 ~ -35A），静止 0A，
+# 待机 -0.1~-0.2A，充电为正（+4~+13A）。所以：
+#   * 车启动：current ≤ -ride_current（默认 2A，-0.17A 待机不算）
+#   * 车关闭：连续 ride_silence（默认 300s）没再放电，或充电状态确认（ChargeState 防抖后）
+# 起止用电池上报时间 reportTime（没有就退回采样时间）；结束电量取「最后一次看到放电」那次上报。
+# 状态落盘 .ride_state.json，进程重启不丢当前行程。
+
+RIDE_FIELDS = ('start_ts', 'start_soc', 'start_cap', 'start_volt',
+               'last_move_ts', 'last_soc', 'last_cap', 'last_volt')
+
+
+def _ah(v) -> float | None:
+    """'17.10Ah' / 17.1 → 17.1；解析不了返回 None"""
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    m = re.search(r'-?\d+(?:\.\d+)?', str(v))
+    return float(m.group()) if m else None
+
+
+def _ride_event_ts(s: dict) -> int:
+    """数据事件时间：优先电池上报时间 reportTime（毫秒/秒都兼容），否则退回采样时间 ts"""
+    rt = s.get('reportTime')
+    if rt not in (None, ''):
+        try:
+            v = float(rt)
+            if v > 1e11:
+                v /= 1000.0
+            if v > 1_600_000_000:
+                return int(v)
+        except (TypeError, ValueError):
+            pass
+    return int(s.get('ts') or time.time())
+
+
+def _dur_text(sec: int) -> str:
+    sec = max(0, int(sec))
+    h, r = divmod(sec, 3600)
+    m, s2 = divmod(r, 60)
+    if h:
+        return f'{h} 小时 {m} 分'
+    if m:
+        return f'{m} 分 {s2} 秒'
+    return f'{s2} 秒'
+
+
+def ride_end_text(r: dict) -> str:
+    """本次行驶汇总：起止时间 + 行驶时长 + 电量消耗（SOC 百分点 / Ah / 度）"""
+    secs = max(0, int(r['last_move_ts']) - int(r['start_ts']))
+    bits = [f"本次行驶 {time.strftime('%H:%M', time.localtime(r['start_ts']))} → "
+            f"{time.strftime('%H:%M', time.localtime(r['last_move_ts']))}，共 {_dur_text(secs)}"]
+    s0, s1 = r.get('start_soc'), r.get('last_soc')
+    if s0 is not None and s1 is not None:
+        d = s0 - s1
+        bits.append(f"电量 {s0}% → {s1}%（{'耗' if d >= 0 else '增'} {abs(d):g}%）")
+    ah0, ah1 = r.get('start_cap'), r.get('last_cap')
+    if ah0 is not None and ah1 is not None:
+        dah = abs(ah0 - ah1)
+        line = f'耗电 {dah:.2f}Ah'
+        v0, v1 = r.get('start_volt'), r.get('last_volt')
+        if v0 and v1:
+            wh = dah * (float(v0) + float(v1)) / 2.0
+            line += f' ≈ {wh / 1000:.2f} 度'
+        bits.append(line)
+    return '【电池】' + '；'.join(bits)
+
+
+class RideState:
+    """出行状态机：feed 快照 → 返回该推的「本次行驶结束」文案（车启动只记日志/落盘）。"""
+
+    def __init__(self, ride_current: float = 2.0, silence: int = 300,
+                 state_path: str | None = None):
+        self.ride_current = float(ride_current)
+        self.silence = max(1, int(silence))
+        self.riding = False
+        for k in RIDE_FIELDS:
+            setattr(self, k, None)
+        self.last_seen_ts: int | None = None
+        self.state_path = state_path
+        self._load()
+
+    def _load(self):
+        if not self.state_path or not os.path.exists(self.state_path):
+            return
+        try:
+            d = json.load(open(self.state_path, encoding='utf-8'))
+            self.riding = bool(d.get('riding'))
+            for k in RIDE_FIELDS:
+                setattr(self, k, d.get(k))
+            self.last_seen_ts = d.get('last_seen_ts')
+        except Exception:
+            pass
+
+    def save(self):
+        if not self.state_path:
+            return
+        try:
+            d = {'riding': self.riding, 'last_seen_ts': self.last_seen_ts}
+            for k in RIDE_FIELDS:
+                d[k] = getattr(self, k)
+            json.dump(d, open(self.state_path, 'w', encoding='utf-8'), ensure_ascii=False)
+        except Exception:
+            pass
+
+    def _reset(self):
+        self.riding = False
+        for k in RIDE_FIELDS:
+            setattr(self, k, None)
+        self.last_seen_ts = None
+
+    def feed(self, s: dict, charging: bool | None = None) -> list[str]:
+        """喂一次快照，返回要推送的消息（通常为空；车关闭时一条）。"""
+        out: list[str] = []
+        now = int(s.get('ts') or time.time())
+        ev = _ride_event_ts(s)
+        cur = s.get('current')
+        soc = s.get('soc')
+        cap = _ah(s.get('remainCapacity'))
+        volt = s.get('volt')
+        move = cur is not None and float(cur) <= -self.ride_current
+
+        if move:
+            if not self.riding:
+                self.riding = True
+                self.start_ts, self.start_soc, self.start_cap, self.start_volt = ev, soc, cap, volt
+                print(f"   🛵 车启动：{time.strftime('%H:%M:%S', time.localtime(ev))}"
+                      f"  SOC {soc if soc is not None else '?'}%"
+                      + (f'  电流 {cur}A' if cur is not None else ''))
+            self.last_move_ts, self.last_soc, self.last_cap, self.last_volt = ev, soc, cap, volt
+            self.last_seen_ts = now
+        elif self.riding:
+            idle = now - (self.last_seen_ts or now)
+            if charging is True or idle >= self.silence:
+                r = {k: getattr(self, k) for k in RIDE_FIELDS}
+                if r.get('start_ts') and r.get('last_move_ts'):
+                    out.append(ride_end_text(r))
+                    print(f"   🛵 车关闭：{time.strftime('%H:%M:%S', time.localtime(r['last_move_ts']))}"
+                          f"  SOC {r.get('last_soc')}%"
+                          f"（{'充电确认' if charging is True else f'静默 {idle}s'}）")
+                self._reset()
+        self.save()
+        return out
+
+
 def mask_phone(p: str) -> str:
     """日志里不出现完整手机号：134****5358（规则统一在 evwatch/redact.py）"""
     return redact.phone(p)
@@ -577,6 +725,13 @@ def main() -> int:
     ap.add_argument('--webhook', help='企业微信机器人地址')
     ap.add_argument('--text', default='【电池】测试消息', help='notify 子命令要发的文字')
     ap.add_argument('--send', action='store_true', help='sim 时真的推送（默认只打印）')
+    ap.add_argument('--ride-state', default=paths.data('.ride_state.json'),
+                    help='骑行状态文件（车启动/关闭的起止电量与时间，重启续算）')
+    ap.add_argument('--ride-current', type=float, default=2.0,
+                    help='放电电流阈值 A：current ≤ -N 视为车启动（默认 2.0）')
+    ap.add_argument('--ride-silence', type=int, default=300,
+                    help='连续 N 秒没有放电/充电确认，视为车关闭（默认 300）')
+    ap.add_argument('--no-ride', action='store_true', help='不记录骑行')
     args = ap.parse_args()
 
     try:
@@ -614,6 +769,10 @@ def main() -> int:
                 print(f"[{soc:3d}% {cs(sample)}] {msg}")
                 if args.send:
                     push(session, msg, args)
+        print('[骑行演示] ' + ride_end_text({
+            'start_ts': t0 + 3600, 'last_move_ts': t0 + 3600 + 860,
+            'start_soc': 38, 'last_soc': 34, 'start_cap': 17.1, 'last_cap': 15.3,
+            'start_volt': 64.95, 'last_volt': 63.96}))
         print('\n（模拟结束：以上是实际会推送的消息，未发送）' if not args.send else '\n（已真实发送）')
         return 0
 
@@ -663,6 +822,8 @@ def main() -> int:
                      start_push=not args.no_start_push,
                      debounce=getattr(args, 'flip_confirm', 2),
                      hold=getattr(args, 'flip_hold', 180))
+    ride = None if args.no_ride else RideState(args.ride_current, args.ride_silence,
+                                               args.ride_state)
 
     # 启动横幅：重定向到文件时也要能立刻看到「我活着」
     print(f'===== {time.strftime("%Y-%m-%d %H:%M:%S")} 启动 =====')
@@ -674,6 +835,9 @@ def main() -> int:
     print(f'推送   : {"钉钉" if (args.dingtalk or session.get("dingtalk_webhook")) else "未配置"}'
           f'   续期: {"开启 " + mask_phone(args.relogin_mobile) if args.relogin_mobile else "关闭"}')
     print(f'CSV    : {os.path.abspath(args.csv)}')
+    if ride is not None:
+        print(f'骑行   : 电流 ≤ -{args.ride_current:g}A 记车启动，静默 {args.ride_silence}s '
+              f'或充电确认记车关闭（{os.path.abspath(args.ride_state)}）')
 
     sink = CsvSink(args.csv, CSV_HEADER)
     login_alerted = False
@@ -738,6 +902,11 @@ def main() -> int:
             for msg in st.feed(s):
                 print('   -> ' + msg)
                 push(session, msg, args)
+
+            if ride is not None:
+                for msg in ride.feed(s, charging=st.charging):
+                    print('   -> ' + msg)
+                    push(session, msg, args)
 
         except ApiError as e:
             if e.code == 401001:      # 用户未绑定电池：换电/归还期间会持续出现
