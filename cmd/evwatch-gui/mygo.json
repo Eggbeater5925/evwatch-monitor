@@ -2,7 +2,7 @@
   "name": "evwatch",
   "slug": "evwatch",
   "identifier": "com.evwatch.gui",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "comment": "evwatch 电巡 — 小哈智电 × 台铃 电压仪表盘",
   "out": "build",
   "ios": {
