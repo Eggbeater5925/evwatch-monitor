@@ -11,10 +11,32 @@ jobs:
   go-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.4'
+      # 不用 actions/checkout@v4 等 GitHub 托管 action：Gitea 的 runner 在国内，拉 github.com 会超时。
+      # 用 runner 自带的 GITHUB_SERVER_URL / GITHUB_TOKEN 直接 clone 当前仓库（GitHub 上同样可用）。
+      - name: Checkout (no external action)
+        env:
+          REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          AUTH=$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')
+          git -c http.extraHeader="Authorization: Basic $AUTH" clone --depth 1 "$URL" .
+          if [ -n "$GITHUB_SHA" ] && [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+            git -c http.extraHeader="Authorization: Basic $AUTH" fetch --depth 1 origin "$GITHUB_SHA"
+            git checkout --detach FETCH_HEAD
+          fi
+
+      - name: Go toolchain (use runner-provided go, no setup-go action)
+        run: |
+          if ! command -v go >/dev/null 2>&1; then
+            for p in /opt/hostedtoolcache/go/*/x64/bin /usr/local/go/bin; do
+              if [ -x "$p/go" ]; then echo "$p" >> "$GITHUB_PATH"; break; fi
+            done
+          fi
+          PATH=$(cat "$GITHUB_PATH" 2>/dev/null || true)
+          echo "go: $(command -v go || true)"
+          go version || (ls -d /opt/hostedtoolcache/go/*/x64/bin /usr/local/go/bin 2>/dev/null || true)
+
       - name: Go tests
         run: go test ./...
 
