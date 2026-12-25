@@ -28,11 +28,29 @@
   <img src="docs/screenshots/mobile-tailg.png" width="280" alt="手机端台铃充电策略">
 </p>
 
-**多端实时充电状态适配**（免上架：左为 iOS 灵动岛展开态 `ActivityKit`，右为 Android 16+ 原生 Live Updates 在 HyperOS 小米背屏的实时显示；ColorOS 17 流体云亦可通过原生「流体云显示实时活动」开关触发）
+**多端实时充电状态适配**（全部免上架白名单，演示数据）
+
+- **iOS 灵动岛 & 锁屏实时活动**（`ActivityKit` + WidgetKit：紧凑态、展开态、锁屏实时活动卡片）
 
 <p>
-  <img src="docs/screenshots/ios-dynamic-island.png" width="320" alt="iOS 灵动岛充电实时活动">
-  <img src="docs/screenshots/android-hyperos-rear.png" width="320" alt="HyperOS 小米背屏实时充电显示">
+  <img src="docs/screenshots/ios-island-1.png" width="200" alt="iOS 灵动岛紧凑态">
+  <img src="docs/screenshots/ios-island-2.png" width="280" alt="iOS 灵动岛展开态">
+  <img src="docs/screenshots/ios-live-activity.png" width="280" alt="iOS 锁屏实时活动">
+</p>
+
+- **HyperOS 超级岛 & 小米背屏**（Android 16+ 原生 Live Updates：焦点胶囊、展开卡片、小米背屏实时显示）
+
+<p>
+  <img src="docs/screenshots/hyperos-island-2.png" width="200" alt="HyperOS 灵动岛紧凑态">
+  <img src="docs/screenshots/hyperos-island-1.png" width="280" alt="HyperOS 灵动岛展开态">
+  <img src="docs/screenshots/hyperos-rear.png" width="260" alt="HyperOS 小米背屏实时显示">
+</p>
+
+- **ColorOS 17 流体云**（Android 16+ 原生 Live Updates：流体云胶囊态与展开卡片）
+
+<p>
+  <img src="docs/screenshots/coloros-fluid-1.png" width="280" alt="ColorOS 流体云胶囊态">
+  <img src="docs/screenshots/coloros-fluid-2.png" width="280" alt="ColorOS 流体云展开态">
 </p>
 
 ## 主要功能
