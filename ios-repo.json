@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.7",
+          "date": "2026-12-25",
+          "localizedDescription": "补齐登录中心全部输入框占位提示与窄屏换行；iOS 后台退出通知改回普通级别并保留 3 秒延时，兼容全清后台手势。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.7/evwatch-2.0.7-ios-arm64-unsigned.ipa",
+          "size": 8738409,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.6",
           "date": "2026-12-25",
           "localizedDescription": "新增多端自动轮询总开关；iOS 后台保活支持「混音静音音频」与「低功耗定位（隐藏蓝标）」双模式，并新增上滑退出秒弹与 120s 本地通知看门狗提醒。",
