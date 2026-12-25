@@ -141,6 +141,7 @@ type app struct {
 	guideOpen         *ui.Signal[bool]
 	iosKeepAliveOn    *ui.Signal[bool]
 	iosKeepAliveNote  *ui.Signal[string]
+	backupNote        *ui.Signal[string]
 	drawerOpen        *ui.Signal[bool]
 	svcNote           *ui.Signal[string]
 	svcMsg            *ui.Signal[string]
@@ -277,6 +278,7 @@ func newApp() *app {
 	a.svcMsg = ui.NewSignal("")
 	a.iosKeepAliveOn = ui.NewSignal(initSrcCfg.Watch.IOSKeepAlive)
 	a.iosKeepAliveNote = ui.NewSignal("")
+	a.backupNote = ui.NewSignal("")
 	if runtime.GOOS == "ios" && initSrcCfg.Watch.IOSKeepAlive {
 		go a.applyIOSKeepAlive(true, false)
 	}
@@ -709,6 +711,7 @@ func (a *app) settingsView() {
 				}).Style(small)
 			})
 
+			a.backupCard()
 			a.relaySettingsPanel()
 		})
 	})

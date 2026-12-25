@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.5",
+          "date": "2026-12-25",
+          "localizedDescription": "新增跨端数据备份与迁移（导出/导入 .zip 备份包，适配 Mac 与手机互通及 iOS 文件选择器）；包含 iOS 灵动岛充电进度、低功耗后台定位保活与通知授权引导。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.5/evwatch-2.0.5-ios-arm64-unsigned.ipa",
+          "size": 8730891,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.4",
           "date": "2026-12-25",
           "localizedDescription": "新增 iOS 自签未签名版（含 WidgetKit 灵动岛充电进度 + 低功耗后台定位保活 + 通知授权引导）、Android 16+ 原生 Live Updates / ColorOS 流体云 / 小米背屏实时进度适配。",
