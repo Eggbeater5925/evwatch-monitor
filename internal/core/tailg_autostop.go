@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,9 +11,6 @@ import (
 
 	"evwatch/internal/config"
 	"evwatch/internal/proclock"
-	"evwatch/internal/source/chargeland"
-	"evwatch/internal/source/lfcharge"
-	"evwatch/internal/source/tower"
 )
 
 // TgAutoStopConfig 台铃充满自动停桩配置（存于 Sources["tailg"]，默认关闭，用户显式开启才执行）。
@@ -56,13 +52,8 @@ type TailgOrderInfo struct {
 	AccountName   string
 	OrderID       string
 	Key           string // "platform:accountID:orderID"
-	PlugID        any    // 铁塔 endCharge 需要的 plugId
 	ElapsedMin    float64
-	ChargeCode    string // 充电啦停单需要
-	Gun           int
-	GatewayMac    string // 雷风停单需要
-	DeviceNo      string
-	DeviceNumber  string
+	Ref           any // 平台私有订单句柄（ChargerAdapter 自己解释）
 }
 
 // TailgAutoStopState 持久化的判停进度（<configDir>/tailg_autostop.json），GUI 与后台守护共享，
@@ -108,11 +99,12 @@ func saveTailgAutoStopState(configDir string, st TailgAutoStopState) {
 	}
 }
 
-// EvaluateTailgAutoStop 纯函数：根据上一状态、配置、当前活跃订单（nil 表示无在充订单）和最新台铃策略读数，
+// EvaluateAutoStop 纯函数：根据上一状态、配置、当前活跃订单（nil 表示无在充订单）和最新「满电信号」，
 // 计算新状态以及本轮是否应执行停单。无外部副作用，便于精确单测所有安全护栏。
-func EvaluateTailgAutoStop(st TailgAutoStopState, sc TgAutoStopConfig, order *TailgOrderInfo, r Reading, now time.Time) (next TailgAutoStopState, stop bool, reason string) {
+// 它不认识电池品牌/充电桩平台：信号由电池侧产出，订单/停单由 ChargerAdapter 提供。
+func EvaluateAutoStop(st TailgAutoStopState, sc TgAutoStopConfig, order *TailgOrderInfo, sig BatteryFullSignal, now time.Time) (next TailgAutoStopState, stop bool, reason string) {
 	next = st
-	next.LastState, next.LastVolt, next.LastCheckedAt = r.State, r.Volt, now.Unix()
+	next.LastState, next.LastVolt, next.LastCheckedAt = sig.State, sig.Volt, now.Unix()
 
 	if !sc.Enabled || order == nil {
 		next.OrderKey, next.Streak, next.FailCount, next.SeenCharging = "", 0, 0, false
@@ -132,7 +124,7 @@ func EvaluateTailgAutoStop(st TailgAutoStopState, sc TgAutoStopConfig, order *Ta
 		next.Streak = 0
 		return next, false, "该订单已执行过自动停，跳过重复停单"
 	}
-	if r.State == StateCharging || r.State == StateAtPeak {
+	if sig.SeenCharging {
 		next.SeenCharging = true
 	}
 
@@ -140,7 +132,7 @@ func EvaluateTailgAutoStop(st TailgAutoStopState, sc TgAutoStopConfig, order *Ta
 	if order.ElapsedMin > elapsedMin {
 		elapsedMin = order.ElapsedMin
 	}
-	if r.State != StateFull {
+	if !sig.Confirmed {
 		next.Streak = 0
 		next.LastCountAt = 0
 		return next, false, ""
@@ -161,23 +153,12 @@ func EvaluateTailgAutoStop(st TailgAutoStopState, sc TgAutoStopConfig, order *Ta
 	if next.Streak < sc.Confirm {
 		return next, false, fmt.Sprintf("判满确认 %d/%d 次", next.Streak, sc.Confirm)
 	}
-	return next, true, fmt.Sprintf("%s，电压 %.2f V，连续确认 %d 次", r.Reason, r.Volt, next.Streak)
+	return next, true, fmt.Sprintf("%s，电压 %.2f V，连续确认 %d 次", sig.Reason, sig.Volt, next.Streak)
 }
 
-func tailgPlatformLabel(p string) string {
-	switch p {
-	case "tower":
-		return "中国铁塔"
-	case "pile":
-		return "麦希充"
-	case "huiming":
-		return "荟铭充电"
-	case "chargeland":
-		return "充电啦"
-	case "lfcharge":
-		return "雷风"
-	}
-	return p
+// EvaluateTailgAutoStop 兼容旧调用：把台铃电压策略的 Reading 转成通用 BatteryFullSignal。
+func EvaluateTailgAutoStop(st TailgAutoStopState, sc TgAutoStopConfig, order *TailgOrderInfo, r Reading, now time.Time) (next TailgAutoStopState, stop bool, reason string) {
+	return EvaluateAutoStop(st, sc, order, r.FullSignal(), now)
 }
 
 func (o TailgOrderInfo) key() string {
@@ -236,79 +217,22 @@ func queryTailgActiveOrders(ctx context.Context, cfg *config.Config) ([]TailgOrd
 			defer wg.Done()
 			cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
-			var found *TailgOrderInfo
-			var err error
-			switch accCopy.Platform {
-			case "tower":
-				data, e := app.TowerClientForAccount(&accCopy).Charging(cctx)
-				if e != nil {
-					err = e
-					break
+			adapter, ok := ChargerAdapterFor(accCopy.Platform)
+			if !ok {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = fmt.Errorf("不支持的平台 %s", accCopy.Platform)
 				}
-				sn := tower.SnapshotFromData(data)
-				if sn != nil && sn.OrderNum != "" {
-					found = &TailgOrderInfo{
-						Platform: "tower", Account: accCopy, AccountID: accCopy.ID, AccountName: accCopy.Name,
-						OrderID: sn.OrderNum, PlugID: sn.PlugID, ElapsedMin: sn.ElapsedS / 60,
-					}
-				}
-			case "pile":
-				sn, e := app.PileClientForAccount(&accCopy).Snapshot(cctx)
-				if e != nil {
-					err = e
-					break
-				}
-				if sn != nil && sn.Active && sn.OrderID != "" {
-					found = &TailgOrderInfo{
-						Platform: "pile", Account: accCopy, AccountID: accCopy.ID, AccountName: accCopy.Name,
-						OrderID: sn.OrderID,
-					}
-				}
-			case "huiming":
-				sn, e := app.HuimingClientForAccount(&accCopy).Snapshot(cctx)
-				if e != nil {
-					err = e
-					break
-				}
-				if sn != nil && sn.Active && sn.OrderID != "" {
-					em := 0.0
-					if sn.StartTime > 0 {
-						em = time.Since(time.Unix(sn.StartTime, 0)).Minutes()
-					}
-					found = &TailgOrderInfo{
-						Platform: "huiming", Account: accCopy, AccountID: accCopy.ID, AccountName: accCopy.Name,
-						OrderID: sn.OrderID, ElapsedMin: math.Max(0, em),
-					}
-				}
-			case "chargeland":
-				sn, e := app.ChargelandClientForAccount(&accCopy).Snapshot(cctx)
-				if e != nil {
-					err = e
-					break
-				}
-				if sn != nil && sn.Active && sn.OrderNo != "" {
-					em := chargeland.ElapsedMinutes(sn, time.Now().Unix())
-					found = &TailgOrderInfo{
-						Platform: "chargeland", Account: accCopy, AccountID: accCopy.ID, AccountName: accCopy.Name,
-						OrderID: sn.OrderNo, ChargeCode: sn.ChargeCode, Gun: sn.Gun, ElapsedMin: math.Max(0, float64(em)),
-					}
-				}
-			case "lfcharge":
-				sn, e := app.LfchargeClientForAccount(&accCopy).Snapshot(cctx)
-				if e != nil {
-					err = e
-					break
-				}
-				if sn != nil && sn.Active && sn.OrderNo != "" {
-					found = &TailgOrderInfo{
-						Platform: "lfcharge", Account: accCopy, AccountID: accCopy.ID, AccountName: accCopy.Name,
-						OrderID: sn.OrderNo, GatewayMac: sn.GatewayMac, DeviceNo: sn.DeviceNo, DeviceNumber: sn.DeviceNum,
-						ElapsedMin: math.Max(0, float64(lfcharge.ElapsedMinutes(sn, time.Now().Unix()))),
-					}
-				}
+				mu.Unlock()
+				return
 			}
+			found, err := adapter.ActiveOrder(cctx, app, &accCopy)
 			if found != nil {
-				found.PlatformLabel = tailgPlatformLabel(found.Platform)
+				found.Platform = accCopy.Platform
+				found.Account = accCopy
+				found.AccountID = accCopy.ID
+				found.AccountName = accCopy.Name
+				found.PlatformLabel = adapter.Label()
 				found.Key = found.key()
 			}
 			mu.Lock()
@@ -329,26 +253,14 @@ func queryTailgActiveOrders(ctx context.Context, cfg *config.Config) ([]TailgOrd
 }
 
 func executeTailgOrderStop(ctx context.Context, cfg *config.Config, o TailgOrderInfo) error {
+	adapter, ok := ChargerAdapterFor(o.Platform)
+	if !ok {
+		return fmt.Errorf("不支持的平台 %s", o.Platform)
+	}
 	app := New(cfg)
 	sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	switch o.Platform {
-	case "tower":
-		return app.TowerClientForAccount(&o.Account).EndCharge(sctx, o.PlugID, o.OrderID, true)
-	case "pile":
-		_, err := app.PileClientForAccount(&o.Account).StopOrder(sctx, o.OrderID)
-		return err
-	case "huiming":
-		_, err := app.HuimingClientForAccount(&o.Account).CloseCharge(sctx, o.OrderID)
-		return err
-	case "chargeland":
-		_, err := app.ChargelandClientForAccount(&o.Account).StopCharge(sctx, o.OrderID, o.ChargeCode, o.Gun, 1)
-		return err
-	case "lfcharge":
-		_, err := app.LfchargeClientForAccount(&o.Account).StopCharge(sctx, o.GatewayMac, o.DeviceNo, o.DeviceNumber, "", "", o.OrderID)
-		return err
-	}
-	return fmt.Errorf("不支持的平台 %s", o.Platform)
+	return adapter.StopOrder(sctx, app, &o.Account, &o)
 }
 
 var tailgAutoStopRunMu sync.Mutex
