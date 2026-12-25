@@ -32,7 +32,7 @@ func effectiveConfigPath() string {
 
 var (
 	bmsSources    = []string{"xiaoha", "tailg"}
-	platformOrder = []string{"tower", "pile", "huiming"}
+	platformOrder = []string{"tower", "pile", "huiming", "chargeland", "lfcharge"}
 )
 
 func equalStrings(a, b []string) bool {
@@ -66,6 +66,10 @@ func platformName(src string) string {
 		return "麦希充"
 	case "huiming":
 		return "荟铭"
+	case "chargeland":
+		return "充电啦"
+	case "lfcharge":
+		return "雷风"
 	default:
 		return src
 	}
@@ -79,6 +83,10 @@ func platformShortName(src string) string {
 		return "麦希充"
 	case "huiming":
 		return "荟铭"
+	case "chargeland":
+		return "充电啦"
+	case "lfcharge":
+		return "雷风"
 	default:
 		return src
 	}

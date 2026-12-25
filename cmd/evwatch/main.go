@@ -37,6 +37,8 @@ Usage:
   evwatch tower status|list|watch|stop|start|login-send|login|relogin|whoami
   evwatch pile [login --phone]|watch [--once]
   evwatch huiming [watch --once]
+  evwatch chargeland status|stop
+  evwatch lfcharge status|stop
   evwatch db path|init|stats|import-csv [--battery file]
   evwatch autostart show|status|install|uninstall
   evwatch daemon [--once] [--interval seconds]
@@ -95,6 +97,10 @@ func main() {
 		os.Exit(cmdPile(stripAccountArg("pile", os.Args[2:])))
 	case "huiming":
 		os.Exit(cmdHuiming(stripAccountArg("huiming", os.Args[2:])))
+	case "chargeland":
+		os.Exit(cmdChargeland(stripAccountArg("chargeland", os.Args[2:])))
+	case "lfcharge":
+		os.Exit(cmdLfcharge(stripAccountArg("lfcharge", os.Args[2:])))
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -412,7 +418,10 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 				MosTemp:    sn.MosTemp,
 				HasTemp:    sn.EnvTemp != 0 || sn.MosTemp != 0,
 			}
-			for _, m := range eng.EvaluateWith(sample, rules, filepath.Join(alertDir, "alerts_state.json")) {
+			msgs := eng.EvaluateWith(sample, rules, filepath.Join(alertDir, "alerts_state.json"))
+			rt := core.NewRideTracker(filepath.Join(alertDir, "ride_state.json"), core.RideConfigFromConfig(c))
+			msgs = append(msgs, rt.Feed(core.RideSample{TS: time.Now().Unix(), Current: sn.Current, SOC: sn.SOC, Cap: core.ParseAh(sn.Remain), Volt: sn.Volt}, charging)...)
+			for _, m := range msgs {
 				parts := []string{}
 				for _, r := range notify.PushResults(c.Notify, m) {
 					if !r.Configured {

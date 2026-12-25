@@ -49,6 +49,13 @@ type WatchConfig struct {
 	IntervalActiveSec int   `json:"interval_active_sec,omitempty"` // 活跃轮询间隔（秒），0=自动 max(30, interval/3)
 	LowPercent        int   `json:"low_percent"`
 	Milestones        []int `json:"milestones"`
+	// 充电状态防抖（a735db6）：连续 N 次同结果且持续 Hold 秒才认翻转。缺省 2 / 180；FlipConfirm=1 关闭。
+	FlipConfirm int `json:"flip_confirm,omitempty"`
+	FlipHold    int `json:"flip_hold,omitempty"`
+	// 骑行记录（贡献提交 497a539）：默认开启；RideEnabled=false 可关掉。
+	RideEnabled *bool   `json:"ride_enabled,omitempty"`
+	RideCurrent float64 `json:"ride_current,omitempty"` // 放电电流阈值 A，默认 2.0
+	RideSilence int     `json:"ride_silence,omitempty"` // 静默秒数，默认 600
 }
 
 // NotifyRules 控制各类告警是否推送与阈值参数；开关用 *bool 以区分「未设置（默认开）」与「用户关闭」。

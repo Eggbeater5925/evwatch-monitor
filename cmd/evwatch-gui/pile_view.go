@@ -179,6 +179,24 @@ func queryOneAccountCharge(ctx context.Context, c *config.Config, acc config.Acc
 			return prefix + "：正在充电 " + sn.Text(), true, false
 		}
 		return prefix + "：当前无充电中订单（" + sn.Text() + "）", false, false
+	case "chargeland":
+		sn, err := app.ChargelandClient().Snapshot(ctx)
+		if err != nil {
+			return prefix + "：查询失败 " + err.Error(), false, false
+		}
+		if sn.Active {
+			return prefix + "：正在充电 " + sn.Text(), true, false
+		}
+		return prefix + "：当前无充电中订单（" + sn.Text() + "）", false, false
+	case "lfcharge":
+		sn, err := app.LfchargeClient().Snapshot(ctx)
+		if err != nil {
+			return prefix + "：查询失败 " + err.Error(), false, false
+		}
+		if sn.Active {
+			return prefix + "：正在充电 " + sn.Text(), true, false
+		}
+		return prefix + "：当前无充电中订单（" + sn.Text() + "）", false, false
 	}
 	return prefix + "：未知平台", false, false
 }

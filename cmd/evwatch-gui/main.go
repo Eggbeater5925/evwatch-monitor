@@ -509,6 +509,10 @@ func (a *app) refreshXiaohaOnline() {
 				a.logf("提醒", msg)
 				a.pushAlert(msg)
 			}
+			for _, msg := range a.evaluateRide(sn) {
+				a.logf("提醒", msg)
+				a.pushAlert(msg)
+			}
 		})
 	}()
 }
@@ -566,6 +570,7 @@ func (a *app) settingsView() {
 				for _, item := range [][3]string{
 					{"xiaoha", "token", "小哈智电"}, {"tailg", "authorization", "台铃 TAILG"},
 					{"tower", "authorization", "中国铁塔"}, {"pile", "token", "麦希充"}, {"huiming", "token", "荟铭"},
+					{"chargeland", "token", "充电啦"}, {"lfcharge", "user_id", "雷风"},
 				} {
 					it := item
 					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {

@@ -24,6 +24,12 @@ type AlertState struct {
 	StartSoc    int   `json:"start_soc"`    // 本次充电开始时的 SOC %
 	Fired       []int `json:"fired_milestones,omitempty"`
 	LowFired    bool  `json:"low_fired"`
+
+	// 充电状态防抖（a735db6 移植）：连续 PendN 次同结果且持续 FlipHold 秒才认翻转。
+	PendHas      bool  `json:"pend_has,omitempty"`
+	PendCharging bool  `json:"pend_charging,omitempty"`
+	PendN        int   `json:"pend_n,omitempty"`
+	PendSince    int64 `json:"pend_since,omitempty"`
 }
 
 type AlertEngine struct {
@@ -42,6 +48,10 @@ type AlertRules struct {
 	Low          bool
 	LowPercent   int
 	MilestoneSet []int
+	// 充电状态翻转防抖：连续 FlipConfirm 次同结果且持续 FlipHold 秒才认翻转。
+	// FlipConfirm<=1 或 FlipHold<=0 时关闭防抖（立即生效，兼容旧行为）。
+	FlipConfirm int
+	FlipHold    int
 }
 
 func boolOrDefault(p *bool, def bool) bool {
@@ -114,6 +124,13 @@ func ResolveAlertRules(c *config.Config) AlertRules {
 	if ms := ParseMilestoneCSV(r.MilestoneCSV); len(ms) > 0 {
 		miles = ms
 	}
+	flipConfirm, flipHold := 2, 180
+	if c.Watch.FlipConfirm > 0 {
+		flipConfirm = c.Watch.FlipConfirm
+	}
+	if c.Watch.FlipHold > 0 {
+		flipHold = c.Watch.FlipHold
+	}
 	return AlertRules{
 		Start:        boolOrDefault(r.Start, true),
 		End:          boolOrDefault(r.End, true),
@@ -121,6 +138,8 @@ func ResolveAlertRules(c *config.Config) AlertRules {
 		Low:          boolOrDefault(r.Low, true),
 		LowPercent:   low,
 		MilestoneSet: miles,
+		FlipConfirm:  flipConfirm,
+		FlipHold:     flipHold,
 	}
 }
 
@@ -370,6 +389,8 @@ func (e *AlertEngine) Evaluate(batteryNo string, soc int, charging bool) []strin
 		cs = 1
 	}
 	rules := AlertRules{Start: true, End: true, Milestones: true, Low: true, LowPercent: e.LowPercent, MilestoneSet: append([]int(nil), e.Milestones...)}
+	// 兼容旧签名：无时间戳序列，关闭防抖（立即生效）
+	rules.FlipConfirm = 1
 	return e.EvaluateWith(AlertSample{BatteryNo: batteryNo, SOC: float64(soc), Charging: charging, ChargeStat: cs}, rules, "")
 }
 
@@ -421,18 +442,47 @@ func (e *AlertEngine) EvaluateWith(s AlertSample, rules AlertRules, sharedPath s
 	var msgs []string
 
 	isFirst := !st.HasPrev
+
+	// 充电状态防抖：raw 是 BMS 原始判定，effCharging 是防抖后采用的状态。
+	// 连续 FlipConfirm 次同结果、且首次出现后持续 FlipHold 秒，才认作翻转（对齐 Python a735db6）。
+	effCharging := s.Charging
+	if !isFirst && rules.FlipConfirm > 1 {
+		if s.Charging == st.Charging {
+			st.PendHas, st.PendN = false, 0
+		} else {
+			if st.PendHas && st.PendCharging == s.Charging {
+				st.PendN++
+			} else {
+				st.PendHas, st.PendCharging, st.PendN, st.PendSince = true, s.Charging, 1, nowT.Unix()
+			}
+			held := nowT.Unix()-st.PendSince >= int64(rules.FlipHold)
+			if st.PendN >= rules.FlipConfirm && held {
+				effCharging = s.Charging
+			} else {
+				effCharging = st.Charging
+			}
+		}
+	}
+
 	justStarted := false
 	if isFirst {
 		// 首次观测只记录基线，不因打开软件或重启服务误推一次“开始充电/里程碑”
-		st.HasPrev, st.Charging, st.LastSoc = true, s.Charging, socInt
-		if s.Charging {
+		st.HasPrev, st.Charging, st.LastSoc = true, effCharging, socInt
+		if effCharging {
 			st.ChargeStart, st.StartSoc = nowMs, socInt
 		}
-	} else if st.Charging != s.Charging {
-		if s.Charging {
+	} else if st.Charging != effCharging {
+		if effCharging {
 			justStarted = true
 			st.ChargeStart, st.StartSoc = nowMs, socInt
-			st.Fired = nil
+			// 已经越过的里程碑直接标成已推，否则一开充就补一条「已充到 82%（本次充电约 0 分钟）」
+			pre := make([]int, 0, len(rules.MilestoneSet))
+			for _, m := range rules.MilestoneSet {
+				if s.SOC >= float64(m) {
+					pre = append(pre, m)
+				}
+			}
+			st.Fired = pre
 			st.LowFired = false
 			if rules.Start {
 				msgs = append(msgs, FormatStartNotice(s))
@@ -468,7 +518,7 @@ func (e *AlertEngine) EvaluateWith(s AlertSample, rules AlertRules, sharedPath s
 		if len(newly) > 0 {
 			top := newly[len(newly)-1]
 			maxM := rules.MilestoneSet[len(rules.MilestoneSet)-1]
-			shouldPush := (s.Charging && (st.LastSoc < top || justStarted)) || (!s.Charging && top == maxM)
+			shouldPush := (effCharging && (st.LastSoc < top || justStarted)) || (!effCharging && top == maxM)
 			if shouldPush {
 				mins := 0
 				if st.ChargeStart > 0 {
@@ -482,7 +532,7 @@ func (e *AlertEngine) EvaluateWith(s AlertSample, rules AlertRules, sharedPath s
 	}
 
 	if rules.LowPercent > 0 {
-		if !st.LowFired && !s.Charging && s.SOC <= float64(rules.LowPercent) {
+		if !st.LowFired && !effCharging && s.SOC <= float64(rules.LowPercent) {
 			if rules.Low {
 				msgs = append(msgs, FormatLowNotice(s, rules.LowPercent))
 			}
@@ -492,7 +542,7 @@ func (e *AlertEngine) EvaluateWith(s AlertSample, rules AlertRules, sharedPath s
 		}
 	}
 
-	st.Charging, st.LastSoc = s.Charging, socInt
+	st.Charging, st.LastSoc = effCharging, socInt
 	e.save()
 	return msgs
 }

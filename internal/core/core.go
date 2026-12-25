@@ -7,7 +7,9 @@ import (
 	"fmt"
 
 	"evwatch/internal/config"
+	"evwatch/internal/source/chargeland"
 	"evwatch/internal/source/huiming"
+	"evwatch/internal/source/lfcharge"
 	"evwatch/internal/source/pile"
 	"evwatch/internal/source/tailg"
 	"evwatch/internal/source/tower"
@@ -78,6 +80,15 @@ func (a *App) PileClient() *pile.Client       { return pile.New(a.Cfg) }
 func (a *App) HuimingConfigured() bool        { return huiming.CredentialsFromConfig(a.Cfg).Token != "" }
 func (a *App) HuimingClient() *huiming.Client { return huiming.New(a.Cfg) }
 
+func (a *App) ChargelandConfigured() bool {
+	return chargeland.CredentialsFromConfig(a.Cfg).Token != ""
+}
+func (a *App) ChargelandClient() *chargeland.Client { return chargeland.New(a.Cfg) }
+func (a *App) LfchargeConfigured() bool {
+	return lfcharge.CredentialsFromConfig(a.Cfg).UserID != ""
+}
+func (a *App) LfchargeClient() *lfcharge.Client { return lfcharge.New(a.Cfg) }
+
 // AccountConfig returns a shallow-derived *config.Config whose Sources[platform]
 // points at the given account's credentials, leaving all other config intact.
 // Never mutates c.
@@ -121,6 +132,12 @@ func (a *App) TowerClientForAccount(acc *config.Account) *tower.Client {
 }
 func (a *App) PileClientForAccount(acc *config.Account) *pile.Client {
 	return pile.New(AccountConfig(a.Cfg, acc))
+}
+func (a *App) ChargelandClientForAccount(acc *config.Account) *chargeland.Client {
+	return chargeland.New(AccountConfig(a.Cfg, acc))
+}
+func (a *App) LfchargeClientForAccount(acc *config.Account) *lfcharge.Client {
+	return lfcharge.New(AccountConfig(a.Cfg, acc))
 }
 func (a *App) HuimingClientForAccount(acc *config.Account) *huiming.Client {
 	return huiming.New(AccountConfig(a.Cfg, acc))

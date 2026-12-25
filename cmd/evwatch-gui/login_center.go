@@ -19,6 +19,8 @@ type loginCenterState struct {
 	tPhone, tCode        *ui.Signal[string]
 	tgPhone              *ui.Signal[string]
 	pPhone, hToken       *ui.Signal[string]
+	clToken              *ui.Signal[string]
+	lfUserID, lfOpenID   *ui.Signal[string]
 	note                 *ui.Signal[string]
 	asNew                *ui.Signal[bool]
 	targetNote           *ui.Signal[string]
@@ -31,6 +33,7 @@ var loginCenter = &loginCenterState{
 	xPhone: ui.NewSignal(""), xCode: ui.NewSignal(""), xSSID: ui.NewSignal(""),
 	tPhone: ui.NewSignal(""), tCode: ui.NewSignal(""), tgPhone: ui.NewSignal(""),
 	pPhone: ui.NewSignal(""), hToken: ui.NewSignal(""),
+	clToken: ui.NewSignal(""), lfUserID: ui.NewSignal(""), lfOpenID: ui.NewSignal(""),
 	note: ui.NewSignal(""), asNew: ui.NewSignal(false), targetNote: ui.NewSignal(""),
 	formTab: ui.NewSignal("xiaoha"), scroll: ui.NewScrollState(),
 }
@@ -45,6 +48,10 @@ func loginFormLabel(v string) string {
 		return "麦希充（充电平台）"
 	case "huiming":
 		return "荟铭（充电平台）"
+	case "chargeland":
+		return "充电啦（充电平台）"
+	case "lfcharge":
+		return "雷风（充电平台）"
 	case "tailg":
 		return "台铃 TAILG（整车电压）"
 	default:
@@ -53,7 +60,7 @@ func loginFormLabel(v string) string {
 }
 
 func prepareNeedsAsNew(platform string) bool {
-	return platform == "tower" || platform == "pile" || platform == "huiming"
+	return platform == "tower" || platform == "pile" || platform == "huiming" || platform == "chargeland" || platform == "lfcharge"
 }
 
 func (l *loginCenterState) prepareAddNew(platform, batteryID string) {
@@ -86,7 +93,7 @@ func (a *app) loginCenterView() {
 			// 1. 登录表单卡：选平台 → 只看一张表单
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.Text("登录 / 添加账号").Style(s.FontWeight(s.Bold))
-				ui.SelectNamed(loginCenter.formTab, []string{"xiaoha", "tower", "pile", "huiming", "tailg"}, loginFormLabel).Label("选择平台").Style(s.Width(s.Fill), s.MaxWidth(360))
+				ui.SelectNamed(loginCenter.formTab, []string{"xiaoha", "tower", "pile", "huiming", "chargeland", "lfcharge", "tailg"}, loginFormLabel).Label("选择平台").Style(s.Width(s.Fill), s.MaxWidth(360))
 				ui.Show(func() bool { return prepareNeedsAsNew(loginCenter.formTab.Get()) }, func() {
 					ui.Switch(loginCenter.asNew, "作为新账号添加（不覆盖已登录的其他号）")
 				})
@@ -102,6 +109,10 @@ func (a *app) loginCenterView() {
 						a.loginPileForm()
 					case "huiming":
 						a.loginHuimingForm()
+					case "chargeland":
+						a.loginChargelandForm()
+					case "lfcharge":
+						a.loginLfchargeForm()
 					case "tailg":
 						a.loginTailgForm()
 					default:
@@ -537,3 +548,73 @@ func (l *loginCenterState) saveHuiming(a *app) {
 }
 
 func (l *loginCenterState) noteLater(u *ui.Context, msg string) { u.Post(func() { l.note.Set(msg) }) }
+
+// ── 充电啦（第三家充电平台）登录：粘贴 wxtoken · 雷风（第四家）：填 userId（+可选 openId） ──
+
+func (a *app) loginChargelandForm() {
+	ui.Text("充电啦 · token 登录").Style(s.FontWeight(s.Bold))
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.clToken).Password(func() bool { return a.privacyOn.Get() }).Label("充电啦 token").Style(s.Width(260))
+		ui.PrimaryButton("保存 token").OnClick(func() { loginCenter.saveChargeland(a) })
+	})
+}
+
+func (a *app) loginLfchargeForm() {
+	ui.Text("雷风 · 用户 ID 登录").Style(s.FontWeight(s.Bold))
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.lfUserID).Label("雷风 userId").Style(s.Width(180))
+		ui.TextInput(loginCenter.lfOpenID).Label("雷风 openId（可选）").Style(s.Width(180))
+		ui.PrimaryButton("保存雷风账号").OnClick(func() { loginCenter.saveLfcharge(a) })
+	})
+}
+
+func (l *loginCenterState) saveChargeland(a *app) {
+	c := loadSourcesConfig()
+	tok := strings.TrimSpace(l.clToken.Get())
+	if tok == "" {
+		l.note.Set("请先粘贴充电啦 token")
+		return
+	}
+	data := config.CopyMap(c.Src("chargeland"))
+	data["token"] = tok
+	newAcc := c.UpsertAccount("chargeland", "", c.Str("chargeland", "mobile"), data, l.asNew.Get())
+	extra := ""
+	if bname := bindAccountToBattery(c, l.forBatteryID, newAcc.ID); bname != "" {
+		extra = "，并已绑定到电池「" + bname + "」"
+	}
+	if err := c.Save(effectiveConfigPath()); err != nil {
+		l.note.Set("充电啦 token 保存失败: " + err.Error())
+		return
+	}
+	l.asNew.Set(false)
+	l.targetNote.Set("")
+	l.forBatteryID = ""
+	l.note.Set("充电啦 token 已保存并写入平台账号" + extra)
+}
+
+func (l *loginCenterState) saveLfcharge(a *app) {
+	c := loadSourcesConfig()
+	uid := strings.TrimSpace(l.lfUserID.Get())
+	if uid == "" {
+		l.note.Set("请先填写雷风 userId")
+		return
+	}
+	data := config.CopyMap(c.Src("lfcharge"))
+	data["user_id"] = uid
+	if oid := strings.TrimSpace(l.lfOpenID.Get()); oid != "" {
+		data["open_id"] = oid
+	}
+	newAcc := c.UpsertAccount("lfcharge", "", c.Str("lfcharge", "mobile"), data, l.asNew.Get())
+	extra := ""
+	if bname := bindAccountToBattery(c, l.forBatteryID, newAcc.ID); bname != "" {
+		extra = "，并已绑定到电池「" + bname + "」"
+	}
+	if err := c.Save(effectiveConfigPath()); err != nil {
+		l.note.Set("雷风账号保存失败: " + err.Error())
+		return
+	}
+	l.asNew.Set(false)
+	l.targetNote.Set("")
+	l.forBatteryID = ""
+	l.note.Set("雷风账号已保存并写入平台账号" + extra)
+}

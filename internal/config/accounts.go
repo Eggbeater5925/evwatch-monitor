@@ -6,7 +6,7 @@ import (
 )
 
 // ChargePlatforms 支持多账号的充电平台渠道（对应 CLI/GUI 的充电桩平台）。
-var ChargePlatforms = []string{"tower", "pile", "huiming"}
+var ChargePlatforms = []string{"tower", "pile", "huiming", "chargeland", "lfcharge"}
 
 // Account 是一个充电平台下的一个登录账号（手机号 + 该平台完整凭证）。
 // 同一平台可以有多个 Account；Primary=true 的那个账号会同步到 Sources[platform]，
@@ -85,7 +85,7 @@ func (c *Config) newAccountID(platform string) string {
 }
 
 func defaultAccountName(platform string) string {
-	m := map[string]string{"tower": "铁塔账号", "pile": "麦希充账号", "huiming": "荟铭账号"}
+	m := map[string]string{"tower": "铁塔账号", "pile": "麦希充账号", "huiming": "荟铭账号", "chargeland": "充电啦账号", "lfcharge": "雷风账号"}
 	if s := m[platform]; s != "" {
 		return s
 	}

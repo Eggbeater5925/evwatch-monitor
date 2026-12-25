@@ -35,7 +35,7 @@ func (a *app) guideStepInfos() [4]guideStepStatus {
 	// 1. 登录账号：小哈（BMS）必需，充电平台至少一个更好
 	xOK := c.Str("xiaoha", "token") != "" || c.Str("xiaoha", "ticket") != ""
 	chargeLogins := 0
-	for _, p := range []string{"tower", "pile", "huiming"} {
+	for _, p := range []string{"tower", "pile", "huiming", "chargeland", "lfcharge"} {
 		if config.HasAccountCredential(p, c.Src(p)) {
 			chargeLogins++
 		}
