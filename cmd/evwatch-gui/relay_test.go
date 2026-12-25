@@ -60,3 +60,25 @@ func TestAutoRelogin303RespectsCooldownAndConfig(t *testing.T) {
 }
 
 type coreReloginOptsAlias = core.ReloginOpts
+
+func TestRegenerateNtfyTopic(t *testing.T) {
+	seedTempSourcesConfig(t, sampleSourcesConfig())
+	a := newApp()
+	c := loadSourcesConfig()
+	if c.CodeRelay.NtfyTopic == "" {
+		c.CodeRelay.NtfyTopic = "evwatch-oldtopic1234567890abcdef"
+		_ = c.Save(effectiveConfigPath())
+	}
+	old := loadSourcesConfig().CodeRelay.NtfyTopic
+	a.regenerateNtfyTopic()
+	now := loadSourcesConfig().CodeRelay.NtfyTopic
+	if now == old || len(now) != len("evwatch-")+24 {
+		t.Fatalf("topic not regenerated: old=%q now=%q", old, now)
+	}
+	if !strings.HasPrefix(now, "evwatch-") {
+		t.Fatalf("topic has wrong prefix: %q", now)
+	}
+	if !strings.Contains(a.relayNote.Peek(), "已重新生成") {
+		t.Fatalf("note missing: %q", a.relayNote.Peek())
+	}
+}

@@ -138,6 +138,10 @@ func (a *app) relaySettingsPanel() {
 				a.relayNote.Set("已复制公网推送地址到剪贴板")
 			})
 		})
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Button("重新生成主题").OnClick(a.regenerateNtfyTopic)
+			ui.Text("旧地址立即失效；需把 iPhone 快捷指令里的「推送地址 URL」同步换成新地址").Style(small)
+		})
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Button("测试公网收码（60 秒窗口）").OnClick(a.testNtfyWindow)
 			ui.Text(a.ntfyTestNote).Style(small)

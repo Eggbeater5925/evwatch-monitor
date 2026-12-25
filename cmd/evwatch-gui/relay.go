@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"sync"
@@ -169,7 +171,28 @@ func (a *app) manualTestAutoRelogin() {
 	}()
 }
 
+// regenerateNtfyTopic 重新生成公网 ntfy 私密主题（旧地址立即弃用）。
+func (a *app) regenerateNtfyTopic() {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		a.relayNote.Set("生成新主题失败: " + err.Error())
+		return
+	}
+	c := loadSourcesConfig()
+	c.CodeRelay.NtfyTopic = "evwatch-" + hex.EncodeToString(b[:])
+	if c.CodeRelay.NtfyServer == "" {
+		c.CodeRelay.NtfyServer = "https://ntfy.sh"
+	}
+	if err := c.Save(effectiveConfigPath()); err != nil {
+		a.relayNote.Set("保存新主题失败: " + err.Error())
+		return
+	}
+	a.srcVersion.Set(a.srcVersion.Peek() + 1)
+	a.relayNote.Set("已重新生成公网主题：旧地址立即失效，请把 iPhone 快捷指令的「推送地址 URL」换成新的公网地址")
+}
+
 func (a *app) displayNtfyPushURL(privacy bool) string {
+	_ = a.srcVersion.Get()
 	c := loadSourcesConfig()
 	full := smscode.NtfyPushURL(smscode.NtfyOptions{Server: c.CodeRelay.NtfyServer, Topic: c.CodeRelay.NtfyTopic})
 	if !privacy {
