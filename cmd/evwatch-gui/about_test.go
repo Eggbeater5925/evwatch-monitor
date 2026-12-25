@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,14 +23,27 @@ func TestAboutPageCheckUpdateAndDownload(t *testing.T) {
 	notesMd := "## 2.1 更新\n- 优化通知\n- 新增检查更新"
 	// 用支持完整 URL 的 mock server
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/pkg.dmg") || strings.HasSuffix(r.URL.Path, "/pkg.apk") {
+		if strings.HasSuffix(r.URL.Path, "/pkg.bin") {
 			_, _ = w.Write([]byte("fake-installer-binary-content"))
 			return
 		}
+		// 按当前测试宿主平台给一个能匹配的附件名（GitHub/Gitea CI 是 linux/amd64）
+		assetName := "evwatch-2.1-linux-amd64.tar.gz"
+		switch runtime.GOOS {
+		case "darwin":
+			if runtime.GOARCH == "arm64" {
+				assetName = "evwatch-2.1-macos-AppleSilicon-arm64.dmg"
+			} else {
+				assetName = "evwatch-2.1-macos-Intel-amd64.dmg"
+			}
+		case "windows":
+			assetName = "evwatch-2.1-windows-" + runtime.GOARCH + ".zip"
+		case "android":
+			assetName = "evwatch-2.1-android-arm64.apk"
+		}
 		fmt.Fprintf(w, `{"tag_name":"v2.1","name":"evwatch 电巡 2.1","body":%q,"published_at":"2026-12-25T08:00:00Z","html_url":"https://example.com/releases/v2.1","assets":[
-			{"name":"evwatch-2.1-macos-universal.dmg","browser_download_url":"%s/pkg.dmg","size":123456},
-			{"name":"evwatch-2.1-android-arm64.apk","browser_download_url":"%s/pkg.apk","size":123456}
-		]}`, notesMd, "http://"+r.Host, "http://"+r.Host)
+			{"name":%q,"browser_download_url":"%s/pkg.bin","size":123456}
+		]}`, notesMd, assetName, "http://"+r.Host)
 	}))
 	defer srv.Close()
 	_ = update.CurrentVersion
@@ -75,7 +89,7 @@ func TestAboutPageCheckUpdateAndDownload(t *testing.T) {
 		t.Fatalf("expected update found: %+v", st)
 	}
 	if st.AssetName == "" {
-		t.Fatalf("expected platform asset matched on %s", "darwin")
+		t.Fatalf("expected platform asset matched on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	if !tt.HasText("更新内容") {
 		t.Errorf("release notes not shown: %q", tt.Texts())

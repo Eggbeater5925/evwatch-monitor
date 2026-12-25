@@ -135,6 +135,16 @@ func AssetForPlatform(assets []Asset, goos, goarch string) (Asset, bool) {
 
 	switch goos {
 	case "darwin":
+		// 2.0.2 起 macOS 拆成两个单架构 DMG：macos-AppleSilicon-arm64 / macos-Intel-amd64
+		archKeys := []string{"arm64"}
+		if goarch == "amd64" || goarch == "x86_64" {
+			archKeys = []string{"amd64", "x86_64", "intel"}
+		}
+		for _, k := range archKeys {
+			if a, ok := pick(both(nameHas(k), suffix(".dmg"))); ok {
+				return a, true
+			}
+		}
 		if a, ok := pick(both(nameHas("universal"), suffix(".dmg"))); ok {
 			return a, true
 		}
@@ -142,10 +152,25 @@ func AssetForPlatform(assets []Asset, goos, goarch string) (Asset, bool) {
 			return a, true
 		}
 		return pick(suffix(".zip"))
+	case "linux":
+		if a, ok := pick(both(nameHas("linux-"+goarch), suffix(".tar.gz"))); ok {
+			return a, true
+		}
+		if a, ok := pick(both(nameHas("linux"), suffix(".tar.gz"))); ok {
+			return a, true
+		}
+		if a, ok := pick(both(nameHas("linux"), suffix(".zip"))); ok {
+			return a, true
+		}
+		return pick(suffix(".tar.gz"))
 	case "windows":
 		archKey := "windows-amd64"
 		if goarch == "arm64" {
 			archKey = "windows-arm64"
+		}
+		// 2.0.2 起 Windows 安装包命名 evwatch-setup-<ver>-<arch>.exe（不含 windows 字样）
+		if a, ok := pick(both(nameHas("-"+goarch), suffix(".exe"))); ok {
+			return a, true
 		}
 		if a, ok := pick(both(nameHas(archKey), suffix(".zip"))); ok {
 			return a, true

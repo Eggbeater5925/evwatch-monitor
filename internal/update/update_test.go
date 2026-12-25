@@ -104,3 +104,29 @@ func TestDownloadNamedUsesAssetName(t *testing.T) {
 		t.Fatalf("expected asset file name, got %s err=%v", p, err)
 	}
 }
+
+func TestAssetForSplitMacDMGsAndLinux(t *testing.T) {
+	split := []Asset{
+		{Name: "evwatch-2.0.2-macos-AppleSilicon-arm64.dmg"},
+		{Name: "evwatch-2.0.2-macos-Intel-amd64.dmg"},
+		{Name: "evwatch-setup-2.0.2-amd64.exe"},
+		{Name: "evwatch-setup-2.0.2-arm64.exe"},
+		{Name: "evwatch-2.0.2-android-arm64.apk"},
+	}
+	for _, tc := range []struct{ goos, arch, want string }{
+		{"darwin", "arm64", "evwatch-2.0.2-macos-AppleSilicon-arm64.dmg"},
+		{"darwin", "amd64", "evwatch-2.0.2-macos-Intel-amd64.dmg"},
+		{"windows", "amd64", "evwatch-setup-2.0.2-amd64.exe"},
+		{"windows", "arm64", "evwatch-setup-2.0.2-arm64.exe"},
+		{"android", "arm64", "evwatch-2.0.2-android-arm64.apk"},
+	} {
+		a, ok := AssetForPlatform(split, tc.goos, tc.arch)
+		if !ok || a.Name != tc.want {
+			t.Errorf("split pick %s/%s = %q ok=%v want %q", tc.goos, tc.arch, a.Name, ok, tc.want)
+		}
+	}
+	lin := []Asset{{Name: "evwatch-2.1-linux-amd64.tar.gz"}}
+	if a, ok := AssetForPlatform(lin, "linux", "amd64"); !ok || a.Name != "evwatch-2.1-linux-amd64.tar.gz" {
+		t.Fatalf("linux asset pick failed: %+v %v", a, ok)
+	}
+}

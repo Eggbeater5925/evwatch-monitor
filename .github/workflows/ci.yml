@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+env:
+  GOPROXY: https://goproxy.cn,direct
+
 jobs:
   go-test:
     runs-on: ubuntu-latest
