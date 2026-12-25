@@ -181,8 +181,8 @@ func (a *app) loginCenterView() {
 										if ad == nil {
 											return
 										}
-										ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-											ui.TextInput(ad).Label("备注名").Style(s.Width(200))
+										ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+											ui.TextInput(ad).Label("备注名").Placeholder("输入账号备注名（如：主号 / 副号）").Style(s.Width(200))
 											ui.PrimaryButton("保存备注").OnClick(func() {
 												a.renameSourceAccount(accID)
 												a.editingAcc.Set("")
@@ -339,16 +339,16 @@ func (a *app) loginPileForm() {
 		}
 		return "状态：未登录"
 	}).Style(small)
-	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-		ui.TextInput(loginCenter.pPhone).Label("手机号").Style(s.Width(200))
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.TextInput(loginCenter.pPhone).Label("手机号").Placeholder("输入麦希充手机号").Style(s.Width(200))
 		ui.Button("麦希充登录").OnClick(func() { loginCenter.loginPile(a) })
 	})
 }
 
 func (a *app) loginHuimingForm() {
 	ui.Text("荟铭 · token 登录").Style(s.FontWeight(s.Bold))
-	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-		ui.TextInput(loginCenter.hToken).Password(func() bool { return a.privacyOn.Get() }).Label("荟铭 token").Style(s.Width(260))
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.TextInput(loginCenter.hToken).Password(func() bool { return a.privacyOn.Get() }).Label("荟铭 token").Placeholder("粘贴荟铭请求头 token").Style(s.Width(260))
 		ui.PrimaryButton("保存 token").OnClick(func() { loginCenter.saveHuiming(a) })
 	})
 }
@@ -553,17 +553,17 @@ func (l *loginCenterState) noteLater(u *ui.Context, msg string) { u.Post(func() 
 
 func (a *app) loginChargelandForm() {
 	ui.Text("充电啦 · token 登录").Style(s.FontWeight(s.Bold))
-	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-		ui.TextInput(loginCenter.clToken).Password(func() bool { return a.privacyOn.Get() }).Label("充电啦 token").Style(s.Width(260))
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.TextInput(loginCenter.clToken).Password(func() bool { return a.privacyOn.Get() }).Label("充电啦 token").Placeholder("粘贴充电啦 wxtoken").Style(s.Width(260))
 		ui.PrimaryButton("保存 token").OnClick(func() { loginCenter.saveChargeland(a) })
 	})
 }
 
 func (a *app) loginLfchargeForm() {
 	ui.Text("雷风 · 用户 ID 登录").Style(s.FontWeight(s.Bold))
-	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-		ui.TextInput(loginCenter.lfUserID).Label("雷风 userId").Style(s.Width(180))
-		ui.TextInput(loginCenter.lfOpenID).Label("雷风 openId（可选）").Style(s.Width(180))
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.TextInput(loginCenter.lfUserID).Label("雷风 userId").Placeholder("输入雷风 userId（必填）").Style(s.Width(180))
+		ui.TextInput(loginCenter.lfOpenID).Label("雷风 openId（可选）").Placeholder("输入 openId（可选）").Style(s.Width(180))
 		ui.PrimaryButton("保存雷风账号").OnClick(func() { loginCenter.saveLfcharge(a) })
 	})
 }
