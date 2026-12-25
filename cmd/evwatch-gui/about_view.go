@@ -19,6 +19,8 @@ import (
 const (
 	projectRepoURL = "https://github.com/" + update.DefaultRepo
 	projectRelPage = projectRepoURL + "/releases"
+	// iphoneShortcutURL 是现成的 iPhone「验证码推送」快捷指令（iCloud 链接）。
+	iphoneShortcutURL = "https://www.icloud.com/shortcuts/48ab5ed5e75444cd8ff3545c4e7929b1"
 )
 
 // updateState 检查更新与下载的界面状态（全部为可比较标量，便于 Signal 直接比较去抖）。

@@ -170,6 +170,9 @@ func (a *app) guideView() {
 									})
 									ui.Button("去设置查看详情").OnClick(func() { a.guideOpen.Set(false); a.selectTab(tabIndex("设置")) })
 								})
+								ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+									ui.Link("添加 iPhone 快捷指令（iCloud）", iphoneShortcutURL).Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
+								})
 							}
 							ui.Text(info.Detail).Style(small)
 						} else {

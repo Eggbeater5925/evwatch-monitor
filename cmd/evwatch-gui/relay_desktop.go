@@ -203,5 +203,9 @@ func (a *app) relaySettingsPanel() {
 		})
 
 		ui.Text("iPhone 快捷指令配法：自动化「信息包含验证码」→「获取 URL 内容」→ 方法 POST、URL 填公网地址、请求体文本填变量「内容」。手机随时能发，电脑只在等码窗口才拉取。").Style(small)
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Link("iPhone 快捷指令 · iCloud 一键添加", iphoneShortcutURL).Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
+			ui.Text("打开链接→「获取快捷指令」→ 添加到「快捷指令」App；把里边的「推送地址 URL」换成上面的公网地址。").Style(small)
+		})
 	})
 }
