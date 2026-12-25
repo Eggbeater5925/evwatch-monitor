@@ -31,7 +31,7 @@ func tailgAuthorization(root string) (string, error) {
 	}
 	t := strings.TrimSpace(c.Authorization)
 	if t == "" {
-		return "", fmt.Errorf("config/tailg.json 里没有 authorization（先跑 tailg_login.py login）")
+		return "", fmt.Errorf("未配置台铃登录态 authorization（请先在「登录中心」完成台铃登录，或配置 authorization）")
 	}
 	return t, nil
 }

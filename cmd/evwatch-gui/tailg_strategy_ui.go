@@ -134,6 +134,9 @@ func (a *app) stepTailgAfterFetch(v float64) {
 	if r.State == core.StateCharging && prevState != core.StateCharging && sc.NotifyStart {
 		a.pushAlert(core.FormatTailgStartNotice(v))
 	}
+	if core.TgAutoStopFromConfig(loadSourcesConfig()).Enabled {
+		a.runTailgAutoStopBgAsync(r)
+	}
 }
 
 func tgStateColor(st string) s.Color {
@@ -391,6 +394,7 @@ func (a *app) tailgStrategyPanel() {
 				}
 			})
 		})
+		a.tailgAutoStopPanel()
 	})
 }
 

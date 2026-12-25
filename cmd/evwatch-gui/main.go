@@ -35,112 +35,119 @@ import (
 var trayIconData []byte
 
 type app struct {
-	tab              *ui.Signal[int]
-	snap             *ui.Signal[snapshot]
-	root             *ui.Signal[string]
-	draft            *ui.Signal[string]
-	note             *ui.Signal[string]
-	busy             *ui.Signal[bool]
-	liveNote         *ui.Signal[string]
-	xBusy            *ui.Signal[bool]
-	xFailCount       *ui.Signal[int]
-	pollNote         *ui.Signal[string]
-	pollIdleDraft    *ui.Signal[string]
-	pollActiveDraft  *ui.Signal[string]
-	pollSaveMsg      *ui.Signal[string]
-	pnDingHook       *ui.Signal[string]
-	pnDingSecret     *ui.Signal[string]
-	pnWeComHook      *ui.Signal[string]
-	pnBarkURL        *ui.Signal[string]
-	pnDingNote       *ui.Signal[string]
-	pnWeComNote      *ui.Signal[string]
-	pnBarkNote       *ui.Signal[string]
-	pnSaveNote       *ui.Signal[string]
-	pnLowPct         *ui.Signal[string]
-	pnMilestones     *ui.Signal[string]
-	pnRuleStart      *ui.Signal[bool]
-	pnRuleEnd        *ui.Signal[bool]
-	pnRuleMile       *ui.Signal[bool]
-	pnRuleLow        *ui.Signal[bool]
-	pnTgStart        *ui.Signal[bool]
-	pnTgFull         *ui.Signal[bool]
-	pnAllNote        *ui.Signal[string]
-	upd              *ui.Signal[updateState]
-	updAPIURL        string
-	downloadDir      string
-	updAutoDone      bool
-	xNote            *ui.Signal[string]
-	win              *mygo.Window
-	loginInfo        *ui.Signal[tailgLoginInfo]
-	loginCode        *ui.Signal[string]
-	loginBusy        *ui.Signal[bool]
-	loginNote        *ui.Signal[string]
-	notifyOn         *ui.Signal[bool]
-	hist             *ui.Signal[[]historyPoint]
-	histSel          *ui.Signal[int]
-	cells            *ui.Signal[[]float64]
-	limit            *ui.Signal[chargeLimit]
-	gps              *ui.Signal[gpsPoint]
-	limitDraft       *ui.Signal[string]
-	extraBusy        *ui.Signal[bool]
-	extraNote        *ui.Signal[string]
-	privacyOn        *ui.Signal[bool]
-	xDetail          *ui.Signal[string]
-	srcDrafts        map[string]*batteryDraft
-	srcAccDrafts     map[string]*ui.Signal[string]
-	srcIDs           *ui.Signal[[]string]
-	srcAccIDs        *ui.Signal[[]string]
-	srcVersion       *ui.Signal[int]
-	srcSelected      *ui.Signal[string]
-	srcMsg           *ui.Signal[string]
-	xTab             *ui.Signal[int]
-	editingAcc       *ui.Signal[string]
-	pileBattFilter   *ui.Signal[string]
-	pileMultiNote    *ui.Signal[string]
-	pileMultiResults *ui.Signal[[]accountChargeResult]
-	pileQueryBusy    *ui.Signal[bool]
-	codeBroker       *smscode.Broker
-	relayVer         *ui.Signal[int]
-	relayNote        *ui.Signal[string]
-	relayAutoOn      *ui.Signal[bool]
-	relayEnabledOn   *ui.Signal[bool]
-	relayMu          sync.Mutex
-	relayCancel      context.CancelFunc
-	relayBound       string
-	relayFxInit      bool
-	relayFxAutoInit  bool
-	ntfyEnabledOn    *ui.Signal[bool]
-	ntfyStatus       *ui.Signal[string]
-	ntfyServerDraft  *ui.Signal[string]
-	ntfyCancel       context.CancelFunc
-	ntfyMu           sync.Mutex
-	ntfyTestNote     *ui.Signal[string]
-	ntfyTestCancel   context.CancelFunc
-	smsStatus        *ui.Signal[string]
-	smsOtpGuide      *ui.Signal[string]
-	smsKeepTip       *ui.Signal[string]
-	smsDeduper       *smscode.Deduper
-	smsInboxPolling  bool
-	smsOff           func()
-	alerts           *core.AlertEngine
-	logs             *ui.Signal[[]LogItem]
-	logFilter        *ui.Signal[int]
-	logMu            sync.Mutex
-	logBuf           []LogItem
-	logHost          *ui.Context
-	nextLogSeq       int
-	themeApplied     bool
-	guideOpen        *ui.Signal[bool]
-	drawerOpen       *ui.Signal[bool]
-	svcNote          *ui.Signal[string]
-	svcMsg           *ui.Signal[string]
-	dashBattID       *ui.Signal[string]
-	tgStrat          *tgStrategyDraft
-	tgDash           *ui.Signal[tgDashSummary]
-	tgSaveNote       *ui.Signal[string]
-	smsReady         *ui.Signal[bool]
-	size             ui.Reader[ui.Size]
-	tabName          *ui.Signal[string]
+	tab               *ui.Signal[int]
+	snap              *ui.Signal[snapshot]
+	root              *ui.Signal[string]
+	draft             *ui.Signal[string]
+	note              *ui.Signal[string]
+	busy              *ui.Signal[bool]
+	liveNote          *ui.Signal[string]
+	xBusy             *ui.Signal[bool]
+	xFailCount        *ui.Signal[int]
+	pollNote          *ui.Signal[string]
+	pollIdleDraft     *ui.Signal[string]
+	pollActiveDraft   *ui.Signal[string]
+	pollSaveMsg       *ui.Signal[string]
+	pnDingHook        *ui.Signal[string]
+	pnDingSecret      *ui.Signal[string]
+	pnWeComHook       *ui.Signal[string]
+	pnBarkURL         *ui.Signal[string]
+	pnDingNote        *ui.Signal[string]
+	pnWeComNote       *ui.Signal[string]
+	pnBarkNote        *ui.Signal[string]
+	pnSaveNote        *ui.Signal[string]
+	pnLowPct          *ui.Signal[string]
+	pnMilestones      *ui.Signal[string]
+	pnRuleStart       *ui.Signal[bool]
+	pnRuleEnd         *ui.Signal[bool]
+	pnRuleMile        *ui.Signal[bool]
+	pnRuleLow         *ui.Signal[bool]
+	pnTgStart         *ui.Signal[bool]
+	pnTgFull          *ui.Signal[bool]
+	pnAllNote         *ui.Signal[string]
+	upd               *ui.Signal[updateState]
+	updAPIURL         string
+	downloadDir       string
+	updAutoDone       bool
+	tgAutoStopOn      *ui.Signal[bool]
+	tgAutoStopMin     *ui.Signal[string]
+	tgAutoStopConfirm *ui.Signal[string]
+	tgAutoNote        *ui.Signal[string]
+	tgAutoStopMu      sync.Mutex
+	tgAutoStopRun     bool
+	xNote             *ui.Signal[string]
+	win               *mygo.Window
+	loginInfo         *ui.Signal[tailgLoginInfo]
+	loginCode         *ui.Signal[string]
+	loginBusy         *ui.Signal[bool]
+	loginNote         *ui.Signal[string]
+	notifyOn          *ui.Signal[bool]
+	hist              *ui.Signal[[]historyPoint]
+	histSel           *ui.Signal[int]
+	cells             *ui.Signal[[]float64]
+	limit             *ui.Signal[chargeLimit]
+	gps               *ui.Signal[gpsPoint]
+	limitDraft        *ui.Signal[string]
+	extraBusy         *ui.Signal[bool]
+	extraNote         *ui.Signal[string]
+	privacyOn         *ui.Signal[bool]
+	xDetail           *ui.Signal[string]
+	srcDrafts         map[string]*batteryDraft
+	srcAccDrafts      map[string]*ui.Signal[string]
+	srcIDs            *ui.Signal[[]string]
+	srcAccIDs         *ui.Signal[[]string]
+	srcVersion        *ui.Signal[int]
+	srcSelected       *ui.Signal[string]
+	srcMsg            *ui.Signal[string]
+	xTab              *ui.Signal[int]
+	editingAcc        *ui.Signal[string]
+	pileBattFilter    *ui.Signal[string]
+	pileMultiNote     *ui.Signal[string]
+	pileMultiResults  *ui.Signal[[]accountChargeResult]
+	pileQueryBusy     *ui.Signal[bool]
+	codeBroker        *smscode.Broker
+	relayVer          *ui.Signal[int]
+	relayNote         *ui.Signal[string]
+	relayAutoOn       *ui.Signal[bool]
+	relayEnabledOn    *ui.Signal[bool]
+	relayMu           sync.Mutex
+	relayCancel       context.CancelFunc
+	relayBound        string
+	relayFxInit       bool
+	relayFxAutoInit   bool
+	ntfyEnabledOn     *ui.Signal[bool]
+	ntfyStatus        *ui.Signal[string]
+	ntfyServerDraft   *ui.Signal[string]
+	ntfyCancel        context.CancelFunc
+	ntfyMu            sync.Mutex
+	ntfyTestNote      *ui.Signal[string]
+	ntfyTestCancel    context.CancelFunc
+	smsStatus         *ui.Signal[string]
+	smsOtpGuide       *ui.Signal[string]
+	smsKeepTip        *ui.Signal[string]
+	smsDeduper        *smscode.Deduper
+	smsInboxPolling   bool
+	smsOff            func()
+	alerts            *core.AlertEngine
+	logs              *ui.Signal[[]LogItem]
+	logFilter         *ui.Signal[int]
+	logMu             sync.Mutex
+	logBuf            []LogItem
+	logHost           *ui.Context
+	nextLogSeq        int
+	themeApplied      bool
+	guideOpen         *ui.Signal[bool]
+	drawerOpen        *ui.Signal[bool]
+	svcNote           *ui.Signal[string]
+	svcMsg            *ui.Signal[string]
+	svcIsOn           *ui.Signal[bool]
+	dashBattID        *ui.Signal[string]
+	tgStrat           *tgStrategyDraft
+	tgDash            *ui.Signal[tgDashSummary]
+	tgSaveNote        *ui.Signal[string]
+	smsReady          *ui.Signal[bool]
+	size              ui.Reader[ui.Size]
+	tabName           *ui.Signal[string]
 }
 
 func newApp() *app {
@@ -242,6 +249,7 @@ func newApp() *app {
 	initSrcCfg := loadSourcesConfig()
 	a.notifyOn.Set(loadSourcesConfig().Notify.LocalEnabled)
 	a.initPushRuleDrafts()
+	initTailgAutoStopDrafts(a)
 	a.upd = ui.NewSignal(updateState{StatusText: "尚未检查更新"})
 	a.relayNote = ui.NewSignal("")
 	a.initRelayBroker()
@@ -257,6 +265,7 @@ func newApp() *app {
 	a.guideOpen = ui.NewSignal(false)
 	a.drawerOpen = ui.NewSignal(false)
 	a.svcNote = ui.NewSignal("")
+	a.svcIsOn = ui.NewSignal(false)
 	a.svcMsg = ui.NewSignal("")
 	a.dashBattID = ui.NewSignal(loadSourcesConfig().Str("ui", "dash_battery_id"))
 	a.tgDash = ui.NewSignal(tgDashSummary{})
@@ -622,7 +631,32 @@ func (a *app) settingsView() {
 					ui.Text(a.svcNote).Style(small)
 					ui.Text(a.svcMsg).Style(small)
 					ui.Text("服务模式 = 装系统级 LaunchDaemon 跑无界面 evwatch daemon，开机后在登录界面阶段就后台监测与推送（需一次系统管理员授权）。界面程序本身无法在登录前显示窗口，所以服务用无界面监听。").Style(small)
+				} else if runtime.GOOS == "windows" {
+					ui.Divider()
+					ui.Text("开机/登录自启（Windows）").Style(s.FontWeight(s.Bold))
+					ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Button(func() string {
+							_ = a.note.Get()
+							if autostart.GUIInstalled() {
+								return "登录后自启（打开界面）：已开启（点击关闭）"
+							}
+							return "登录后自启（打开界面）：未开启（点击开启）"
+						}).OnClick(a.toggleAutostart)
+						ui.Text(func() string { return a.note.Get() }).Style(small)
+					})
+					ui.Text("界面自启写入当前用户注册表 Run 键，普通权限即可设置、无需管理员。登录后自动打开窗口（程序本身有单实例锁，不会开出第二个窗口）。").Style(small)
+					ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Button(func() string {
+							if a.svcIsOn.Get() {
+								return "后台守护自启（无窗口运行）：已开启（点击关闭）"
+							}
+							return "后台守护自启（无窗口运行）：未开启（点击开启）"
+						}).OnClick(func() { a.toggleSystemService(ui.Current()) })
+						ui.Text(func() string { return a.svcNote.Get() }).Style(small)
+					})
+					ui.Text("后台守护自启通过 Windows 任务计划程序注册随包的 evwatch-daemon.exe（无控制台窗口），用户登录后自动在后台跑监控、充电策略和推送。Windows 未登录桌面阶段不会运行此用户任务。").Style(small)
 				}
+
 				ui.Text(func() string {
 					c := loadSourcesConfig()
 					return fmt.Sprintf("后台监控参数：每 %ds 检查 · 低电提醒 %d%% · 里程碑 %v", c.Watch.IntervalSec, c.Watch.LowPercent, c.Watch.Milestones)
@@ -658,8 +692,10 @@ func (a *app) savePollSettings() {
 }
 
 func (a *app) toggleAutostart() {
-	// 每次切换都顺手清理旧的错误 com.evwatch.agent（它曾把 GUI 二进制拼上 daemon 参数启动两个界面）
-	_ = autostart.Uninstall()
+	if runtime.GOOS == "darwin" {
+		// macOS 顺手清理旧的历史误装 agent（Windows 下绝不调用，否则会把后台 daemon 自启任务删掉）
+		_ = autostart.Uninstall()
+	}
 	if autostart.GUIInstalled() {
 		if err := autostart.UninstallGUI(); err != nil {
 			a.note.Set("关闭自启失败: " + err.Error())
@@ -677,7 +713,11 @@ func (a *app) toggleAutostart() {
 		a.note.Set("开启自启失败: " + err.Error())
 		return
 	}
-	a.note.Set("已开启登录后界面自启（重开界面即生效）")
+	if runtime.GOOS == "windows" {
+		a.note.Set("已开启登录后界面自启（下次登录自动打开，位置：" + exe + "）")
+	} else {
+		a.note.Set("已开启登录后界面自启（重开界面即生效）")
+	}
 }
 func (a *app) reload() {
 	root := strings.TrimSpace(a.root.Get())
@@ -794,8 +834,12 @@ func (a *app) autoLoop() {
 				if mode != "backoff" && !a.busy.Peek() {
 					cNow := loadSourcesConfig()
 					sc := core.TgStrategyFromConfig(cNow)
+					gateSec := sc.IntervalSec
+					if core.TgAutoStopFromConfig(cNow).Enabled && gateSec > 60 {
+						gateSec = 60
+					}
 					_, _, lastTS, hasPts := core.LastTailgStrategyState(a.tgConfigDir(), sc)
-					if cNow.Str("tailg", "authorization") != "" && (!hasPts || float64(time.Now().Unix())-lastTS >= float64(sc.IntervalSec)) {
+					if cNow.Str("tailg", "authorization") != "" && (!hasPts || float64(time.Now().Unix())-lastTS >= float64(gateSec)) {
 						a.refreshTailgOnline()
 					}
 				}

@@ -24,8 +24,7 @@ func Path(goos string) string {
 	case "linux":
 		return filepath.Join(home(), ".config", "systemd", "user", "evwatch.service")
 	case "windows":
-		p, _ := os.UserConfigDir()
-		return filepath.Join(p, "evwatch", "evwatch-autostart.xml")
+		return windowsTaskXMLPath()
 	}
 	return ""
 }
@@ -33,6 +32,10 @@ func Path(goos string) string {
 // Render returns the content for the given OS. darwin: launchd plist,
 // linux: systemd user unit, windows: Task Scheduler XML.
 func Render(goos, exe string) (string, error) {
+	if goos == "windows" {
+		// Windows XML 路径保持单反斜杠（不做反斜杠翻倍），在写入磁盘时编码为 UTF-16LE
+		return RenderWindowsDaemonXML(exe, DefaultWindowsConfigPath()), nil
+	}
 	exe = strings.ReplaceAll(exe, `\`, `\\`)
 	switch goos {
 	case "darwin":
@@ -72,6 +75,18 @@ WantedBy=default.target
 // Install writes the file for the current OS and (macOS) bootstraps it.
 func Install(exe string) (string, error) {
 	goos := runtime.GOOS
+	if goos == "windows" {
+		target := exe
+		// 优先使用随包附带的无控制台窗口守护程序，避免登录后弹黑窗
+		sibling := filepath.Join(filepath.Dir(exe), "evwatch-daemon.exe")
+		if fi, err := os.Stat(sibling); err == nil && !fi.IsDir() {
+			target = sibling
+		}
+		if err := InstallWindowsDaemon(target, DefaultWindowsConfigPath()); err != nil {
+			return "", err
+		}
+		return windowsTaskXMLPath(), nil
+	}
 	p := Path(goos)
 	if p == "" {
 		return "", fmt.Errorf("autostart: 不支持的平台 %s", goos)
@@ -94,6 +109,9 @@ func Install(exe string) (string, error) {
 
 func Uninstall() error {
 	goos := runtime.GOOS
+	if goos == "windows" {
+		return UninstallWindowsDaemon()
+	}
 	p := Path(goos)
 	if p == "" {
 		return nil
@@ -109,6 +127,9 @@ func Uninstall() error {
 }
 
 func Installed() bool {
+	if runtime.GOOS == "windows" {
+		return WindowsDaemonInstalled()
+	}
 	p := Path(runtime.GOOS)
 	if p == "" {
 		return false

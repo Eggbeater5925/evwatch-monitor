@@ -132,16 +132,14 @@ internal/store/         SQLite 持久化（modernc.org/sqlite，无 cgo）
 internal/notify/        钉钉 / 企微 / Bark 等推送渠道
 internal/smscode/       按需 ntfy 与局域网收码源；internal/smsbridge/、smsgate/ 短信中继与发码闸门
 internal/autostart/     LaunchAgent / LaunchDaemon / Windows 计划任务模板与安装脚本
-evwatch/                早期 Python 参考实现与离线自检脚本
 docs/                   各平台接口与策略分析文档
 ```
 
-运行测试（全部无需真机与网络）：
+运行测试（纯 Go 单元与界面测试，全部无需真机与网络）：
 
 ```bash
 go test ./...                         # Go 全部单元与 UI 测试
 (cd cmd/evwatch-gui && go tool mygo vet .)
-python3 -m pip install -r requirements.txt && python3 evwatch/selftest.py
 ```
 
 ## 相关文档

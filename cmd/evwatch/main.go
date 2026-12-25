@@ -172,17 +172,6 @@ func cmdConfig(args []string) int {
 	return 0
 }
 
-func findRepoRoot() string {
-	d, _ := os.Getwd()
-	for i := 0; i < 10; i++ {
-		if _, err := os.Stat(filepath.Join(d, "evwatch")); err == nil {
-			return d
-		}
-		d = filepath.Dir(d)
-	}
-	return "."
-}
-
 // cmdStatus prints configured sources and (when configured) the live Xiaoha snapshot.
 func cmdStatus(args []string) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
@@ -357,10 +346,18 @@ func cmdDaemon(args []string) int {
 				if strings.TrimSpace(*cfgPath) != "" {
 					dir = filepath.Dir(*cfgPath)
 				}
+				asc := core.TgAutoStopFromConfig(cNow)
+				gateSec := sc.IntervalSec
+				if asc.Enabled {
+					gateSec = 60
+				}
 				_, _, lastTS, _ := core.LastTailgStrategyState(dir, sc)
-				dueIn := sc.IntervalSec - int(time.Now().Unix()-int64(lastTS))
+				dueIn := gateSec - int(time.Now().Unix()-int64(lastTS))
 				if dueIn > 5 && dueIn < sleepSec {
 					sleepSec = dueIn
+				}
+				if asc.Enabled && sleepSec > 45 {
+					sleepSec = 45
 				}
 			}
 		}
@@ -433,9 +430,14 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 	}
 	if app.TailgConfigured() {
 		sc := core.TgStrategyFromConfig(c)
+		autoStop := core.TgAutoStopFromConfig(c)
+		gateSec := sc.IntervalSec
+		if autoStop.Enabled {
+			gateSec = 60
+		}
 		_, _, lastTS, hasPts := core.LastTailgStrategyState(alertDir, sc)
 		nowSec := float64(time.Now().Unix())
-		if !hasPts || nowSec-lastTS >= float64(sc.IntervalSec) {
+		if !hasPts || nowSec-lastTS >= float64(gateSec) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			v, e := app.TailgVoltage(ctx)
 			cancel()
@@ -452,6 +454,13 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 				}
 				if r.State == core.StateCharging && prevState != core.StateCharging && sc.NotifyStart {
 					pushMergedNotify(c.Notify, core.FormatTailgStartNotice(v))
+				}
+				if autoStop.Enabled {
+					kind, msg := core.RunTailgAutoStop(context.Background(), c, alertDir, r)
+					if kind != "" {
+						fmt.Printf("%s tailg-autostop [%s] %s\n", time.Now().Format("15:04:05"), kind, strings.ReplaceAll(msg, "\n", " | "))
+						pushMergedNotify(c.Notify, msg)
+					}
 				}
 			}
 		}

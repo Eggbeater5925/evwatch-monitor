@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -22,6 +23,9 @@ func GUIPath(goos string) string {
 // 直接启动 GUI 可执行文件（绝不拼 daemon 参数！），KeepAlive=false（用户关窗后 launchd 不再拉起来）。
 func RenderGUI(goos, guiExe string) (string, error) {
 	guiExe = strings.ReplaceAll(guiExe, `\`, `\\`)
+	if goos == "windows" {
+		return `"` + guiExe + `"`, nil
+	}
 	switch goos {
 	case "darwin":
 		return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
@@ -38,6 +42,9 @@ func RenderGUI(goos, guiExe string) (string, error) {
 }
 
 func GUIInstalled() bool {
+	if runtime.GOOS == "windows" {
+		return WindowsGUIInstalled()
+	}
 	p := GUIPath("darwin")
 	if p == "" {
 		return false
@@ -48,6 +55,12 @@ func GUIInstalled() bool {
 
 // InstallGUI 安装登录后自启 GUI；同时清理早期误装的 com.evwatch.agent（它曾错误地把 GUI 当 daemon 启动）。
 func InstallGUI(guiExe string) (string, error) {
+	if runtime.GOOS == "windows" {
+		if err := InstallWindowsGUI(guiExe); err != nil {
+			return "", err
+		}
+		return guiExe, nil
+	}
 	body, err := RenderGUI("darwin", guiExe)
 	if err != nil {
 		return "", err
@@ -67,6 +80,9 @@ func InstallGUI(guiExe string) (string, error) {
 }
 
 func UninstallGUI() error {
+	if runtime.GOOS == "windows" {
+		return UninstallWindowsGUI()
+	}
 	p := GUIPath("darwin")
 	if p == "" {
 		return nil

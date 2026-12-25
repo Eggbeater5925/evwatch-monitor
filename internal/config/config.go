@@ -206,7 +206,7 @@ func cleanTail(m map[string]any) map[string]any {
 	return m
 }
 
-// ImportLegacy builds a Config from the old Python files under root/config.
+// ImportLegacy 从旧版配置文件（root/config 下的 JSON）一次性导入构建统一 Config。
 func ImportLegacy(root string) (*Config, error) {
 	dir := filepath.Join(root, "config")
 	c := Default()
