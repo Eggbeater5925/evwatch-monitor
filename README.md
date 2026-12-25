@@ -1,9 +1,9 @@
-# evwatch 电巡 2.0.1
+# evwatch 电巡 2.0.2
 
 电动车电池与充电桩监控工具：**Go 核心库 + MyGo 原生跨平台 GUI（macOS / Windows / Android）+ 无界面 CLI + 后台守护服务**。
 支持 **小哈智电 BMS**、**台铃（TAILG）整车电压**、**铁塔 / 麦希充 / 荟铭 / 充电啦 / 雷风充电桩** 多账号监控、充电阶段判定与多渠道推送。
 
-> 版本 **2.0.1**：在 2.0 的原生跨端界面、独立电池视图与原版台铃电压判充之上，升级推送通知体验（多行详情与预计充满时间、GUI 与后台守护共享状态防重复推送、开关即点即生效 + 输入框按卡片右上角保存 + 最近推送记录卡），新增「关于」与「检查更新」，并修复推送回包并发写日志导致的偶发崩溃。
+> 版本 **2.0.2**：在 2.0.1 的推送通知中心 / 关于 / 检查更新之上，加入 **充电状态防抖**（连续确认 + 持续时间才认翻转，治 chargeStatus 抖动刷屏）、**骑行记录推送**、**充电啦 / 雷风** 两家充电桩，并整合 台铃充满自动停桩（默认关闭）、Windows 登录自启（x64/ARM64 安装包）与旧 Python 实现清理。
 
 ## 界面预览
 
@@ -96,7 +96,7 @@ Android（需 Android Studio 的 SDK / NDK，`minSdk 26`）：
 
 ```bash
 (cd cmd/evwatch-gui && go tool mygo build -platform android/arm64)
-# 产物：cmd/evwatch-gui/build/android/evwatch-2.0.1.apk
+# 产物：cmd/evwatch-gui/build/android/evwatch-2.0.2.apk
 ```
 
 - 若仓库路径含中文导致 Kotlin 编译报路径编码错误，可将 `cmd/evwatch-gui` 连同根目录 `go.mod`、`go.sum`、`internal/` 拷到纯英文路径下再执行构建。
