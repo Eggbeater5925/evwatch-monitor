@@ -1,0 +1,33 @@
+{
+  "name": "evwatch 电巡 iOS 软件源",
+  "subtitle": "电动车电池与充电桩监控工具（自签未签名源）",
+  "description": "evwatch 电巡官方 GitHub Releases iOS 自签源，支持全能签 / LCSign / 轻松签 / AltStore / SideStore 导入。",
+  "identifier": "com.evwatch.repo",
+  "website": "https://github.com/Eggbeater5925/evwatch-monitor",
+  "tintColor": "#2563EB",
+  "featuredApps": [
+    "com.evwatch.gui"
+  ],
+  "apps": [
+    {
+      "name": "evwatch 电巡",
+      "bundleIdentifier": "com.evwatch.gui",
+      "developerName": "Eggbeater5925",
+      "subtitle": "小哈智电 × 台铃 × 多平台充电桩监控",
+      "localizedDescription": "电动车电池与充电桩监控工具：支持小哈智电 BMS、台铃整车电压策略、铁塔/麦希充/荟铭/充电啦/雷风充电桩自动停充，支持 iOS 灵动岛实时充电进度与低功耗后台定位保活。",
+      "iconURL": "https://raw.githubusercontent.com/Eggbeater5925/evwatch-monitor/main/cmd/evwatch-gui/resources/icon-ios.png",
+      "tintColor": "#2563EB",
+      "category": "utilities",
+      "versions": [
+        {
+          "version": "2.0.4",
+          "date": "2026-12-25",
+          "localizedDescription": "新增 iOS 自签未签名版（含 WidgetKit 灵动岛充电进度 + 低功耗后台定位保活 + 通知授权引导）、Android 16+ 原生 Live Updates / ColorOS 流体云 / 小米背屏实时进度适配。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.4/evwatch-2.0.4-ios-arm64-unsigned.ipa",
+          "size": 8628481,
+          "minOSVersion": "17.0"
+        }
+      ]
+    }
+  ]
+}

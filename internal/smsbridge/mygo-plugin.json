@@ -1,0 +1,13 @@
+{
+  "mobile": {
+    "id": "smsbridge",
+    "android": {
+      "sources": ["android/*.kt"],
+      "class": "SmsBridgePlugin",
+      "permissions": ["RECEIVE_SMS", "READ_SMS", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"],
+      "application": [
+        "<service android:name=\"dev.mygo.SmsNotifyListener\" android:enabled=\"true\" android:exported=\"false\" android:label=\"evwatch 验证码通知监听\" android:permission=\"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE\"><intent-filter><action android:name=\"android.service.notification.NotificationListenerService\"/></intent-filter></service>"
+      ]
+    }
+  }
+}

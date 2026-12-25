@@ -2,11 +2,18 @@
   "name": "evwatch",
   "slug": "evwatch",
   "identifier": "com.evwatch.gui",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "comment": "evwatch 电巡 — 小哈智电 × 台铃 电压仪表盘",
+  "icon": "resources/icon-ios.png",
   "out": "build",
   "ios": {
-    "minimumSystemVersion": "17.0"
+    "minimumSystemVersion": "17.0",
+    "distribution": "unsigned",
+    "extensions": [
+      {
+        "path": "build/ios-ext/EvwatchLiveActivity.appex"
+      }
+    ]
   },
   "android": {
     "minSdk": 26,

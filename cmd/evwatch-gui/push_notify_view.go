@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -10,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"evwatch/internal/charginglive"
 	"evwatch/internal/config"
 	"evwatch/internal/core"
 	"evwatch/internal/notify"
@@ -196,8 +199,142 @@ func (a *app) pushOverviewCard() {
 		ui.Show(func() bool { return a.pnAllNote.Get() != "" }, func() {
 			ui.Text(func() string { return a.pnAllNote.Get() }).Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
 		})
-		ui.Switch(a.notifyOn, "本机推送（发本机系统通知，也是推送渠道之一）").OnChange(func() {
-			a.autoSaveLocalNotify(a.notifyOn.Peek())
+		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Switch(a.notifyOn, "本机推送（发本机系统通知，也是推送渠道之一）").OnChange(func() {
+				a.autoSaveLocalNotify(a.notifyOn.Peek())
+			})
+			ui.Button("测试本机通知").OnClick(func() {
+				if !mygoNotifSupported() {
+					a.pnAllNote.Set("当前平台不支持本机通知")
+					return
+				}
+				if err := newLocalNotification("evwatch 电巡 · 本机通知测试", "系统通知权限与横幅展示正常 ✓"); err != nil {
+					a.pnAllNote.Set("本机通知发送失败: " + err.Error())
+				} else {
+					a.pnAllNote.Set("已发送测试本机通知（若首次使用请在系统弹窗中点击允许）")
+				}
+			})
+			if runtime.GOOS == "android" {
+				ui.Button("去开启实时活动权限").OnClick(func() {
+					uc := ui.Current()
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						if err := charginglive.OpenSettings(ctx); err != nil {
+							uc.Post(func() { a.pnAllNote.Set("打开系统设置失败: " + err.Error()) })
+						} else {
+							uc.Post(func() { a.pnAllNote.Set("请在系统页面开启「允许实时活动 / Live Updates」，返回后可点「测试充电实时进度」") })
+						}
+					}()
+				})
+				ui.Button("检查权限状态").OnClick(func() {
+					uc := ui.Current()
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						st, err := charginglive.GetStatus(ctx)
+						if err != nil {
+							uc.Post(func() { a.pnAllNote.Set("查询权限状态失败: " + err.Error()) })
+							return
+						}
+						switch {
+						case st.SDK >= 36 && st.CanPromote:
+							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("实时活动 / Live Updates 已授权 ✓（API %d · 充电时自动显示胶囊）", st.SDK)) })
+						case st.SDK >= 36:
+							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("实时活动 / Live Updates 未授权（API %d · 请点「去开启实时活动权限」手动打开）", st.SDK)) })
+						default:
+							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("当前系统 API %d，充电时将以常规常驻进度条通知展示", st.SDK)) })
+						}
+					}()
+				})
+				ui.Button("测试充电实时进度").OnClick(func() {
+					uc := ui.Current()
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						st, err := charginglive.Update(ctx, "小哈智电 · 充电中 78%", "71.40V · 3.1A · 221W · 约32分钟充满", "78%", 78)
+						if err != nil {
+							uc.Post(func() { a.pnAllNote.Set("充电进度通知失败: " + err.Error()) })
+						} else if st.CanPromote {
+							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("已发送原生 Live Update ✓（API %d · 实时胶囊已启用）", st.SDK)) })
+						} else {
+							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("已发送常驻充电进度通知（API %d · 若未显示胶囊请点「去开启实时活动权限」）", st.SDK)) })
+						}
+					}()
+				})
+				ui.Button("清除进度通知").OnClick(func() {
+					uc := ui.Current()
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						_ = charginglive.Clear(ctx)
+						uc.Post(func() { a.pnAllNote.Set("已清除充电进度通知") })
+					}()
+				})
+			} else if runtime.GOOS == "ios" {
+				ui.Button("去开启通知权限").OnClick(func() {
+					uc := ui.Current()
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						if err := charginglive.OpenSettings(ctx); err != nil {
+							uc.Post(func() { a.pnAllNote.Set("打开系统通知设置失败: " + err.Error()) })
+						} else {
+							uc.Post(func() { a.pnAllNote.Set("请在系统页面开启「允许通知」与「锁屏/横幅」，返回后可点「检查权限状态」") })
+						}
+					}()
+				})
+				ui.Button("检查权限状态").OnClick(func() {
+					uc := ui.Current()
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						st, err := charginglive.GetStatus(ctx)
+						if err != nil {
+							uc.Post(func() { a.pnAllNote.Set("查询通知权限失败: " + err.Error()) })
+							return
+						}
+						if !st.Granted {
+							st2, err2 := charginglive.RequestPermission(ctx)
+							if err2 == nil && st2.Granted {
+								st = st2
+							}
+						}
+						switch {
+						case st.Granted && st.CanPromote:
+							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("iOS 通知与锁屏展示已授权 ✓（iOS %d）", st.SDK)) })
+						case st.Granted:
+							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("iOS 通知已授权（iOS %d · 建议在通知设置中开启「锁定屏幕」）", st.SDK)) })
+						default:
+							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("iOS 通知未授权（iOS %d · 请点「去开启通知权限」手动打开）", st.SDK)) })
+						}
+					}()
+				})
+				ui.Button("测试充电实时进度").OnClick(func() {
+					uc := ui.Current()
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						st, err := charginglive.Update(ctx, "小哈智电 · 充电中 78%", "71.40V · 3.1A · 221W · 约32分钟充满", "78%", 78)
+						if err != nil {
+							uc.Post(func() { a.pnAllNote.Set("充电进度通知失败: " + err.Error()) })
+						} else if st.CanPromote {
+							uc.Post(func() { a.pnAllNote.Set("已更新锁屏/通知中心充电进度卡片 ✓") })
+						} else {
+							uc.Post(func() { a.pnAllNote.Set("已发送充电进度通知（建议在通知设置开启「锁定屏幕」）") })
+						}
+					}()
+				})
+				ui.Button("清除进度通知").OnClick(func() {
+					uc := ui.Current()
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						_ = charginglive.Clear(ctx)
+						uc.Post(func() { a.pnAllNote.Set("已清除充电进度通知") })
+					}()
+				})
+			}
 		})
 		ui.Text("开关即点即生效；输入框改完点对应卡片右上角的「保存」按钮生效。「发送模拟提醒」会走真实推送流程发给已保存渠道，结果见下方「最近推送记录」。").Style(small)
 	})

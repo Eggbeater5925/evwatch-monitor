@@ -81,6 +81,22 @@ CREATE TABLE IF NOT EXISTS battery_sample (
   report TEXT NOT NULL DEFAULT '', remain TEXT NOT NULL DEFAULT '', endurance TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_battery_sample_ts ON battery_sample(ts);
+CREATE TABLE IF NOT EXISTS ride_record (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  start_ts INTEGER NOT NULL,
+  end_ts INTEGER NOT NULL,
+  duration_sec INTEGER NOT NULL,
+  start_soc REAL NOT NULL,
+  end_soc REAL NOT NULL,
+  start_cap REAL NOT NULL DEFAULT 0,
+  end_cap REAL NOT NULL DEFAULT 0,
+  start_volt REAL NOT NULL DEFAULT 0,
+  end_volt REAL NOT NULL DEFAULT 0,
+  used_ah REAL NOT NULL DEFAULT 0,
+  used_kwh REAL NOT NULL DEFAULT 0,
+  UNIQUE(start_ts, end_ts)
+);
+CREATE INDEX IF NOT EXISTS idx_ride_record_start_ts ON ride_record(start_ts DESC);
 `
 	_, err := s.db.Exec(q)
 	return err
@@ -218,4 +234,62 @@ func (s *Store) SaveState(key string, payload []byte, ts int64) error {
 func (s *Store) LoadState(key string) ([]byte, bool, error) {
 	b, _, ok, err := s.LoadLatest("state:" + key)
 	return b, ok, err
+}
+
+// RideRecord 持久化在 SQLite 中的单次骑行记录。
+type RideRecord struct {
+	ID        int64
+	StartTS   int64
+	EndTS     int64
+	Duration  int64
+	StartSOC  float64
+	EndSOC    float64
+	StartCap  float64
+	EndCap    float64
+	StartVolt float64
+	EndVolt   float64
+	UsedAh    float64
+	UsedKWh   float64
+}
+
+func (s *Store) AddRideRecord(r RideRecord) error {
+	_, err := s.db.Exec(`INSERT INTO ride_record(start_ts,end_ts,duration_sec,start_soc,end_soc,start_cap,end_cap,start_volt,end_volt,used_ah,used_kwh)
+VALUES(?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(start_ts,end_ts) DO UPDATE SET
+  duration_sec=excluded.duration_sec,start_soc=excluded.start_soc,end_soc=excluded.end_soc,
+  start_cap=excluded.start_cap,end_cap=excluded.end_cap,start_volt=excluded.start_volt,end_volt=excluded.end_volt,
+  used_ah=excluded.used_ah,used_kwh=excluded.used_kwh`,
+		r.StartTS, r.EndTS, r.Duration, r.StartSOC, r.EndSOC, r.StartCap, r.EndCap, r.StartVolt, r.EndVolt, r.UsedAh, r.UsedKWh)
+	return err
+}
+
+func (s *Store) ListRideRecords(limit int) ([]RideRecord, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.Query(`SELECT id,start_ts,end_ts,duration_sec,start_soc,end_soc,start_cap,end_cap,start_volt,end_volt,used_ah,used_kwh
+FROM ride_record ORDER BY start_ts DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RideRecord
+	for rows.Next() {
+		var r RideRecord
+		if err := rows.Scan(&r.ID, &r.StartTS, &r.EndTS, &r.Duration, &r.StartSOC, &r.EndSOC, &r.StartCap, &r.EndCap, &r.StartVolt, &r.EndVolt, &r.UsedAh, &r.UsedKWh); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteRideRecord(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM ride_record WHERE id=?`, id)
+	return err
+}
+
+func (s *Store) ClearRideRecords() error {
+	_, err := s.db.Exec(`DELETE FROM ride_record`)
+	return err
 }

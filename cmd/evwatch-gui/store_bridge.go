@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"evwatch/internal/core"
 	"evwatch/internal/store"
 )
 
@@ -80,4 +81,100 @@ func loadStateDB(key string, v any) bool {
 		return false
 	}
 	return json.Unmarshal(b, v) == nil
+}
+
+func toStoreRideRecord(r core.RideRecord) store.RideRecord {
+	return store.RideRecord{
+		ID: r.ID, StartTS: r.StartTS, EndTS: r.EndTS, Duration: r.Duration,
+		StartSOC: r.StartSOC, EndSOC: r.EndSOC,
+		StartCap: r.StartCap, EndCap: r.EndCap,
+		StartVolt: r.StartVolt, EndVolt: r.EndVolt,
+		UsedAh: r.UsedAh, UsedKWh: r.UsedKWh,
+	}
+}
+
+func fromStoreRideRecord(r store.RideRecord) core.RideRecord {
+	return core.RideRecord{
+		ID: r.ID, StartTS: r.StartTS, EndTS: r.EndTS, Duration: r.Duration,
+		StartSOC: r.StartSOC, EndSOC: r.EndSOC,
+		StartCap: r.StartCap, EndCap: r.EndCap,
+		StartVolt: r.StartVolt, EndVolt: r.EndVolt,
+		UsedAh: r.UsedAh, UsedKWh: r.UsedKWh,
+	}
+}
+
+func saveRideRecordDB(r core.RideRecord) {
+	st, err := store.Open("")
+	if err != nil {
+		return
+	}
+	defer st.Close()
+	_ = st.AddRideRecord(toStoreRideRecord(r))
+}
+
+func loadRideRecordsDB(limit int) []core.RideRecord {
+	st, err := store.Open("")
+	if err != nil {
+		return nil
+	}
+	defer st.Close()
+	xs, err := st.ListRideRecords(limit)
+	if err != nil {
+		return nil
+	}
+	out := make([]core.RideRecord, 0, len(xs))
+	for _, x := range xs {
+		out = append(out, fromStoreRideRecord(x))
+	}
+	return out
+}
+
+func deleteRideRecordDB(id int64) error {
+	st, err := store.Open("")
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return st.DeleteRideRecord(id)
+}
+
+func clearRideRecordsDB() error {
+	st, err := store.Open("")
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return st.ClearRideRecords()
+}
+
+func extractRidesFromHistoryDB(cfg core.RideConfig) (int, error) {
+	st, err := store.Open("")
+	if err != nil {
+		return 0, err
+	}
+	defer st.Close()
+	samples, err := st.BatteryHistory(0, 0)
+	if err != nil {
+		return 0, err
+	}
+	hs := make([]core.RideHistorySample, 0, len(samples))
+	for _, x := range samples {
+		hs = append(hs, core.RideHistorySample{
+			Sample: core.RideSample{
+				TS:      x.TS,
+				Current: x.Current,
+				SOC:     x.SOC,
+				Cap:     core.ParseAh(x.Remain),
+				Volt:    x.Volt,
+			},
+			Charging: x.ChargeStatus == 1,
+		})
+	}
+	recs := core.ExtractRidesFromSamples(hs, cfg)
+	for _, r := range recs {
+		if err := st.AddRideRecord(toStoreRideRecord(r)); err != nil {
+			return 0, err
+		}
+	}
+	return len(recs), nil
 }

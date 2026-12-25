@@ -82,3 +82,40 @@ func TestRideConfigDefaults(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+func TestFeedResultAndExtractRidesFromSamples(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/ride_state.json"
+	cfg := RideConfig{Enabled: true, RideCurrent: 2.0, Silence: 600}
+	tr := NewRideTracker(path, cfg)
+
+	base := int64(1700000000)
+	if msgs, rec := tr.FeedResult(RideSample{TS: base, Current: -5, SOC: 80, Cap: 20, Volt: 66}, false); len(msgs) != 0 || rec != nil {
+		t.Fatalf("start should not emit record: %v %+v", msgs, rec)
+	}
+	if msgs, rec := tr.FeedResult(RideSample{TS: base + 300, Current: -7, SOC: 75, Cap: 18.5, Volt: 65}, false); len(msgs) != 0 || rec != nil {
+		t.Fatalf("mid should not emit record: %v %+v", msgs, rec)
+	}
+	msgs, rec := tr.FeedResult(RideSample{TS: base + 1000, Current: 0, SOC: 75, Cap: 18.5, Volt: 65}, false)
+	if len(msgs) != 1 || rec == nil {
+		t.Fatalf("expected end msg and record, got msgs=%v rec=%+v", msgs, rec)
+	}
+	if rec.StartTS != base || rec.EndTS != base+300 || rec.Duration != 300 || rec.UsedAh != 1.5 {
+		t.Fatalf("unexpected record: %+v", rec)
+	}
+
+	samples := []RideHistorySample{
+		{Sample: RideSample{TS: base, Current: -5, SOC: 80, Cap: 20, Volt: 66}},
+		{Sample: RideSample{TS: base + 300, Current: -7, SOC: 75, Cap: 18.5, Volt: 65}},
+		{Sample: RideSample{TS: base + 1000, Current: 0, SOC: 75, Cap: 18.5, Volt: 65}},
+		{Sample: RideSample{TS: base + 2000, Current: -4, SOC: 74, Cap: 18.2, Volt: 64.8}},
+		{Sample: RideSample{TS: base + 2120, Current: 3, SOC: 74, Cap: 18.2, Volt: 65.2}, Charging: true},
+	}
+	got := ExtractRidesFromSamples(samples, cfg)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 extracted rides, got %d: %+v", len(got), got)
+	}
+	if got[0].Duration != 300 || got[1].StartTS != base+2000 {
+		t.Fatalf("extracted rides mismatch: %+v", got)
+	}
+}

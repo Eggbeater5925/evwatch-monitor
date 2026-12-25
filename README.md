@@ -1,9 +1,9 @@
-# evwatch 电巡 2.0.3
+# evwatch 电巡 2.0.4
 
-电动车电池与充电桩监控工具：**Go 核心库 + MyGo 原生跨平台 GUI（macOS / Windows / Android）+ 无界面 CLI + 后台守护服务**。
+电动车电池与充电桩监控工具：**Go 核心库 + MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）+ 无界面 CLI + 后台守护服务**。
 支持 **小哈智电 BMS**、**台铃（TAILG）整车电压**、**铁塔 / 麦希充 / 荟铭 / 充电啦 / 雷风充电桩** 多账号监控、充电阶段判定与多渠道推送。
 
-> 版本 **2.0.3**：在 2.0.2 的防抖 / 骑行 / 充电啦 / 雷风 之上，补齐 **充电啦·雷风 watch 全套策略**（SOC/时长/费用自动停、费用估算、超功率/0W 告警、watch 循环与 sim）与旧版 CLI 子命令（chargeland·lfcharge·pile·huiming），daemon 新增 `--flip-confirm/--flip-hold/--ride-current/--ride-silence/--no-ride`；加入 **ntfy 主题「重新生成」**、推送规则「骑行记录推送」开关、最近定位时间显示修复；充电桩停单重构为统一 **ChargerAdapter 接口 + BatteryFullSignal**（加新桩只写 adapter，不再改自动停核心），CI 改为不依赖 GitHub 托管 action。
+> 版本 **2.0.4**：新增 **iOS 自签版**（含 **WidgetKit 灵动岛 & 锁屏实时活动**、**3km 低功耗后台定位保活**、本机通知与授权引导，并提供 **全能签 / LCSign / 轻松签 / AltStore / SideStore** 软件源 `ios-repo.json`）；新增 **Android 16+ 原生 Live Updates** 充电实时进度通知（免上架白名单，原生适配 **ColorOS 17 流体云实时活动** 与 **HyperOS 小米背屏实时显示**，并支持系统权限一键跳转引导）；修复 iOS 桌面图标透明留白边。
 
 ## 界面预览
 
@@ -28,6 +28,13 @@
   <img src="docs/screenshots/mobile-tailg.png" width="280" alt="手机端台铃充电策略">
 </p>
 
+**多端实时充电状态适配**（免上架：左为 iOS 灵动岛展开态 `ActivityKit`，右为 Android 16+ 原生 Live Updates 在 HyperOS 小米背屏的实时显示；ColorOS 17 流体云亦可通过原生「流体云显示实时活动」开关触发）
+
+<p>
+  <img src="docs/screenshots/ios-dynamic-island.png" width="320" alt="iOS 灵动岛充电实时活动">
+  <img src="docs/screenshots/android-hyperos-rear.png" width="320" alt="HyperOS 小米背屏实时充电显示">
+</p>
+
 ## 主要功能
 
 - **多电池 / 多来源仪表盘**：每块电池绑定 BMS 来源（小哈或台铃）和充电平台账号；一键切换电池卡片，小哈与台铃页面内容完全独立，互不混排。
@@ -40,6 +47,9 @@
 - **验证码续签与短信来源**：短信自动发码闸门（同号频控防限流）；收码支持局域网中继（手机快捷指令 POST 转发短信）、ntfy 公网信箱按需拉取（仅等待验证码窗口期间拉取，平时无常驻长连接）。
   - 现成 iPhone 快捷指令（iCloud）：<https://www.icloud.com/shortcuts/48ab5ed5e75444cd8ff3545c4e7929b1>（详见 [跨端验证码续签方案](docs/跨端验证码续签方案.md)）。
 - **隐私保护**：默认开启「脱敏防截图」，手机号/电池编号打码、token 以圆点显示；界面统一使用 Lucide 图标与自定义主题图标。
+- **iOS 自签与软件源**：
+  - 每次发版附带未签名 `.ipa`（含 `EvwatchLiveActivity.appex` 灵动岛扩展与低功耗后台定位保活），可直接导入 **全能签 / LCSign / 轻松签 / AltStore / SideStore / 巨魔商店** 使用；
+  - 软件源地址（导入全能签 / LCSign / 轻松签 / AltStore）：`https://raw.githubusercontent.com/Eggbeater5925/evwatch-monitor/main/ios-repo.json`
 
 ## 快速开始
 
@@ -138,6 +148,8 @@ internal/store/         SQLite 持久化（modernc.org/sqlite，无 cgo）
 internal/notify/        钉钉 / 企微 / Bark 等推送渠道
 internal/smscode/       按需 ntfy 与局域网收码源；internal/smsbridge/、smsgate/ 短信中继与发码闸门
 internal/autostart/     LaunchAgent / LaunchDaemon / Windows 计划任务模板与安装脚本
+internal/ioskeepalive/  iOS 低功耗后台定位保活插件（CoreLocation 3km 粗略定位）
+internal/charginglive/  iOS 灵动岛（ActivityKit）与 Android 16+ Live Updates 通知插件
 docs/                   各平台接口与策略分析文档
 ```
 

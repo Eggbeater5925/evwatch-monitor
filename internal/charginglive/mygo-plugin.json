@@ -1,0 +1,18 @@
+{
+  "mobile": {
+    "id": "charginglive",
+    "ios": {
+      "sources": ["ios/*.swift", "ios-shared/*.swift"],
+      "class": "ChargingLivePlugin",
+      "frameworks": ["UserNotifications", "UIKit", "ActivityKit"],
+      "infoPlist": {
+        "NSSupportsLiveActivities": true
+      }
+    },
+    "android": {
+      "sources": ["android/*.kt"],
+      "class": "ChargingLivePlugin",
+      "permissions": ["POST_NOTIFICATIONS", "POST_PROMOTED_NOTIFICATIONS"]
+    }
+  }
+}

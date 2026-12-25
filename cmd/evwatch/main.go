@@ -468,7 +468,20 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 			}
 			msgs := eng.EvaluateWith(sample, rules, filepath.Join(alertDir, "alerts_state.json"))
 			rt := core.NewRideTracker(filepath.Join(alertDir, "ride_state.json"), core.RideConfigFromConfig(c))
-			msgs = append(msgs, rt.Feed(core.RideSample{TS: time.Now().Unix(), Current: sn.Current, SOC: sn.SOC, Cap: core.ParseAh(sn.Remain), Volt: sn.Volt}, charging)...)
+			rideMsgs, rideRec := rt.FeedResult(core.RideSample{TS: time.Now().Unix(), Current: sn.Current, SOC: sn.SOC, Cap: core.ParseAh(sn.Remain), Volt: sn.Volt}, charging)
+			if rideRec != nil {
+				if st, err := store.Open(""); err == nil {
+					_ = st.AddRideRecord(store.RideRecord{
+						StartTS: rideRec.StartTS, EndTS: rideRec.EndTS, Duration: rideRec.Duration,
+						StartSOC: rideRec.StartSOC, EndSOC: rideRec.EndSOC,
+						StartCap: rideRec.StartCap, EndCap: rideRec.EndCap,
+						StartVolt: rideRec.StartVolt, EndVolt: rideRec.EndVolt,
+						UsedAh: rideRec.UsedAh, UsedKWh: rideRec.UsedKWh,
+					})
+					_ = st.Close()
+				}
+			}
+			msgs = append(msgs, rideMsgs...)
 			for _, m := range msgs {
 				parts := []string{}
 				for _, r := range notify.PushResults(c.Notify, m) {

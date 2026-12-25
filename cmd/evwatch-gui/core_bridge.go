@@ -143,20 +143,24 @@ func sharedRideStatePath() string {
 	return filepath.Join(filepath.Dir(effectiveConfigPath()), "ride_state.json")
 }
 
-// evaluateRide 骑行记录（移植贡献提交 497a539）：车启动/关闭时返回「本次行驶」汇总文案。
+// evaluateRide 骑行记录（移植贡献提交 497a539）：车启动/关闭时返回「本次行驶」汇总文案，并将结束的行程写入 SQLite。
 func (a *app) evaluateRide(sn snapshot) []string {
 	cfg := core.RideConfigFromConfig(loadSourcesConfig())
 	if !cfg.Enabled {
 		return nil
 	}
 	tr := core.NewRideTracker(sharedRideStatePath(), cfg)
-	return tr.Feed(core.RideSample{
+	msgs, rec := tr.FeedResult(core.RideSample{
 		TS:      time.Now().Unix(),
 		Current: sn.XCurrent,
 		SOC:     sn.XSOC,
 		Cap:     core.ParseAh(sn.XRemain),
 		Volt:    sn.XVolt,
 	}, sn.XChargeStat == 1)
+	if rec != nil {
+		saveRideRecordDB(*rec)
+	}
+	return msgs
 }
 
 // estimateCapacityAh 由剩余容量与当前 SOC 反推满充容量，用于估算还需多久充满（误差比固定默认更小）。

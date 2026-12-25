@@ -46,3 +46,45 @@ func TestImportBatteryCSV(t *testing.T) {
 		t.Fatalf("%v", h)
 	}
 }
+
+func TestRideRecordCRUD(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "evwatch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	r1 := RideRecord{StartTS: 1000, EndTS: 1600, Duration: 600, StartSOC: 80, EndSOC: 70, UsedAh: 2.5, UsedKWh: 0.16}
+	r2 := RideRecord{StartTS: 2000, EndTS: 2900, Duration: 900, StartSOC: 70, EndSOC: 55, UsedAh: 3.8, UsedKWh: 0.24}
+	if err := st.AddRideRecord(r1); err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate (start_ts, end_ts) should upsert rather than create duplicate row
+	if err := st.AddRideRecord(r1); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddRideRecord(r2); err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.ListRideRecords(10)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("expected 2 records, got %d err=%v", len(list), err)
+	}
+	if list[0].StartTS != 2000 || list[1].StartTS != 1000 {
+		t.Fatalf("expected DESC order, got %+v", list)
+	}
+	if err := st.DeleteRideRecord(list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	list2, _ := st.ListRideRecords(10)
+	if len(list2) != 1 || list2[0].StartTS != 1000 {
+		t.Fatalf("delete failed: %+v", list2)
+	}
+	if err := st.ClearRideRecords(); err != nil {
+		t.Fatal(err)
+	}
+	list3, _ := st.ListRideRecords(10)
+	if len(list3) != 0 {
+		t.Fatalf("clear failed: %+v", list3)
+	}
+}

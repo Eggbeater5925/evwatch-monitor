@@ -27,6 +27,7 @@ import (
 	"evwatch/internal/autostart"
 	"evwatch/internal/config"
 	"evwatch/internal/core"
+	"evwatch/internal/ioskeepalive"
 	"evwatch/internal/smscode"
 	"evwatch/internal/update"
 )
@@ -138,6 +139,8 @@ type app struct {
 	nextLogSeq        int
 	themeApplied      bool
 	guideOpen         *ui.Signal[bool]
+	iosKeepAliveOn    *ui.Signal[bool]
+	iosKeepAliveNote  *ui.Signal[string]
 	drawerOpen        *ui.Signal[bool]
 	svcNote           *ui.Signal[string]
 	svcMsg            *ui.Signal[string]
@@ -149,6 +152,10 @@ type app struct {
 	smsReady          *ui.Signal[bool]
 	size              ui.Reader[ui.Size]
 	tabName           *ui.Signal[string]
+	rideRecords       *ui.Signal[[]core.RideRecord]
+	rideActive        *ui.Signal[core.RideState]
+	rideFilter        *ui.Signal[int]
+	rideNote          *ui.Signal[string]
 }
 
 func newApp() *app {
@@ -268,6 +275,11 @@ func newApp() *app {
 	a.svcNote = ui.NewSignal("")
 	a.svcIsOn = ui.NewSignal(false)
 	a.svcMsg = ui.NewSignal("")
+	a.iosKeepAliveOn = ui.NewSignal(initSrcCfg.Watch.IOSKeepAlive)
+	a.iosKeepAliveNote = ui.NewSignal("")
+	if runtime.GOOS == "ios" && initSrcCfg.Watch.IOSKeepAlive {
+		go a.applyIOSKeepAlive(true, false)
+	}
 	a.dashBattID = ui.NewSignal(loadSourcesConfig().Str("ui", "dash_battery_id"))
 	a.tgDash = ui.NewSignal(tgDashSummary{})
 	a.tgSaveNote = ui.NewSignal("")
@@ -278,6 +290,10 @@ func newApp() *app {
 	a.refreshServiceNote()
 	a.histSel = ui.NewSignal(-1)
 	a.smsReady = ui.NewSignal(false)
+	a.rideRecords = ui.NewSignalFunc([]core.RideRecord(nil), equalRideRecords)
+	a.rideActive = ui.NewSignal(core.RideState{})
+	a.rideFilter = ui.NewSignal(0)
+	a.rideNote = ui.NewSignal("")
 	return a
 }
 
@@ -304,7 +320,7 @@ func chargeLabel(n int) string {
 	}
 }
 
-var tabLabels = []string{"仪表盘", "充电桩", "数据源", "小哈扩展", "推送通知", "登录中心", "日志", "设置", "关于"}
+var tabLabels = []string{"仪表盘", "骑行记录", "充电桩", "数据源", "小哈扩展", "推送通知", "登录中心", "日志", "设置", "关于"}
 
 func tabIndex(name string) int {
 	for i, n := range tabLabels {
@@ -328,6 +344,8 @@ func (a *app) selectTab(idx int) {
 		c := loadSourcesConfig()
 		a.rebuildBatteryDrafts(c)
 		a.syncAccountDrafts(c)
+	} else if tabLabels[idx] == "骑行记录" {
+		a.refreshRideRecords()
 	} else if tabLabels[idx] == "登录中心" {
 		a.syncAccountDrafts(loadSourcesConfig())
 	} else if tabLabels[idx] == "设置" {
@@ -368,7 +386,7 @@ func (a *app) mobileShell() {
 			rb.Label("刷新").Style(s.Width(36), s.Height(36), s.Padding(0), s.BorderWidth(0), s.Background(s.Transparent), s.Justify(s.Center), s.Align(s.Center)).OnClick(a.manualRefreshOnline)
 			rb.Children(func() { ui.Icon(svgFor("refresh")).Style(s.Width(20), s.Height(20)) })
 		})
-		ui.TabPanels(a.tab, a.dashboardView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(12, 12, 0, 14))
+		ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(12, 12, 0, 14))
 		// 原生侧滑抽屉（支持手势滑关、点遮罩关闭）
 		a.mobileDrawer(a.drawerOpen, 272, a.mobileDrawerContent)
 	})
@@ -436,7 +454,7 @@ func (a *app) desktopShell() {
 				ui.Text("自适应轮询").Style(small)
 				ui.Button("刷新").OnClick(a.manualRefreshOnline)
 			})
-			ui.TabPanels(a.tab, a.dashboardView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(20, 20, 18, 28))
+			ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(20, 20, 18, 28))
 		})
 	})
 }
@@ -500,6 +518,7 @@ func (a *app) refreshXiaohaOnline() {
 			}
 			recalc(&sn)
 			a.snap.Set(sn)
+			a.syncChargingLive(sn)
 			saveSnapshotDB(sn)
 			a.hist.Set(loadHistory(root, 24*time.Hour, 500))
 			a.cells.Set(v.Cells)
@@ -661,6 +680,27 @@ func (a *app) settingsView() {
 						ui.Text(func() string { return a.svcNote.Get() }).Style(small)
 					})
 					ui.Text("后台守护自启通过 Windows 任务计划程序注册随包的 evwatch-daemon.exe（无控制台窗口），用户登录后自动在后台跑监控、充电策略和推送。Windows 未登录桌面阶段不会运行此用户任务。").Style(small)
+				} else if runtime.GOOS == "ios" {
+					ui.Divider()
+					ui.Text("后台常驻保活（iOS 自签）").Style(s.FontWeight(s.Bold))
+					ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Button(func() string {
+							if a.iosKeepAliveOn.Get() {
+								return "后台保活：已开启（点击关闭）"
+							}
+							return "后台保活：未开启（点击开启）"
+						}).OnClick(func() {
+							want := !a.iosKeepAliveOn.Peek()
+							go a.applyIOSKeepAlive(want, true)
+						})
+						ui.Button("系统定位设置").OnClick(func() {
+							go func() { _ = ioskeepalive.OpenSettings(context.Background()) }()
+						})
+					})
+					ui.Show(func() bool { return a.iosKeepAliveNote.Get() != "" }, func() {
+						ui.Text(func() string { return a.iosKeepAliveNote.Get() }).Style(small)
+					})
+					ui.Text("使用 3km 最低精度后台定位维持进程存活（不持续唤醒 GPS，耗电低）；开启后切后台或锁屏仍可持续轮询并执行满充自动停充。请在系统设置中将定位权限设为「始终」。").Style(small)
 				}
 
 				ui.Text(func() string {
@@ -923,4 +963,53 @@ func (a *app) manualRefreshOnline() {
 	a.xFailCount.Set(0)
 	a.pileMultiNote.Set("手动刷新中…")
 	a.refreshAllOnline()
+}
+
+func (a *app) applyIOSKeepAlive(enable, saveCfg bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var (
+		st  ioskeepalive.Status
+		err error
+	)
+	if enable {
+		st, err = ioskeepalive.Start(ctx)
+	} else {
+		st, err = ioskeepalive.Stop(ctx)
+	}
+	updateUI := func(fn func()) {
+		if a.win != nil {
+			a.win.Update(fn)
+			return
+		}
+		fn()
+	}
+	if err != nil {
+		updateUI(func() {
+			a.iosKeepAliveNote.Set("后台保活操作失败: " + err.Error())
+		})
+		return
+	}
+	if saveCfg {
+		c := loadSourcesConfig()
+		c.Watch.IOSKeepAlive = st.Active
+		_ = c.Save(effectiveConfigPath())
+	}
+	var note string
+	switch {
+	case !enable:
+		note = "后台保活已关闭（切后台后系统将按默认策略挂起进程）"
+	case st.Active && st.Always:
+		note = "后台保活运行中 ✓（定位权限：始终允许，切后台/锁屏可稳定轮询）"
+	case st.Active:
+		note = "后台保活运行中（当前为「使用期间」定位，建议点右侧「系统定位设置」改为「始终」）"
+	case st.Status == "denied" || st.Status == "restricted":
+		note = "定位权限被拒绝，无法开启后台保活；请点「系统定位设置」授予权限"
+	default:
+		note = "后台保活未激活（状态：" + st.Status + "）"
+	}
+	updateUI(func() {
+		a.iosKeepAliveOn.Set(st.Active)
+		a.iosKeepAliveNote.Set(note)
+	})
 }

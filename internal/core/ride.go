@@ -87,7 +87,8 @@ func ParseAh(v string) float64 {
 	return f
 }
 
-func rideDurText(sec int64) string {
+// RideDurText 将秒数格式化为可读时长（如 "25 分 10 秒"、"1 小时 12 分"）。
+func RideDurText(sec int64) string {
 	if sec < 0 {
 		sec = 0
 	}
@@ -101,6 +102,54 @@ func rideDurText(sec int64) string {
 		return fmt.Sprintf("%d 分 %d 秒", m, s)
 	}
 	return fmt.Sprintf("%d 秒", s)
+}
+
+func rideDurText(sec int64) string {
+	return RideDurText(sec)
+}
+
+// RideRecord 一条已完成的骑行记录（用于持久化展示与统计）。
+type RideRecord struct {
+	ID        int64   `json:"id,omitempty"`
+	StartTS   int64   `json:"start_ts"`
+	EndTS     int64   `json:"end_ts"`
+	Duration  int64   `json:"duration_sec"`
+	StartSOC  float64 `json:"start_soc"`
+	EndSOC    float64 `json:"end_soc"`
+	StartCap  float64 `json:"start_cap"`
+	EndCap    float64 `json:"end_cap"`
+	StartVolt float64 `json:"start_volt"`
+	EndVolt   float64 `json:"end_volt"`
+	UsedAh    float64 `json:"used_ah"`
+	UsedKWh   float64 `json:"used_kwh"`
+}
+
+// RideRecordFromState 由结束时的 RideState 计算一条 RideRecord。
+func RideRecordFromState(r RideState) RideRecord {
+	secs := r.LastMoveTS - r.StartTS
+	if secs < 0 {
+		secs = 0
+	}
+	var usedAh, usedKWh float64
+	if r.StartCap > 0 && r.LastCap > 0 {
+		usedAh = math.Abs(r.StartCap - r.LastCap)
+		if r.StartVolt > 0 && r.LastVolt > 0 {
+			usedKWh = usedAh * (r.StartVolt + r.LastVolt) / 2 / 1000
+		}
+	}
+	return RideRecord{
+		StartTS:   r.StartTS,
+		EndTS:     r.LastMoveTS,
+		Duration:  secs,
+		StartSOC:  r.StartSOC,
+		EndSOC:    r.LastSOC,
+		StartCap:  r.StartCap,
+		EndCap:    r.LastCap,
+		StartVolt: r.StartVolt,
+		EndVolt:   r.LastVolt,
+		UsedAh:    usedAh,
+		UsedKWh:   usedKWh,
+	}
 }
 
 // RideEndText 本次行驶汇总文案（移植 ride_end_text）。
@@ -171,11 +220,57 @@ func rideSave(path string, st RideState) {
 	}
 }
 
+// LoadRideState 读取当前骑行状态（供 GUI 展示「正在骑行中」）。
+func LoadRideState(path string) RideState {
+	if path == "" {
+		return RideState{}
+	}
+	rideMu.Lock()
+	defer rideMu.Unlock()
+	return rideLoad(path)
+}
+
 // Feed 喂一次快照，返回要推送的消息（通常为空；车关闭时一条）。
 // charging 为「已确认的充电状态」（防抖后）。
 func (t *RideTracker) Feed(s RideSample, charging bool) []string {
+	msgs, _ := t.FeedResult(s, charging)
+	return msgs
+}
+
+func stepRideState(st *RideState, s RideSample, charging bool, cfg RideConfig) (bool, RideRecord) {
+	now := s.TS
+	if now == 0 {
+		now = time.Now().Unix()
+	}
+	move := s.Current <= -cfg.RideCurrent
+	if move {
+		if !st.Riding {
+			st.Riding = true
+			st.StartTS, st.StartSOC, st.StartCap, st.StartVolt = now, s.SOC, s.Cap, s.Volt
+		}
+		st.LastMoveTS, st.LastSOC, st.LastCap, st.LastVolt = now, s.SOC, s.Cap, s.Volt
+		st.LastSeenTS = now
+		return false, RideRecord{}
+	}
+	if st.Riding {
+		idle := now - st.LastSeenTS
+		if charging || idle >= int64(cfg.Silence) {
+			var rec RideRecord
+			ended := st.StartTS > 0 && st.LastMoveTS > 0
+			if ended {
+				rec = RideRecordFromState(*st)
+			}
+			st.reset()
+			return ended, rec
+		}
+	}
+	return false, RideRecord{}
+}
+
+// FeedResult 喂一次快照，除返回推送消息外，若本次骑行刚结束还返回对应的 RideRecord。
+func (t *RideTracker) FeedResult(s RideSample, charging bool) ([]string, *RideRecord) {
 	if !t.Cfg.Enabled {
-		return nil
+		return nil, nil
 	}
 	rideMu.Lock()
 	defer rideMu.Unlock()
@@ -192,27 +287,39 @@ func (t *RideTracker) Feed(s RideSample, charging bool) []string {
 
 	st := rideLoad(t.Path)
 	out := []string{}
-	now := s.TS
-	if now == 0 {
-		now = time.Now().Unix()
-	}
-	move := s.Current <= -t.Cfg.RideCurrent
-	if move {
-		if !st.Riding {
-			st.Riding = true
-			st.StartTS, st.StartSOC, st.StartCap, st.StartVolt = now, s.SOC, s.Cap, s.Volt
-		}
-		st.LastMoveTS, st.LastSOC, st.LastCap, st.LastVolt = now, s.SOC, s.Cap, s.Volt
-		st.LastSeenTS = now
-	} else if st.Riding {
-		idle := now - st.LastSeenTS
-		if charging || idle >= int64(t.Cfg.Silence) {
-			if st.StartTS > 0 && st.LastMoveTS > 0 {
-				out = append(out, RideEndText(st))
-			}
-			st.reset()
-		}
+	var rec *RideRecord
+	snapBefore := st
+	if ended, r := stepRideState(&st, s, charging, t.Cfg); ended {
+		out = append(out, RideEndText(snapBefore))
+		rec = &r
 	}
 	rideSave(t.Path, st)
+	return out, rec
+}
+
+// RideHistorySample 历史采样与充电状态（供 ExtractRidesFromSamples 批量提取骑行记录）。
+type RideHistorySample struct {
+	Sample   RideSample
+	Charging bool
+}
+
+// ExtractRidesFromSamples 从按时间升序排列的历史采样中提取已完成的骑行记录。
+func ExtractRidesFromSamples(samples []RideHistorySample, cfg RideConfig) []RideRecord {
+	if cfg.RideCurrent <= 0 {
+		cfg.RideCurrent = 2.0
+	}
+	if cfg.Silence <= 0 {
+		cfg.Silence = 600
+	}
+	var st RideState
+	var out []RideRecord
+	for _, item := range samples {
+		if item.Sample.TS == 0 {
+			continue
+		}
+		if ended, r := stepRideState(&st, item.Sample, item.Charging, cfg); ended {
+			out = append(out, r)
+		}
+	}
 	return out
 }

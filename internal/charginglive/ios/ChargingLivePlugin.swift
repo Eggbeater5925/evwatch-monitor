@@ -1,0 +1,161 @@
+import ActivityKit
+import Foundation
+import UIKit
+import UserNotifications
+
+/// ChargingLivePlugin provides iOS Live Activities (Dynamic Island + Lock Screen)
+/// via ActivityKit, with automatic fallback to a silent single-slot
+/// UNNotificationRequest when Live Activities are disabled.
+final class ChargingLivePlugin: NSObject, MyGoPlugin {
+    private let notifID = "evwatch_charging_live"
+
+    private func statusPayload(_ settings: UNNotificationSettings) -> [String: Any] {
+        let st = settings.authorizationStatus
+        let granted = (st == .authorized || st == .provisional || st == .ephemeral)
+        let liveEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+        return [
+            "sdk": Int(ProcessInfo.processInfo.operatingSystemVersion.majorVersion),
+            "canPromote": liveEnabled,
+            "granted": granted,
+        ]
+    }
+
+    func call(_ method: String, _ args: [String: Any], _ reply: @escaping PluginReply) {
+        let center = UNUserNotificationCenter.current()
+        switch method {
+        case "status":
+            center.getNotificationSettings { settings in
+                reply(.success(self.statusPayload(settings)))
+            }
+        case "requestPermission":
+            center.requestAuthorization(options: [.alert, .sound, .badge]) { _, error in
+                if let error = error {
+                    reply(.failure(PluginFailure("Failed", error.localizedDescription)))
+                    return
+                }
+                center.getNotificationSettings { settings in
+                    reply(.success(self.statusPayload(settings)))
+                }
+            }
+        case "openSettings":
+            DispatchQueue.main.async {
+                let target = UIApplication.openNotificationSettingsURLString
+                if let url = URL(string: target) ?? URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+                reply(.success(nil))
+            }
+        case "update":
+            let title = args["title"] as? String ?? "evwatch 充电中"
+            let body = args["body"] as? String ?? ""
+            let shortText = args["shortText"] as? String ?? ""
+            let percent = args["percent"] as? Int ?? -1
+
+            Task {
+                let liveOK = await self.upsertLiveActivity(
+                    title: title,
+                    body: body,
+                    shortText: shortText,
+                    percent: percent
+                )
+                if liveOK {
+                    // Remove fallback banner if Live Activity is active.
+                    center.removeDeliveredNotifications(withIdentifiers: [self.notifID])
+                    center.removePendingNotificationRequests(withIdentifiers: [self.notifID])
+                    center.getNotificationSettings { settings in
+                        reply(.success(self.statusPayload(settings)))
+                    }
+                    return
+                }
+                // Fallback to silent Notification Center card when Live Activities are unavailable.
+                center.getNotificationSettings { settings in
+                    let st = settings.authorizationStatus
+                    if st == .notDetermined {
+                        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+                            guard granted else {
+                                reply(.failure(PluginFailure("Denied", "notification permission denied")))
+                                return
+                            }
+                            self.postFallbackNotification(center: center, title: title, body: body, reply: reply)
+                        }
+                        return
+                    }
+                    let granted = (st == .authorized || st == .provisional || st == .ephemeral)
+                    guard granted else {
+                        reply(.failure(PluginFailure("Denied", "notification permission denied")))
+                        return
+                    }
+                    self.postFallbackNotification(center: center, title: title, body: body, reply: reply)
+                }
+            }
+        case "clear":
+            Task {
+                for act in Activity<EvwatchChargingAttributes>.activities {
+                    await act.end(nil, dismissalPolicy: .immediate)
+                }
+                center.removeDeliveredNotifications(withIdentifiers: [self.notifID])
+                center.removePendingNotificationRequests(withIdentifiers: [self.notifID])
+                reply(.success(nil))
+            }
+        default:
+            reply(.failure(PluginFailure("NoMethod", method)))
+        }
+    }
+
+    private func upsertLiveActivity(
+        title: String,
+        body: String,
+        shortText: String,
+        percent: Int
+    ) async -> Bool {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            return false
+        }
+        let state = EvwatchChargingAttributes.ContentState(
+            title: title,
+            body: body,
+            shortText: shortText,
+            percent: percent
+        )
+        let content = ActivityContent(state: state, staleDate: nil)
+        if let existing = Activity<EvwatchChargingAttributes>.activities.first {
+            await existing.update(content)
+            return true
+        }
+        do {
+            let batteryName = title.components(separatedBy: " · ").first ?? "evwatch"
+            let attrs = EvwatchChargingAttributes(batteryName: batteryName)
+            _ = try Activity<EvwatchChargingAttributes>.request(
+                attributes: attrs,
+                content: content,
+                pushType: nil
+            )
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func postFallbackNotification(
+        center: UNUserNotificationCenter,
+        title: String,
+        body: String,
+        reply: @escaping PluginReply
+    ) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = nil
+        content.interruptionLevel = .passive
+        let req = UNNotificationRequest(identifier: notifID, content: content, trigger: nil)
+        center.add(req) { error in
+            if let error = error {
+                reply(.failure(PluginFailure("Failed", error.localizedDescription)))
+                return
+            }
+            center.getNotificationSettings { settings in
+                reply(.success(self.statusPayload(settings)))
+            }
+        }
+    }
+}
