@@ -470,7 +470,7 @@ class ChargeState:
 # 小哈 BMS 的电流（current）在骑行放电时是**负值**（实测 -6 ~ -35A），静止 0A，
 # 待机 -0.1~-0.2A，充电为正（+4~+13A）。所以：
 #   * 车启动：current ≤ -ride_current（默认 2A，-0.17A 待机不算）
-#   * 车关闭：连续 ride_silence（默认 300s）没再放电，或充电状态确认（ChargeState 防抖后）
+#   * 车关闭：连续 ride_silence（默认 600s）没再放电，或充电状态确认（ChargeState 防抖后）
 # 起止用电池上报时间 reportTime（没有就退回采样时间）；结束电量取「最后一次看到放电」那次上报。
 # 状态落盘 .ride_state.json，进程重启不丢当前行程。
 
@@ -538,7 +538,7 @@ def ride_end_text(r: dict) -> str:
 class RideState:
     """出行状态机：feed 快照 → 返回该推的「本次行驶结束」文案（车启动只记日志/落盘）。"""
 
-    def __init__(self, ride_current: float = 2.0, silence: int = 300,
+    def __init__(self, ride_current: float = 2.0, silence: int = 600,
                  state_path: str | None = None):
         self.ride_current = float(ride_current)
         self.silence = max(1, int(silence))
@@ -729,8 +729,8 @@ def main() -> int:
                     help='骑行状态文件（车启动/关闭的起止电量与时间，重启续算）')
     ap.add_argument('--ride-current', type=float, default=2.0,
                     help='放电电流阈值 A：current ≤ -N 视为车启动（默认 2.0）')
-    ap.add_argument('--ride-silence', type=int, default=300,
-                    help='连续 N 秒没有放电/充电确认，视为车关闭（默认 300）')
+    ap.add_argument('--ride-silence', type=int, default=600,
+                    help='连续 N 秒没有放电/充电确认，视为车关闭（默认 600）')
     ap.add_argument('--no-ride', action='store_true', help='不记录骑行')
     args = ap.parse_args()
 
