@@ -20,10 +20,9 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.9 更新亮点**
-> - **台铃电压实时值修复**：`app/mine/batteryInfo` 返回的是服务端旧缓存（会长期停在同一个数，甚至没有 `voltage` 字段）。改为先读 `app/centralControl/carStatus` 的 `voltage`，失败再回退 `batteryInfo`（vphone 实测：小哈涨到 67.36V 时 batteryInfo 仍 67.3V，App 下拉刷新才变 67.4V；carStatus 的电压一直是新值）。
-> - **小哈充满自动停铁塔修复**：`evwatch daemon` 以前只打印铁塔在充快照，从未把快照＋小哈 BMS 喂给 StopDecider/ValueStop，自动停只在独立的 `evwatch tower watch` 命令里（却没进程跑）——导致小哈 21:43 已满、桩到 23:07 才停，多扣 1 小时 24 分。现在 daemon 每轮判停，判满即 `endCharge`。
-> - **骑行记录防动能回收误截断**：骑行途中短暂 `charging=true`/正电流（动能回收）不再立刻结算行程；连续充电满 180 秒且无放电才判停车，期间恢复放电会无缝续接。
+> **v2.0.10 更新亮点**
+> - **台铃「已到顶」状态机修复**：`rising` 对 0.1V 量化噪声太敏感（45 分钟 66.8→66.9、66.5→66.8 的漂移就被判「充电中」，5 分钟后变「已到顶」）→ 起新会话加相对斜率门槛，并把窗口抬升门槛提到 3× 量化步长，噪声不再误报、真实爬升仍能检出。
+> - **「已到顶」不再无限挂起**：`at_peak` 原来没有超时，采样每 5 分钟一次导致 `sawRise` 永不清、一挂 5 小时 43 分 → 新增 `AtPeakMaxMin=30` 分钟超时，到点归档为「未充电」。
 
 ---
 
@@ -104,11 +103,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.9-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.9-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.9-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.9-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.9-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.10-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.10-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.10-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.10-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.10-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

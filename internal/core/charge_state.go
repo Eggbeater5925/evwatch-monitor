@@ -47,11 +47,12 @@ type ChargeCfg struct {
 	AllowHoldUnknown                                                          bool
 	HoldMinutesUnknown, FullDropUnknown, DropTol, FullHoldMaxH, SessionGapMin float64
 	AtPeakK                                                                   float64
+	AtPeakMaxMin                                                              float64 // 到顶后最长停留分钟，超时 endSession 归为未充电（0=不超时）
 	KeepPeaks                                                                 int
 }
 
 func DefaultChargeCfg() *ChargeCfg {
-	return &ChargeCfg{SlopeWindowMin: 15, RiseWindowMin: 45, SlopeMinSpan: 5, SlopeMinSamples: 4, Rising: 1.5e-4, FlatConfirmMin: 8, HoldMinutes: 25, HoldMinutesUnknown: 90, FullDropUnknown: 0.05, DropTol: 0.8, FullHoldMaxH: 6, SessionGapMin: 30, AtPeakK: 0.985, KeepPeaks: 30}
+	return &ChargeCfg{SlopeWindowMin: 15, RiseWindowMin: 45, SlopeMinSpan: 5, SlopeMinSamples: 4, Rising: 1.5e-4, FlatConfirmMin: 8, HoldMinutes: 25, HoldMinutesUnknown: 90, FullDropUnknown: 0.05, DropTol: 0.8, FullHoldMaxH: 6, SessionGapMin: 30, AtPeakK: 0.985, AtPeakMaxMin: 30, KeepPeaks: 30}
 }
 
 type PackProfile struct {
@@ -211,12 +212,14 @@ func (t *ChargeTracker) quantum() float64 {
 	}
 	return t.q
 }
-func (t *ChargeTracker) rising(now float64) bool {
+func (t *ChargeTracker) rising(now float64, rel float64, hasRel bool) bool {
 	if len(t.raw) < 3 {
 		return false
 	}
 	vnow := t.raw[len(t.raw)-1][1]
-	need := math.Max(2*t.quantum(), 0.002*vnow)
+	// 3×量化步长（不是2×）：实测 0.1V 量化的台铃数据会 45 分钟里从 66.8 漂到 66.9（median 差 0.2=2步），
+	// 会被 2× 判成「充电中」；3× 仍能认出真正的爬升（19:47 差1.2、21:16 差0.3 均过）。
+	need := math.Max(3*t.quantum(), 0.002*vnow)
 	if t.hasTopped && vnow < t.toppedAt+need {
 		return false
 	}
@@ -231,6 +234,11 @@ func (t *ChargeTracker) rising(now float64) bool {
 			continue
 		}
 		if median(pts[len(pts)-3:])-median(pts[:3]) >= need {
+			// 再加一道相对斜率门槛：0.1V 量化噪声常能凑出 2~3 个步长的窗口差（例 11:19 的 66.7→66.8），
+			// 但 15 分钟 theil-sen 斜率只有 0.00012/min，低于 Cfg.Rising=0.00015 → 不是充电。
+			if hasRel && rel < t.Cfg.Rising && !t.sawRise {
+				continue
+			}
 			return true
 		}
 	}
@@ -336,7 +344,7 @@ func (t *ChargeTracker) Update(ts, volt float64) Reading {
 	if len(t.raw) < 3 || t.raw[len(t.raw)-1][0]-t.raw[0][0] < c.SlopeMinSpan*60 {
 		return Reading{TS: ts, Volt: volt, State: StateUnknown, Confidence: "none", Reason: "样本不足，等待更多点", K: k, HasK: hasK, Drop: d, SessionPeak: t.sessionPeak, VPeakHist: vph}
 	}
-	rising := t.rising(ts)
+	rising := t.rising(ts, rel, hasRel)
 	if rising {
 		t.wasCharging = true
 		t.hasNoRise = false
@@ -401,13 +409,13 @@ func (t *ChargeTracker) Update(ts, volt float64) Reading {
 		rr := Reading{TS: ts, Volt: volt, State: StateFull, Confidence: conf, Reason: "自峰值回落超过阈值", Drop: d, K: k, HasK: hasK, SessionPeak: t.sessionPeak, VPeakHist: vph, FlatMin: flatMin}
 		r = &rr
 	}
+	hold := 0.0
+	if t.P.Chemistry == "nmc" {
+		hold = c.HoldMinutes
+	} else if t.P.Chemistry == "unknown" && c.AllowHoldUnknown {
+		hold = c.HoldMinutesUnknown
+	}
 	if r == nil && t.sawRise {
-		hold := 0.0
-		if t.P.Chemistry == "nmc" {
-			hold = c.HoldMinutes
-		} else if t.P.Chemistry == "unknown" && c.AllowHoldUnknown {
-			hold = c.HoldMinutesUnknown
-		}
 		if hold > 0 && d <= 0.02 && flatMin >= hold && (!hasK || k >= c.AtPeakK) {
 			conf := "low"
 			if t.P.Chem() != nil {
@@ -423,6 +431,14 @@ func (t *ChargeTracker) Update(ts, volt float64) Reading {
 		return *r
 	}
 	if t.sawRise && (!hasK || k >= c.AtPeakK) && flatMin >= 2 {
+		limit := c.AtPeakMaxMin
+		if hold > limit {
+			limit = hold
+		}
+		if limit > 0 && flatMin >= limit {
+			t.endSession()
+			return Reading{TS: ts, Volt: volt, State: StateIdle, Confidence: "high", Reason: "到顶后长时间没再上升，按未充电归档", Drop: d, K: k, HasK: hasK, SessionPeak: t.sessionPeak, VPeakHist: vph, FlatMin: flatMin}
+		}
 		t.toppedAt = t.sessionPeak
 		t.hasTopped = true
 		return Reading{TS: ts, Volt: volt, State: StateAtPeak, Confidence: "high", Reason: "已到顶，等回落", Drop: d, K: k, HasK: hasK, SessionPeak: t.sessionPeak, VPeakHist: vph, FlatMin: flatMin}

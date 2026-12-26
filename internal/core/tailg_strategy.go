@@ -59,6 +59,7 @@ func TgStrategyFromConfig(c *config.Config) TgStrategyConfig {
 	cfg.HoldMinutes = tgMapNum(m, "hold_minutes", cfg.HoldMinutes)
 	cfg.DropTol = tgMapNum(m, "full_drop_tol", cfg.DropTol)
 	cfg.FullHoldMaxH = tgMapNum(m, "full_hold_max_h", cfg.FullHoldMaxH)
+	cfg.AtPeakMaxMin = tgMapNum(m, "at_peak_timeout_min", cfg.AtPeakMaxMin)
 	interval := int(tgMapNum(m, "interval_sec", 300))
 	if interval < 60 {
 		interval = 60

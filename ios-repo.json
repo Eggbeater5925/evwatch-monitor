@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.10",
+          "date": "2026-12-26",
+          "localizedDescription": "修复台铃「已到顶」状态机：rising 抗 0.1V 量化噪声（3×步长 + 新会话相对斜率门槛），at_peak 30 分钟超时归档为未充电。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.10/evwatch-2.0.10-ios-arm64-unsigned.ipa",
+          "size": 8747341,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.9",
           "date": "2026-12-26",
           "localizedDescription": "修复台铃电压长期显示旧缓存（改读 centralControl/carStatus 的 voltage，失败回退 batteryInfo）；修复 evwatch daemon 未接入铁塔自动停桩（小哈充满后桩侧不停）；骑行记录防动能回收误截断。",
