@@ -20,9 +20,9 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.10 更新亮点**
-> - **台铃「已到顶」状态机修复**：`rising` 对 0.1V 量化噪声太敏感（45 分钟 66.8→66.9、66.5→66.8 的漂移就被判「充电中」，5 分钟后变「已到顶」）→ 起新会话加相对斜率门槛，并把窗口抬升门槛提到 3× 量化步长，噪声不再误报、真实爬升仍能检出。
-> - **「已到顶」不再无限挂起**：`at_peak` 原来没有超时，采样每 5 分钟一次导致 `sawRise` 永不清、一挂 5 小时 43 分 → 新增 `AtPeakMaxMin=30` 分钟超时，到点归档为「未充电」。
+> **v2.0.11 更新亮点**
+> - **雷风（lfcharge）账号凭证键修复**（贡献者提交，已匿名）：雷风没有 token，接口只认 `user_id`；`AccountCredentialKey("lfcharge")` 之前返回 `token` → `HasAccountCredential=false` → GUI 数据源页误报「凭证缺失，需重新登录」、充电桩页直接跳过雷风账号。现在返回 `user_id`。
+
 
 ---
 
@@ -103,11 +103,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.10-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.10-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.10-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.10-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.10-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.11-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.11-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.11-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.11-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.11-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

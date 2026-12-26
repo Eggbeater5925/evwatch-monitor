@@ -29,8 +29,13 @@ func CopyMap(m map[string]any) map[string]any {
 }
 
 func AccountCredentialKey(platform string) string {
-	if platform == "tower" {
+	switch platform {
+	case "tower":
 		return "authorization"
+	case "lfcharge":
+		// 雷风不需要 token：接口只认 data 里的 userId（抓包 137 个请求 token 字段全是空字符串）。
+		// 之前统一按 token 判断会让 GUI 把雷风账号误报「凭证缺失」并跳过查询。
+		return "user_id"
 	}
 	return "token"
 }

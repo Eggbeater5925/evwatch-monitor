@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.11",
+          "date": "2026-12-26",
+          "localizedDescription": "修复雷风（lfcharge）账号凭证键用 user_id，GUI 不再误报「凭证缺失」并跳过雷风账号（贡献者修复）。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.11/evwatch-2.0.11-ios-arm64-unsigned.ipa",
+          "size": 8747443,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.10",
           "date": "2026-12-26",
           "localizedDescription": "修复台铃「已到顶」状态机：rising 抗 0.1V 量化噪声（3×步长 + 新会话相对斜率门槛），at_peak 30 分钟超时归档为未充电。",
