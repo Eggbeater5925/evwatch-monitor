@@ -20,8 +20,9 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.13 更新亮点**
-> - **骑行记录防待机误触发收紧**：收紧低电流降电识别门槛——仅在 `Current ≤ -0.5 A` 且 15 分钟内降 `≥ 1% / 0.2 Ah`，或 `Current ≤ 0` 且 10 分钟内快速降 `≥ 2% / 0.3 Ah` 时才识别骑行，避免纯待机（`-0.17 A`）边界掉 `1%` 误触发。
+> **v2.0.14 更新亮点**
+> - **修复桌面端关窗驻留托盘后后台轮询 panic 退出**：关闭主窗口改为隐藏并保留窗口上下文，同时后台刷新通过 `capturePoster()` 统一走 `Window.Update` 调度，彻底解决关窗后 `ui.Current called outside a window` 崩溃问题。
+> - **macOS 关闭窗口自动隐藏 Dock 图标**：关窗缩到菜单栏托盘时自动隐藏 Dock 图标，点击托盘「显示 evwatch 窗口」时自动恢复。
 
 
 ---
@@ -103,11 +104,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.13-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.13-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.13-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.13-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.13-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.14-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.14-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.14-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.14-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.14-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

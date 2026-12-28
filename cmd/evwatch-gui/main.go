@@ -478,6 +478,14 @@ func (a *app) refreshAllOnline() {
 	a.queryDashPileOrders()
 }
 
+func (a *app) capturePoster() func(func()) {
+	if w := a.win; w != nil {
+		return w.Update
+	}
+	c := ui.Current()
+	return c.Post
+}
+
 // refreshXiaohaOnline calls the HelloBike (小哈智电) battery.status and
 // battery.detail APIs from Go (AES-CBC + HMAC-SHA1 ported from hb_crypto.py).
 func (a *app) refreshXiaohaOnline() {
@@ -491,7 +499,7 @@ func (a *app) refreshXiaohaOnline() {
 	}
 	a.xBusy.Set(true)
 	a.xNote.Set("正在请求小哈电池接口…")
-	c := ui.Current()
+	post := a.capturePoster()
 	go func() {
 		if no == "" {
 			if bs, e := fetchXiaohaBatteryList(context.Background(), root); e == nil && len(bs) > 0 {
@@ -499,7 +507,7 @@ func (a *app) refreshXiaohaOnline() {
 			}
 		}
 		v, err := fetchXiaohaLive(context.Background(), root, no)
-		c.Post(func() {
+		post(func() {
 			a.xBusy.Set(false)
 			if err != nil {
 				a.xFailCount.Set(a.xFailCount.Peek() + 1)
@@ -560,14 +568,14 @@ func (a *app) refreshTailgOnline() {
 	root := a.root.Get()
 	a.busy.Set(true)
 	a.liveNote.Set("正在请求台铃电池接口…")
-	c := ui.Current()
+	post := a.capturePoster()
 	go func() {
 		auth, err := tailgAuthorization(root)
 		var v float64
 		if err == nil {
 			v, err = fetchTailgVoltage(context.Background(), tailgBatteryURL, auth)
 		}
-		c.Post(func() {
+		post(func() {
 			a.busy.Set(false)
 			if err != nil {
 				if isTailgOfflineErr(err) {
@@ -968,7 +976,7 @@ func (a *app) autoLoop() {
 }
 
 func newMainWindow(a *app) *mygo.Window {
-	return mygo.NewWindow(mygo.WindowOptions{
+	w := mygo.NewWindow(mygo.WindowOptions{
 		Title:     "evwatch 电巡",
 		Width:     980,
 		Height:    720,
@@ -977,9 +985,16 @@ func newMainWindow(a *app) *mygo.Window {
 		StateKey:  "main",
 		Content:   ui.View(a.view),
 	})
+	w.OnClose(func(e *mygo.CloseEvent) {
+		e.PreventDefault()
+		w.Hide()
+		mygo.App.Dock.Hide()
+	})
+	return w
 }
 
 func (a *app) showWindow() {
+	mygo.App.Dock.Show()
 	if a.win == nil || a.win.IsDestroyed() {
 		a.win = newMainWindow(a)
 	}

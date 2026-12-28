@@ -516,12 +516,12 @@ func (a *app) queryDashPileOrders() {
 	if a.pileQueryBusy.Peek() {
 		return
 	}
-	uctx := ui.Current()
+	post := a.capturePoster()
 	a.pileQueryBusy.Set(true)
 	a.pileMultiNote.Set("正在查询桩侧订单…")
 	go func() {
 		res := runAccountChargeQueries(context.Background(), c, targets)
-		uctx.Post(func() {
+		post(func() {
 			a.pileQueryBusy.Set(false)
 			a.pileMultiResults.Set(res)
 			a.pileMultiNote.Set("已更新 " + time.Now().Format("15:04:05"))

@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.14",
+          "date": "2026-12-28",
+          "localizedDescription": "修复桌面端关窗驻留托盘后后台轮询 panic 退出，新增 macOS 关窗自动隐藏 Dock 图标（托盘重开自动恢复）。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.14/evwatch-2.0.14-ios-arm64-unsigned.ipa",
+          "size": 8750021,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.13",
           "date": "2026-12-28",
           "localizedDescription": "收紧低电流降电识别骑行门槛，避免纯待机（-0.17A）边界掉 1% 误触发骑行记录。",
