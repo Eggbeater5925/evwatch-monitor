@@ -24,6 +24,10 @@ func equalRideRecords(a, b []core.RideRecord) bool {
 }
 
 func (a *app) refreshRideRecords() {
+	for _, msg := range a.settleIdleRide() {
+		a.logf("提醒", msg)
+		a.pushAlert(msg)
+	}
 	a.rideActive.Set(core.LoadRideState(sharedRideStatePath()))
 	a.rideRecords.Set(loadRideRecordsDB(200))
 }
@@ -151,16 +155,35 @@ func (a *app) rideActiveCard() {
 				if elapsed < 0 {
 					elapsed = 0
 				}
+				ref := st.LastSeenTS
+				if ref <= 0 {
+					ref = st.LastMoveTS
+				}
+				idleSec := time.Now().Unix() - ref
+				if idleSec < 0 {
+					idleSec = 0
+				}
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(s.Palette.Success))
 					ui.Text("正在骑行中").Style(s.Of(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Success)))
 					ui.Spacer()
 					ui.Text("已行驶 " + core.RideDurText(elapsed)).Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold)))
+					ui.Button("手动结束").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+						msgs, rec := a.finishRideNow()
+						for _, msg := range msgs {
+							a.logf("提醒", msg)
+						}
+						if rec != nil {
+							a.rideNote.Set("已手动结算本次骑行记录")
+						}
+					})
 				})
 				ui.Text(fmt.Sprintf("出发时间：%s · %s", time.Unix(st.StartTS, 0).Format("01-02 15:04:05"), formatRideSOCLine(st.StartSOC, st.LastSOC))).Style(s.FontSize(13))
+				meta := ""
 				if st.StartVolt > 0 || st.LastVolt > 0 {
-					ui.Text(fmt.Sprintf("电压变化：%.2f V → %.2f V", st.StartVolt, st.LastVolt)).Style(small)
+					meta = fmt.Sprintf("电压变化：%.2f V → %.2f V · ", st.StartVolt, st.LastVolt)
 				}
+				ui.Text(fmt.Sprintf("%s已静默 %s（静默满 %d 分钟或充电时自动结算）", meta, core.RideDurText(idleSec), cfg.Silence/60)).Style(small)
 				return
 			}
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {

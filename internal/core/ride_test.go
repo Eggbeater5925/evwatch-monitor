@@ -160,3 +160,62 @@ func TestFeedResultAndExtractRidesFromSamples(t *testing.T) {
 		t.Fatalf("extracted rides mismatch: %+v", got)
 	}
 }
+
+func TestRideTrackerFinishIfIdleAndFinishNow(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/ride_state.json"
+	cfg := RideConfig{Enabled: true, RideCurrent: 2.0, Silence: 600}
+	tr := NewRideTracker(path, cfg)
+
+	base := int64(1700000000)
+	tr.FeedResult(RideSample{TS: base, Current: -6, SOC: 90, Cap: 20, Volt: 66}, false)
+	tr.FeedResult(RideSample{TS: base + 300, Current: -7, SOC: 85, Cap: 18.8, Volt: 65}, false)
+
+	// 未满静默阈值时不结算
+	if msgs, rec := tr.FinishIfIdle(base + 800); len(msgs) != 0 || rec != nil {
+		t.Fatalf("should not finish before silence threshold: msgs=%v rec=%+v", msgs, rec)
+	}
+	// 超过静默阈值（即使无新采样）应按 LastMoveTS 结算并重置状态
+	msgs, rec := tr.FinishIfIdle(base + 900)
+	if len(msgs) != 1 || rec == nil {
+		t.Fatalf("expected FinishIfIdle to settle ride: msgs=%v rec=%+v", msgs, rec)
+	}
+	if rec.StartTS != base || rec.EndTS != base+300 || rec.Duration != 300 {
+		t.Fatalf("unexpected settled record: %+v", rec)
+	}
+	if st := rideLoad(path); st.Riding {
+		t.Fatalf("expected reset after FinishIfIdle, got %+v", st)
+	}
+
+	// 手动结束当前骑行
+	tr.FeedResult(RideSample{TS: base + 2000, Current: -5, SOC: 80, Cap: 17.5, Volt: 64.5}, false)
+	tr.FeedResult(RideSample{TS: base + 2120, Current: -6, SOC: 78, Cap: 17.0, Volt: 64.2}, false)
+	msgs, rec = tr.FinishNow()
+	if len(msgs) != 1 || rec == nil || rec.Duration != 120 {
+		t.Fatalf("expected FinishNow to settle ride: msgs=%v rec=%+v", msgs, rec)
+	}
+	if st := rideLoad(path); st.Riding {
+		t.Fatalf("expected reset after FinishNow, got %+v", st)
+	}
+}
+
+func TestRideTrackerStartsOnSOCDropDuringLowCurrentPoll(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/ride_state.json"
+	tr := NewRideTracker(path, RideConfig{Enabled: true, RideCurrent: 2.0, Silence: 600})
+
+	base := int64(1700000000)
+	// 8:37 静止基线 98%
+	if msgs, _ := tr.FeedResult(RideSample{TS: base, Current: -0.1, SOC: 98, Cap: 24.0, Volt: 66.2}, false); len(msgs) != 0 {
+		t.Fatalf("idle should not push")
+	}
+	// 8:40 轮询时刚好滑行/等灯电流只有 -0.8A（未达 -2A），但电量已降到 96% → 应识别出骑行并回溯到基线点
+	tr.FeedResult(RideSample{TS: base + 180, Current: -0.8, SOC: 96, Cap: 23.5, Volt: 65.5}, false)
+	st := rideLoad(path)
+	if !st.Riding {
+		t.Fatalf("expected riding on SOC drop, got %+v", st)
+	}
+	if st.StartTS != base || st.StartSOC != 98 {
+		t.Fatalf("expected StartTS anchored to ref (%d, 98%%), got StartTS=%d StartSOC=%.0f", base, st.StartTS, st.StartSOC)
+	}
+}

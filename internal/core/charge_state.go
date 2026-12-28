@@ -223,6 +223,28 @@ func (t *ChargeTracker) rising(now float64, rel float64, hasRel bool) bool {
 	if t.hasTopped && vnow < t.toppedAt+need {
 		return false
 	}
+	// 防静置回升误判：骑行负载拉低电压后停车静置，开路电压会自然回弹，但通常不会超过跌落前的基线。
+	// 若 2 小时窗口内最低点之前存在 ≥3 点的较高基线（回落幅度 ≥ need），且当前尚未反超该基线 + need，则视为回弹而非充电。
+	if !t.sawRise && len(t.raw) >= 6 {
+		minIdx := 0
+		for i := 1; i < len(t.raw); i++ {
+			if t.raw[i][1] < t.raw[minIdx][1] {
+				minIdx = i
+			}
+		}
+		if minIdx >= 3 {
+			prePeak := 0.0
+			for i := 0; i+3 <= minIdx; i++ {
+				m := median([]float64{t.raw[i][1], t.raw[i+1][1], t.raw[i+2][1]})
+				if m > prePeak {
+					prePeak = m
+				}
+			}
+			if prePeak-t.raw[minIdx][1] >= need && vnow < prePeak+need {
+				return false
+			}
+		}
+	}
 	for _, w := range []float64{t.Cfg.SlopeWindowMin, t.Cfg.RiseWindowMin} {
 		var pts []float64
 		for _, x := range t.raw {

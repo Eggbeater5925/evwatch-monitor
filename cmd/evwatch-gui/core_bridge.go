@@ -160,8 +160,42 @@ func (a *app) evaluateRide(sn snapshot) []string {
 	}, sn.XChargeStat == 1)
 	if rec != nil {
 		saveRideRecordDB(*rec)
+		a.rideRecords.Set(loadRideRecordsDB(200))
+	}
+	a.rideActive.Set(core.LoadRideState(sharedRideStatePath()))
+	return msgs
+}
+
+// settleIdleRide 当电池离线/休眠导致长期无新采样时，按最后观测时间检查是否已超过静默阈值并自动结算。
+func (a *app) settleIdleRide() []string {
+	cfg := core.RideConfigFromConfig(loadSourcesConfig())
+	if !cfg.Enabled {
+		return nil
+	}
+	tr := core.NewRideTracker(sharedRideStatePath(), cfg)
+	msgs, rec := tr.FinishIfIdle(time.Now().Unix())
+	if rec != nil {
+		saveRideRecordDB(*rec)
+		a.rideActive.Set(core.LoadRideState(sharedRideStatePath()))
+		a.rideRecords.Set(loadRideRecordsDB(200))
 	}
 	return msgs
+}
+
+// finishRideNow 手动立即结算当前进行中的骑行记录。
+func (a *app) finishRideNow() ([]string, *core.RideRecord) {
+	cfg := core.RideConfigFromConfig(loadSourcesConfig())
+	if !cfg.Enabled {
+		cfg.Enabled = true
+	}
+	tr := core.NewRideTracker(sharedRideStatePath(), cfg)
+	msgs, rec := tr.FinishNow()
+	if rec != nil {
+		saveRideRecordDB(*rec)
+		a.rideActive.Set(core.LoadRideState(sharedRideStatePath()))
+		a.rideRecords.Set(loadRideRecordsDB(200))
+	}
+	return msgs, rec
 }
 
 // estimateCapacityAh 由剩余容量与当前 SOC 反推满充容量，用于估算还需多久充满（误差比固定默认更小）。

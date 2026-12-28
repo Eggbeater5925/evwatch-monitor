@@ -188,3 +188,24 @@ func TestChargeTrackerAtPeakTimesOutToIdle(t *testing.T) {
 	}
 	t.Fatalf("at_peak did not time out to idle; last=%s %s flat=%.0f", r.State, r.Reason, r.FlatMin)
 }
+
+func TestChargeTrackerIgnoresRestingRebound(t *testing.T) {
+	tr := NewChargeTracker(&PackProfile{Chemistry: "lfp", Cells: 20}, DefaultChargeCfg())
+	// 骑行前静置 66.0V → 骑行放电拉低到 63.8V → 停车静置回弹到 65.8V 并持平
+	seq := [][2]float64{
+		{0, 66.0}, {300, 66.0}, {600, 66.0},
+		{900, 64.5}, {1200, 63.8}, {1500, 64.0},
+		{1800, 64.8}, {2100, 65.4}, {2400, 65.7}, {2700, 65.8}, {3000, 65.8},
+	}
+	for i, p := range seq {
+		r := tr.Update(p[0], p[1])
+		if r.State == StateCharging {
+			t.Fatalf("point %d %v: resting rebound must not be 充电中 (volt %.1f)", i, p, p[1])
+		}
+	}
+	// 若之后真的插枪充电，电压反超 66.0V + need 后应正常识别为充电中
+	r := tr.Update(3300, 66.5)
+	if r.State != StateCharging {
+		t.Fatalf("real charging above pre-dip baseline should be 充电中, got %s (%s)", r.State, r.Reason)
+	}
+}

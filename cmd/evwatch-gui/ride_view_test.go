@@ -77,7 +77,7 @@ func TestRideViewDisplaysActiveAndHistoricalRides(t *testing.T) {
 	})
 	tt.Frame()
 
-	for _, want := range []string{"正在骑行中", "行程统计", "2 次", "历史行程（2 条）", "3.60 Ah"} {
+	for _, want := range []string{"正在骑行中", "手动结束", "已静默", "行程统计", "2 次", "历史行程（2 条）", "3.60 Ah"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q in ride view: %q", want, tt.Texts())
 		}

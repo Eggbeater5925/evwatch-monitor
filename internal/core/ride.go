@@ -61,6 +61,10 @@ type RideState struct {
 	LastVolt    float64 `json:"last_volt"`
 	LastSeenTS  int64   `json:"last_seen_ts,omitempty"`
 	ChargeSince int64   `json:"charge_since,omitempty"`
+	RefTS       int64   `json:"ref_ts,omitempty"`
+	RefSOC      float64 `json:"ref_soc,omitempty"`
+	RefCap      float64 `json:"ref_cap,omitempty"`
+	RefVolt     float64 `json:"ref_volt,omitempty"`
 }
 
 func (r *RideState) reset() {
@@ -258,11 +262,33 @@ func stepRideState(st *RideState, s RideSample, charging bool, cfg RideConfig) (
 	if move {
 		if !st.Riding {
 			st.Riding = true
-			st.StartTS, st.StartSOC, st.StartCap, st.StartVolt = now, s.SOC, s.Cap, s.Volt
+			if st.RefTS > 0 && now-st.RefTS <= 600 && st.RefSOC > s.SOC {
+				st.StartTS, st.StartSOC, st.StartCap, st.StartVolt = st.RefTS, st.RefSOC, st.RefCap, st.RefVolt
+			} else {
+				st.StartTS, st.StartSOC, st.StartCap, st.StartVolt = now, s.SOC, s.Cap, s.Volt
+			}
 		}
 		st.LastMoveTS, st.LastSOC, st.LastCap, st.LastVolt = now, s.SOC, s.Cap, s.Volt
 		st.LastSeenTS = now
 		st.ChargeSince = 0
+		return false, RideRecord{}
+	}
+	if !st.Riding {
+		if charging || s.Current >= cfg.RideCurrent || st.RefTS == 0 || s.SOC > st.RefSOC || now-st.RefTS > 1800 {
+			st.RefTS, st.RefSOC, st.RefCap, st.RefVolt = now, s.SOC, s.Cap, s.Volt
+			return false, RideRecord{}
+		}
+		if s.Current <= 0 && (st.RefSOC-s.SOC >= 1.0 || (st.RefCap > 0 && s.Cap > 0 && st.RefCap-s.Cap >= 0.2)) {
+			st.Riding = true
+			if now-st.RefTS <= 600 {
+				st.StartTS, st.StartSOC, st.StartCap, st.StartVolt = st.RefTS, st.RefSOC, st.RefCap, st.RefVolt
+			} else {
+				st.StartTS, st.StartSOC, st.StartCap, st.StartVolt = now, s.SOC, s.Cap, s.Volt
+			}
+			st.LastMoveTS, st.LastSOC, st.LastCap, st.LastVolt = now, s.SOC, s.Cap, s.Volt
+			st.LastSeenTS = now
+			st.ChargeSince = 0
+		}
 		return false, RideRecord{}
 	}
 	if st.Riding {
@@ -280,6 +306,12 @@ func stepRideState(st *RideState, s RideSample, charging bool, cfg RideConfig) (
 				st.reset()
 				return ended, rec
 			}
+			return false, RideRecord{}
+		}
+		if s.Current <= 0 && (st.LastSOC-s.SOC >= 1.0 || (st.LastCap > 0 && s.Cap > 0 && st.LastCap-s.Cap >= 0.2)) {
+			st.LastMoveTS, st.LastSOC, st.LastCap, st.LastVolt = now, s.SOC, s.Cap, s.Volt
+			st.LastSeenTS = now
+			st.ChargeSince = 0
 			return false, RideRecord{}
 		}
 		st.ChargeSince = 0
@@ -325,6 +357,57 @@ func (t *RideTracker) FeedResult(s RideSample, charging bool) ([]string, *RideRe
 	}
 	rideSave(t.Path, st)
 	return out, rec
+}
+
+func (t *RideTracker) finishLocked(shouldEnd func(st *RideState) bool) ([]string, *RideRecord) {
+	if !t.Cfg.Enabled {
+		return nil, nil
+	}
+	rideMu.Lock()
+	defer rideMu.Unlock()
+
+	var unlock func()
+	if t.Path != "" {
+		if rel, err := proclock.Lock(t.Path+".lock", 4*time.Second); err == nil {
+			unlock = rel
+		}
+	}
+	if unlock != nil {
+		defer unlock()
+	}
+
+	st := rideLoad(t.Path)
+	if !st.Riding || st.StartTS <= 0 || st.LastMoveTS <= 0 || !shouldEnd(&st) {
+		return nil, nil
+	}
+	rec := RideRecordFromState(st)
+	msg := RideEndText(st)
+	st.reset()
+	rideSave(t.Path, st)
+	return []string{msg}, &rec
+}
+
+// FinishIfIdle 若当前处于骑行中且距上次观测已超过 Silence 静默阈值（例如电池离线/休眠导致无新采样），则按最后放电时刻结算。
+func (t *RideTracker) FinishIfIdle(now int64) ([]string, *RideRecord) {
+	if now == 0 {
+		now = time.Now().Unix()
+	}
+	silence := int64(t.Cfg.Silence)
+	if silence <= 0 {
+		silence = 600
+	}
+	return t.finishLocked(func(st *RideState) bool {
+		ref := st.LastSeenTS
+		if ref <= 0 {
+			ref = st.LastMoveTS
+		}
+		return ref > 0 && now-ref >= silence
+	})
+}
+
+// FinishNow 立即手动结算当前进行中的骑行并重置状态。
+func (t *RideTracker) FinishNow() ([]string, *RideRecord) {
+	return t.finishLocked(func(*RideState) bool { return true })
 }
 
 // RideHistorySample 历史采样与充电状态（供 ExtractRidesFromSamples 批量提取骑行记录）。
