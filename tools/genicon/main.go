@@ -93,6 +93,44 @@ func writePNG(path string, img image.Image) {
 	fmt.Println("wrote", path)
 }
 
+// writeTrayIcon 生成 macOS 菜单栏模板图标 32×32：黑字透明底。
+// IconIsTemplate 的 NSImage 只取 alpha 通道着色，带蓝底的 icon.png 会让
+// 整个圆角方块被涂成一个白方块，所以托盘必须单独用这个透明底的图形。
+func writeTrayIcon(outDir string) {
+	src := renderGlyphSVG(256)
+	b := src.Bounds()
+	minX, minY, maxX, maxY := b.Max.X, b.Max.Y, b.Min.X, b.Min.Y
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if src.RGBAAt(x, y).A > 0 {
+				minX, minY = min(minX, x), min(minY, y)
+				maxX, maxY = max(maxX, x), max(maxY, y)
+			}
+		}
+	}
+	glyph := image.Rect(minX, minY, maxX+1, maxY+1)
+	const n, h = 32, 28
+	w := int(math.Round(float64(glyph.Dx()) * h / float64(glyph.Dy())))
+	dst := image.NewRGBA(image.Rect(0, 0, n, n))
+	offX, offY := (n-w)/2, (n-h)/2
+	sx, sy := float64(glyph.Dx())/float64(w), float64(glyph.Dy())/float64(h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			x0, x1 := glyph.Min.X+int(float64(x)*sx), glyph.Min.X+max(int(float64(x+1)*sx), int(float64(x)*sx)+1)
+			y0, y1 := glyph.Min.Y+int(float64(y)*sy), glyph.Min.Y+max(int(float64(y+1)*sy), int(float64(y)*sy)+1)
+			sum, cnt := 0, 0
+			for yy := y0; yy < y1; yy++ {
+				for xx := x0; xx < x1; xx++ {
+					sum += int(src.RGBAAt(xx, yy).A)
+					cnt++
+				}
+			}
+			dst.SetRGBA(offX+x, offY+y, color.RGBA{A: uint8(float64(sum)/float64(cnt) + 0.5)})
+		}
+	}
+	writePNG(filepath.Join(outDir, "tray.png"), dst)
+}
+
 func main() {
 	outDir := os.Args[1]
 	// 1. Mac / 通用图标 1024×1024：透明外边距 + 824 圆角渐变方块 + 居中白色电池闪电
@@ -135,4 +173,7 @@ func main() {
 	draw.Draw(prev, prev.Bounds(), &image.Uniform{C: color.NRGBA{R: 0x25, G: 0x63, B: 0xEB, A: 0xFF}}, image.Point{}, draw.Src)
 	draw.Draw(prev, prev.Bounds(), fg, image.Point{}, draw.Over)
 	writePNG("/tmp/evwatch-android-icon-preview.png", prev)
+
+	// 3. macOS 菜单栏模板图标 32×32：黑字透明底（IconIsTemplate 只看 alpha 通道）
+	writeTrayIcon(outDir)
 }

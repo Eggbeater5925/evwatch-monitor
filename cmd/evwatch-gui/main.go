@@ -32,7 +32,10 @@ import (
 	"evwatch/internal/update"
 )
 
-//go:embed resources/icon.png
+// 托盘图标是 macOS 模板图（黑字透明底，32×32）：IconIsTemplate 只看 alpha 通道，
+// 不能拿带蓝底的 icon.png 当模板——那样整个圆角方块都会变成一块白方块。
+//
+//go:embed resources/tray.png
 var trayIconData []byte
 
 type app struct {

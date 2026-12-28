@@ -20,9 +20,8 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.14 更新亮点**
-> - **修复桌面端关窗驻留托盘后后台轮询 panic 退出**：关闭主窗口改为隐藏并保留窗口上下文，同时后台刷新通过 `capturePoster()` 统一走 `Window.Update` 调度，彻底解决关窗后 `ui.Current called outside a window` 崩溃问题。
-> - **macOS 关闭窗口自动隐藏 Dock 图标**：关窗缩到菜单栏托盘时自动隐藏 Dock 图标，点击托盘「显示 evwatch 窗口」时自动恢复。
+> **v2.0.15 更新亮点**
+> - **修复 macOS 菜单栏托盘图标变白方块**：`IconIsTemplate` 仅读取 alpha 通道着色，改用 32×32 透明底黑字模板图 `resources/tray.png`（由 `tools/genicon` 生成），菜单栏托盘图标在明暗主题下均可清晰显示。
 
 
 ---
@@ -104,11 +103,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.14-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.14-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.14-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.14-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.14-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.15-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.15-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.15-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.15-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.15-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

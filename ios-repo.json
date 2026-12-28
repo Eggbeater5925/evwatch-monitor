@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.15",
+          "date": "2026-12-28",
+          "localizedDescription": "修复 macOS 菜单栏托盘图标因蓝底模板图变成白方块的问题（改用 32×32 透明底模板图 tray.png）。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.15/evwatch-2.0.15-ios-arm64-unsigned.ipa",
+          "size": 8676361,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.14",
           "date": "2026-12-28",
           "localizedDescription": "修复桌面端关窗驻留托盘后后台轮询 panic 退出，新增 macOS 关窗自动隐藏 Dock 图标（托盘重开自动恢复）。",
