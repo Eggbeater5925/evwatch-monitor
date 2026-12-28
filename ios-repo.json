@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.12",
+          "date": "2026-12-28",
+          "localizedDescription": "优化骑行记录起步（结合电量/剩余容量下降补抓）与离线超时结算，新增手动结束按钮与已静默时长显示；修复台铃电池静置电压回弹误判为充电中。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.12/evwatch-2.0.12-ios-arm64-unsigned.ipa",
+          "size": 8746140,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.11",
           "date": "2026-12-26",
           "localizedDescription": "修复雷风（lfcharge）账号凭证键用 user_id，GUI 不再误报「凭证缺失」并跳过雷风账号（贡献者修复）。",

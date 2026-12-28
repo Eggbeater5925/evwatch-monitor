@@ -20,8 +20,9 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.11 更新亮点**
-> - **雷风（lfcharge）账号凭证键修复**（贡献者提交，已匿名）：雷风没有 token，接口只认 `user_id`；`AccountCredentialKey("lfcharge")` 之前返回 `token` → `HasAccountCredential=false` → GUI 数据源页误报「凭证缺失，需重新登录」、充电桩页直接跳过雷风账号。现在返回 `user_id`。
+> **v2.0.12 更新亮点**
+> - **骑行记录起步与离线结算优化**：未充电且负电流时，结合电量/剩余容量下降（`≥ 1%` 或 `≥ 0.2 Ah`）识别骑行并回溯至静置基线时刻；电池离线超过静默阈值时自动结算，「正在骑行中」卡片新增已静默时长与「手动结束」按钮。
+> - **台铃静置回弹防误判**：骑行负载拉低电压后停车静置时，开路电压自然回弹未反超跌落前基线前不再误判为「充电中」。
 
 
 ---
@@ -103,11 +104,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.11-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.11-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.11-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.11-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.11-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.12-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.12-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.12-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.12-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.12-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 
