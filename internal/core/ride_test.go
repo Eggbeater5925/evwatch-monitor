@@ -206,8 +206,13 @@ func TestRideTrackerStartsOnSOCDropDuringLowCurrentPoll(t *testing.T) {
 
 	base := int64(1700000000)
 	// 8:37 静止基线 98%
-	if msgs, _ := tr.FeedResult(RideSample{TS: base, Current: -0.1, SOC: 98, Cap: 24.0, Volt: 66.2}, false); len(msgs) != 0 {
+	if msgs, _ := tr.FeedResult(RideSample{TS: base, Current: -0.17, SOC: 98, Cap: 24.0, Volt: 66.2}, false); len(msgs) != 0 {
 		t.Fatalf("idle should not push")
+	}
+	// 正常待机 -0.17A 掉 1%（或 0.2Ah）：不应误判为骑行
+	tr.FeedResult(RideSample{TS: base + 120, Current: -0.17, SOC: 97, Cap: 23.8, Volt: 66.0}, false)
+	if st := rideLoad(path); st.Riding {
+		t.Fatalf("standby 1%% drop must not start ride: %+v", st)
 	}
 	// 8:40 轮询时刚好滑行/等灯电流只有 -0.8A（未达 -2A），但电量已降到 96% → 应识别出骑行并回溯到基线点
 	tr.FeedResult(RideSample{TS: base + 180, Current: -0.8, SOC: 96, Cap: 23.5, Volt: 65.5}, false)

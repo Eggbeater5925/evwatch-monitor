@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.13",
+          "date": "2026-12-28",
+          "localizedDescription": "收紧低电流降电识别骑行门槛，避免纯待机（-0.17A）边界掉 1% 误触发骑行记录。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.13/evwatch-2.0.13-ios-arm64-unsigned.ipa",
+          "size": 8746095,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.12",
           "date": "2026-12-28",
           "localizedDescription": "优化骑行记录起步（结合电量/剩余容量下降补抓）与离线超时结算，新增手动结束按钮与已静默时长显示；修复台铃电池静置电压回弹误判为充电中。",

@@ -274,11 +274,18 @@ func stepRideState(st *RideState, s RideSample, charging bool, cfg RideConfig) (
 		return false, RideRecord{}
 	}
 	if !st.Riding {
-		if charging || s.Current >= cfg.RideCurrent || st.RefTS == 0 || s.SOC > st.RefSOC || now-st.RefTS > 1800 {
+		if charging || s.Current >= cfg.RideCurrent || st.RefTS == 0 || s.SOC > st.RefSOC || now-st.RefTS > 900 {
 			st.RefTS, st.RefSOC, st.RefCap, st.RefVolt = now, s.SOC, s.Cap, s.Volt
 			return false, RideRecord{}
 		}
-		if s.Current <= 0 && (st.RefSOC-s.SOC >= 1.0 || (st.RefCap > 0 && s.Cap > 0 && st.RefCap-s.Cap >= 0.2)) {
+		socDrop := st.RefSOC - s.SOC
+		capDrop := 0.0
+		if st.RefCap > 0 && s.Cap > 0 {
+			capDrop = st.RefCap - s.Cap
+		}
+		weakDischarge := s.Current <= -0.5 && (socDrop >= 1.0 || capDrop >= 0.2)
+		fastDrop := s.Current <= 0 && now-st.RefTS <= 600 && (socDrop >= 2.0 || capDrop >= 0.3)
+		if weakDischarge || fastDrop {
 			st.Riding = true
 			if now-st.RefTS <= 600 {
 				st.StartTS, st.StartSOC, st.StartCap, st.StartVolt = st.RefTS, st.RefSOC, st.RefCap, st.RefVolt
@@ -308,7 +315,12 @@ func stepRideState(st *RideState, s RideSample, charging bool, cfg RideConfig) (
 			}
 			return false, RideRecord{}
 		}
-		if s.Current <= 0 && (st.LastSOC-s.SOC >= 1.0 || (st.LastCap > 0 && s.Cap > 0 && st.LastCap-s.Cap >= 0.2)) {
+		socDrop := st.LastSOC - s.SOC
+		capDrop := 0.0
+		if st.LastCap > 0 && s.Cap > 0 {
+			capDrop = st.LastCap - s.Cap
+		}
+		if (s.Current <= -0.5 && (socDrop >= 1.0 || capDrop >= 0.2)) || (s.Current <= 0 && (socDrop >= 2.0 || capDrop >= 0.3)) {
 			st.LastMoveTS, st.LastSOC, st.LastCap, st.LastVolt = now, s.SOC, s.Cap, s.Volt
 			st.LastSeenTS = now
 			st.ChargeSince = 0
