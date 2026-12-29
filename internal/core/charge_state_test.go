@@ -36,3 +36,22 @@ func TestGuessSpecAndDerive(t *testing.T) {
 		t.Fatal("bad should fail")
 	}
 }
+
+func TestChargeTrackerLFPFullDrop(t *testing.T) {
+	p := &PackProfile{PackID: "p", Chemistry: "lfp", Cells: 20}
+	tr := NewChargeTracker(p, DefaultChargeCfg())
+	var r Reading
+	// 从 67.8V 充电上升到 68.8V，再停充回落到 67.8V (约 1.45% 回落)
+	for i := 0; i <= 10; i++ {
+		r = tr.Update(float64(i*60), 67.8+float64(i)*0.1)
+	}
+	if r.State != StateCharging {
+		t.Fatalf("want charging got %s (%s)", r.State, r.Reason)
+	}
+	for i := 11; i <= 15; i++ {
+		r = tr.Update(float64(i*60), 67.8)
+	}
+	if r.State != StateFull {
+		t.Fatalf("want full after 1.45%% LFP drop, got %s (%s, drop=%.4f)", r.State, r.Reason, r.Drop)
+	}
+}

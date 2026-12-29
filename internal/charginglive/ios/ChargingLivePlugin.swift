@@ -159,12 +159,30 @@ final class ChargingLivePlugin: NSObject, MyGoPlugin {
             percent: percent
         )
         let content = ActivityContent(state: state, staleDate: nil)
-        if let existing = Activity<EvwatchChargingAttributes>.activities.first {
-            await existing.update(content)
+        let batteryName = title.components(separatedBy: " · ").first ?? "evwatch"
+        let isFull = title.contains("已充满") || shortText == "已充满"
+        let activeActivities = Activity<EvwatchChargingAttributes>.activities.filter {
+            $0.activityState == .active || $0.activityState == .stale
+        }
+        if let existing = activeActivities.first {
+            if existing.attributes.batteryName == batteryName {
+                if isFull {
+                    // Show "已充满" briefly, then let iOS auto-dismiss even if app is suspended.
+                    await existing.end(content, dismissalPolicy: .after(Date().addingTimeInterval(120)))
+                } else {
+                    await existing.update(content)
+                }
+                return true
+            }
+            // Battery source switched (e.g. 小哈智电 -> 台铃): end old Activity before starting new one.
+            for act in activeActivities {
+                await act.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+        if isFull {
             return true
         }
         do {
-            let batteryName = title.components(separatedBy: " · ").first ?? "evwatch"
             let attrs = EvwatchChargingAttributes(batteryName: batteryName)
             _ = try Activity<EvwatchChargingAttributes>.request(
                 attributes: attrs,

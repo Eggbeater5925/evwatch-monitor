@@ -13,12 +13,18 @@ import (
 )
 
 // syncChargingLive 在 Android / iOS 上于充电期间发布/更新常驻实时进度通知，
-// 未充电时自动清除。
+// 充满时先展示「已充满」并延时自动清除，未充电时自动清除。
 func (a *app) syncChargingLive(sn snapshot) {
 	if runtime.GOOS != "android" && runtime.GOOS != "ios" {
 		return
 	}
+	a.liveMu.Lock()
 	if sn.XChargeStat == 1 {
+		a.liveWasXiaoha = true
+		a.liveWasTailg = false
+		a.liveFullUntil = time.Time{}
+		a.liveMu.Unlock()
+
 		pct := int(math.Round(sn.XSOC))
 		if pct < 0 {
 			pct = 0
@@ -40,8 +46,40 @@ func (a *app) syncChargingLive(sn snapshot) {
 		}()
 		return
 	}
+	if a.liveWasXiaoha {
+		a.liveWasXiaoha = false
+		if sn.XSOC >= 99 {
+			until := time.Now().Add(2 * time.Minute)
+			a.liveFullUntil = until
+			a.liveMu.Unlock()
+			body := fmt.Sprintf("%.2fV · 已充满", sn.XVolt)
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_, _ = charginglive.Update(ctx, "小哈智电 · 已充满 100%", body, "已充满", 100)
+			}()
+			time.AfterFunc(2*time.Minute, func() {
+				a.liveMu.Lock()
+				shouldClear := !a.liveWasXiaoha && !a.liveWasTailg && !a.liveFullUntil.IsZero() && !time.Now().Before(a.liveFullUntil)
+				if shouldClear {
+					a.liveFullUntil = time.Time{}
+				}
+				a.liveMu.Unlock()
+				if shouldClear {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					_ = charginglive.Clear(ctx)
+				}
+			})
+			return
+		}
+	}
+
 	tg := a.tgDash.Peek()
-	if tg.R.State == core.StateCharging || tg.R.State == core.StateAtPeak {
+	if tg.R.State == core.StateCharging {
+		a.liveWasTailg = true
+		a.liveFullUntil = time.Time{}
+		a.liveMu.Unlock()
 		title := fmt.Sprintf("台铃 · %s", tg.R.Label())
 		body := fmt.Sprintf("整车电压 %.2fV", sn.TVolt)
 		go func() {
@@ -51,6 +89,39 @@ func (a *app) syncChargingLive(sn snapshot) {
 		}()
 		return
 	}
+	if a.liveWasTailg && tg.R.State == core.StateFull {
+		a.liveWasTailg = false
+		until := time.Now().Add(2 * time.Minute)
+		a.liveFullUntil = until
+		a.liveMu.Unlock()
+		body := fmt.Sprintf("整车电压 %.2fV · 已充满", sn.TVolt)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, _ = charginglive.Update(ctx, "台铃 · 已充满", body, "已充满", 100)
+		}()
+		time.AfterFunc(2*time.Minute, func() {
+			a.liveMu.Lock()
+			shouldClear := !a.liveWasXiaoha && !a.liveWasTailg && !a.liveFullUntil.IsZero() && !time.Now().Before(a.liveFullUntil)
+			if shouldClear {
+				a.liveFullUntil = time.Time{}
+			}
+			a.liveMu.Unlock()
+			if shouldClear {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = charginglive.Clear(ctx)
+			}
+		})
+		return
+	}
+	a.liveWasTailg = false
+	if time.Now().Before(a.liveFullUntil) {
+		a.liveMu.Unlock()
+		return
+	}
+	a.liveFullUntil = time.Time{}
+	a.liveMu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

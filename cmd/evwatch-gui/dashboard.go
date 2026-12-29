@@ -272,7 +272,7 @@ func (a *app) xiaohaDashboardBody() {
 					}
 				})
 			})
-			ui.Text("自动停桩判据（tower watch 运行时生效）：BMS SOC 达到 100% 或 chargeStatus 1→0 → 结束桩侧订单").Style(small)
+			ui.Text("自动停桩判据（全端轮询/后台服务均生效）：BMS SOC 达到 100% 或 chargeStatus 1→0 → 结束桩侧订单").Style(small)
 		})
 
 		a.historyCard()

@@ -21,10 +21,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.19 更新亮点**
-> - **iOS 最低系统版本兼容至 iOS 16.2+**：
->   - 为 MyGo iOS 宿主补齐 `UISceneSessionActivationRequest`、`registerForTraitChanges`、`UITextLoupeSession`、`WKWebView.isInspectable` 与 `WKWebsiteDataStore(forIdentifier:)` 的 `#available` 系统版本回退。
->   - 同步将主应用与灵动岛扩展（`EvwatchLiveActivity.appex`）编译目标调整为 `iOS 16.2`，支持在 iOS 16.2+ 设备通过自签 / 巨魔商店安装运行。
+> **v2.0.20 更新亮点**
+> - **灵动岛充满状态与跨电池切换**：充满电后灵动岛展示「已充满 100%」并在 2 分钟后自动收起；不再被台铃「已到顶」状态抢占，跨电池切换时自动重建 Activity 防止标题串台。
+> - **全端统一小哈充满自动停桩**：桌面端与手机端 GUI 轮询正式接入 `StopDecider` + `ChargerAdapter` 自动停桩（支持铁塔 / 麦希充 / 荟铭 / 充电啦 / 雷风），与后台服务能力对齐并同步记录日志与推送告警。
+> - **小哈接口连接池与重试**：复用全局 `http.Client` 连接池、放宽超时至 25 秒并增加瞬时网络错误重试，减少移动端后台切换时的超时报错。
+> - **磷酸铁锂（LFP）电压判满优化**：下调 LFP 默认满充回落阈值（`FullDrop` 6.8% → 1.8%），解决 20 串铁锂车充停充后卡在「已到顶」的问题。
 
 
 ---
@@ -106,11 +107,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.19-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.19-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.19-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.19-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.19-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.20-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.20-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.20-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.20-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.20-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

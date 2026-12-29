@@ -29,6 +29,7 @@ import (
 	"evwatch/internal/core"
 	"evwatch/internal/ioskeepalive"
 	"evwatch/internal/smscode"
+	"evwatch/internal/source/tower"
 	"evwatch/internal/update"
 )
 
@@ -81,6 +82,13 @@ type app struct {
 	tgAutoNote        *ui.Signal[string]
 	tgAutoStopMu      sync.Mutex
 	tgAutoStopRun     bool
+	xAutoStopMu       sync.Mutex
+	xAutoStopRun      bool
+	xDeciders         map[string]*tower.StopDecider
+	liveMu            sync.Mutex
+	liveWasXiaoha     bool
+	liveWasTailg      bool
+	liveFullUntil     time.Time
 	xNote             *ui.Signal[string]
 	win               *mygo.Window
 	loginInfo         *ui.Signal[tailgLoginInfo]
@@ -560,6 +568,7 @@ func (a *app) refreshXiaohaOnline() {
 				a.logf("提醒", msg)
 				a.pushAlert(msg)
 			}
+			a.runXiaohaAutoStop(sn)
 		})
 	}()
 }
