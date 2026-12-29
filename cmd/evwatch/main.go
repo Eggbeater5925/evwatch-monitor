@@ -10,18 +10,23 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"evwatch/internal/autostart"
 	"evwatch/internal/config"
 	"evwatch/internal/core"
+	"evwatch/internal/daemonrpc"
 	"evwatch/internal/notify"
 	"evwatch/internal/proclock"
 	"evwatch/internal/source/tower"
 	"evwatch/internal/store"
+	"evwatch/internal/update"
 )
 
 func usage() {
@@ -373,9 +378,44 @@ func cmdDaemon(args []string) int {
 	}
 	defer release()
 
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	runGuarded := func() (bool, bool, core.PollPolicy) {
+		daemonTickMu.Lock()
+		defer daemonTickMu.Unlock()
+		active, fail, pol := runDaemonTick(*cfgPath, *interval)
+		if daemonRPCSrv != nil {
+			mode := "idle"
+			if fail {
+				mode = "error"
+			} else if active {
+				mode = "active"
+			}
+			daemonRPCSrv.SetStatus(active, mode)
+		}
+		return active, fail, pol
+	}
+
+	if !*once {
+		srv, rpcErr := daemonrpc.NewServer(dir, update.CurrentVersion, func() {
+			_, _, _ = runGuarded()
+		})
+		if rpcErr != nil {
+			fmt.Fprintf(os.Stderr, "daemon rpc init: %v\n", rpcErr)
+		} else {
+			daemonRPCSrv = srv
+			defer func() {
+				srv.Close()
+				daemonRPCSrv = nil
+			}()
+		}
+	}
+
 	var fails int
 	for {
-		active, fail, pol := runDaemonTick(*cfgPath, *interval)
+		active, fail, pol := runGuarded()
 		if *once {
 			return 0
 		}
@@ -417,7 +457,30 @@ func cmdDaemon(args []string) int {
 		if sleepSec < 15 {
 			sleepSec = 15
 		}
-		time.Sleep(time.Duration(sleepSec) * time.Second)
+		timer := time.NewTimer(time.Duration(sleepSec) * time.Second)
+		select {
+		case <-timer.C:
+		case <-sigCh:
+			timer.Stop()
+			return 0
+		}
+	}
+}
+
+var (
+	daemonRPCSrv *daemonrpc.Server
+	daemonTickMu sync.Mutex
+)
+
+func daemonLog(tag, msg string) {
+	if daemonRPCSrv != nil {
+		daemonRPCSrv.AddLog(tag, msg, nil, false)
+	}
+}
+
+func daemonLogPush(msg string, chans []string, ok bool) {
+	if daemonRPCSrv != nil {
+		daemonRPCSrv.AddLog("推送", msg, chans, ok)
 	}
 }
 
@@ -443,12 +506,14 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 		cancel()
 		if e != nil {
 			fmt.Printf("%s xiaoha ERROR %v\n", time.Now().Format("15:04:05"), e)
+			daemonLog("错误", "小哈在线刷新失败: "+e.Error())
 			xErr = true
 		} else {
 			charging := sn.ChargeStat == 1
 			active = charging || sn.Current > 0.05 || sn.Current < -0.05
 			xsBatt = xiaohaBattSample(int(sn.SOC), sn.ChargeStat, sn.Current)
 			fmt.Printf("%s xiaoha %.2fV %.1fA SOC %.0f%% charging=%v\n", time.Now().Format("15:04:05"), sn.Volt, sn.Current, sn.SOC, charging)
+			daemonLog("遥测状态", fmt.Sprintf("小哈 %s SOC %.0f%% %.2fV %.1fA %d串", no, sn.SOC, sn.Volt, sn.Current, len(sn.Cells)))
 			if st, e := store.Open(""); e == nil {
 				_ = st.AddBatterySample(store.Sample{TS: time.Now().Unix(), Volt: sn.Volt, SOC: sn.SOC, Current: sn.Current, ChargeStatus: sn.ChargeStat, BatteryNo: no, Report: sn.Report, Remain: sn.Remain, Endurance: sn.Endurance})
 				st.Close()
@@ -553,8 +618,10 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 				c2()
 				if e != nil {
 					fmt.Printf("%s tower 自动停桩失败: %v\n", time.Now().Format("15:04:05"), e)
+					daemonLog("错误", fmt.Sprintf("铁塔自动停桩失败 %s: %v", sn.OrderNum, e))
 				} else {
 					fmt.Printf("%s tower 已结束桩侧订单 %s\n", time.Now().Format("15:04:05"), sn.OrderNum)
+					daemonLog("提醒", fmt.Sprintf("已结束桩侧订单 %s（%s）：%s", sn.OrderNum, sn.Station, v.Reason))
 					pushMergedNotify(c.Notify, fmt.Sprintf("【电池充满已自动停桩】\n%s\n订单：%s（%s）", v.Reason, sn.OrderNum, sn.Station))
 				}
 			}
@@ -564,9 +631,11 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 		for _, ev := range daemonXiaohaAutoStop.Step(context.Background(), c, xsBatt, "tower") {
 			if ev.OK {
 				fmt.Printf("%s %s 已结束桩侧订单 %s（%s）\n", time.Now().Format("15:04:05"), ev.Platform, ev.OrderID, ev.AccName)
+				daemonLog("提醒", fmt.Sprintf("已自动结束桩侧订单 %s（%s · %s）：%s", ev.OrderID, ev.Label, ev.AccName, ev.Reason))
 				pushMergedNotify(c.Notify, ev.Message)
 			} else {
 				fmt.Printf("%s %s 自动停桩失败: %v\n", time.Now().Format("15:04:05"), ev.Platform, ev.Err)
+				daemonLog("错误", ev.Message)
 			}
 		}
 	}
@@ -577,20 +646,26 @@ var daemonXiaohaAutoStop = core.NewXiaohaAutoStopEngine()
 
 func pushMergedNotify(n config.NotifyConfig, msg string) string {
 	parts := []string{}
+	allOK := true
+	attempted := 0
 	for _, r := range notify.PushResults(n, msg) {
 		if !r.Configured {
 			continue
 		}
+		attempted++
 		if r.Err == nil {
 			parts = append(parts, r.Channel+" ✓")
 		} else {
 			parts = append(parts, r.Channel+" ✗")
+			allOK = false
 		}
 	}
 	if len(parts) == 0 {
 		parts = append(parts, "未配置远程通道")
+		allOK = false
 	}
 	s := strings.Join(parts, " · ")
 	fmt.Printf("%s 推送告警: %s → %s\n", time.Now().Format("15:04:05"), msg, s)
+	daemonLogPush(msg, parts, attempted > 0 && allOK)
 	return s
 }

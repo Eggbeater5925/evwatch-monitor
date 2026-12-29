@@ -10,6 +10,8 @@ import (
 	"evwatch/internal/autostart"
 )
 
+func (a *app) syncSystemServiceIfNeeded() {}
+
 func (a *app) refreshServiceNote() {
 	if runtime.GOOS == "windows" {
 		installed := autostart.WindowsDaemonInstalled()
