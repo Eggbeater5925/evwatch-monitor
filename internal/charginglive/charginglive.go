@@ -1,8 +1,8 @@
 // Package charginglive posts ongoing charging progress notifications on mobile:
-// - Android: uses Android 16 (API 36) native Live Updates (ProgressStyle +
-//   promoted ongoing notification) when available, without OEM whitelists.
-// - iOS: provides notification permission checks, deep-link to notification
-//   settings, and a single-slot silent Notification Center / Lock Screen card.
+//   - Android: uses Android 16 (API 36) native Live Updates (ProgressStyle +
+//     promoted ongoing notification) when available, without OEM whitelists.
+//   - iOS: provides notification permission checks, deep-link to notification
+//     settings, and a single-slot silent Notification Center / Lock Screen card.
 package charginglive
 
 import (
@@ -17,9 +17,11 @@ const pluginID = "charginglive"
 
 // Status describes notification / Live Update capability and permission state.
 type Status struct {
-	SDK        int  `json:"sdk"`
-	CanPromote bool `json:"canPromote"`
-	Granted    bool `json:"granted"`
+	SDK        int    `json:"sdk"`
+	CanPromote bool   `json:"canPromote"`
+	Granted    bool   `json:"granted"`
+	LastError  string `json:"lastError,omitempty"` // iOS: Activity.request 最近一次的真实失败原因
+	LiveCount  int    `json:"liveCount,omitempty"` // iOS: 当前 Activity.activities 数量
 }
 
 func supported() bool {

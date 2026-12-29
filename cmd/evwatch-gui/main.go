@@ -162,6 +162,8 @@ type app struct {
 	rideActive        *ui.Signal[core.RideState]
 	rideFilter        *ui.Signal[int]
 	rideNote          *ui.Signal[string]
+	tray              *mygo.Tray
+	trayPanel         *mygo.Window
 }
 
 func newApp() *app {
@@ -993,6 +995,9 @@ func newMainWindow(a *app) *mygo.Window {
 		Content:   ui.View(a.view),
 	})
 	w.OnClose(func(e *mygo.CloseEvent) {
+		if e.Quitting {
+			return // App.Quit / 托盘「退出」：正常放行，否则退出会被上面的 PreventDefault 取消
+		}
 		e.PreventDefault()
 		w.Hide()
 		mygo.App.Dock.Hide()
@@ -1022,24 +1027,8 @@ func main() {
 		a.startPlatformRelay()
 		go a.autoLoop()
 
-		// 托盘：关窗不退出，可以从菜单栏显示窗口 / 立即刷新 / 退出。
-		if _, err := mygo.NewTray(mygo.TrayOptions{
-			Icon:           trayIconData,
-			IconIsTemplate: true,
-			ToolTip:        "evwatch 电巡",
-			Menu: mygo.NewMenu([]*mygo.MenuItem{
-				{Label: "显示 evwatch 窗口", Click: func(*mygo.MenuItem, *mygo.Window) { a.showWindow() }},
-				{Label: "立即在线刷新", Click: func(*mygo.MenuItem, *mygo.Window) {
-					if a.win != nil {
-						a.win.Update(func() { a.refreshXiaohaOnline(); a.refreshTailgOnline() })
-					}
-				}},
-				mygo.Separator(),
-				{Role: mygo.RoleQuit},
-			}),
-		}); err != nil {
-			log.Println("tray:", err)
-		}
+		// 托盘：单击图标展开快捷面板（macOS NSPopover），右键仍弹原生菜单。
+		a.initTray()
 	})
 	app.OnWindowAllClosed(func() {})
 	if err := app.Run(); err != nil {

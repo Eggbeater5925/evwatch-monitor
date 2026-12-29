@@ -223,7 +223,9 @@ func (a *app) pushOverviewCard() {
 						if err := charginglive.OpenSettings(ctx); err != nil {
 							uc.Post(func() { a.pnAllNote.Set("打开系统设置失败: " + err.Error()) })
 						} else {
-							uc.Post(func() { a.pnAllNote.Set("请在系统页面开启「允许实时活动 / Live Updates」，返回后可点「测试充电实时进度」") })
+							uc.Post(func() {
+								a.pnAllNote.Set("请在系统页面开启「允许实时活动 / Live Updates」，返回后可点「测试充电实时进度」")
+							})
 						}
 					}()
 				})
@@ -239,11 +241,17 @@ func (a *app) pushOverviewCard() {
 						}
 						switch {
 						case st.SDK >= 36 && st.CanPromote:
-							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("实时活动 / Live Updates 已授权 ✓（API %d · 充电时自动显示胶囊）", st.SDK)) })
+							uc.Post(func() {
+								a.pnAllNote.Set(fmt.Sprintf("实时活动 / Live Updates 已授权 ✓（API %d · 充电时自动显示胶囊）", st.SDK))
+							})
 						case st.SDK >= 36:
-							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("实时活动 / Live Updates 未授权（API %d · 请点「去开启实时活动权限」手动打开）", st.SDK)) })
+							uc.Post(func() {
+								a.pnAllNote.Set(fmt.Sprintf("实时活动 / Live Updates 未授权（API %d · 请点「去开启实时活动权限」手动打开）", st.SDK))
+							})
 						default:
-							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("当前系统 API %d，充电时将以常规常驻进度条通知展示", st.SDK)) })
+							uc.Post(func() {
+								a.pnAllNote.Set(fmt.Sprintf("当前系统 API %d，充电时将以常规常驻进度条通知展示", st.SDK))
+							})
 						}
 					}()
 				})
@@ -256,9 +264,13 @@ func (a *app) pushOverviewCard() {
 						if err != nil {
 							uc.Post(func() { a.pnAllNote.Set("充电进度通知失败: " + err.Error()) })
 						} else if st.CanPromote {
-							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("已发送原生 Live Update ✓（API %d · 实时胶囊已启用）", st.SDK)) })
+							uc.Post(func() {
+								a.pnAllNote.Set(fmt.Sprintf("已发送原生 Live Update ✓（API %d · 实时胶囊已启用）", st.SDK))
+							})
 						} else {
-							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("已发送常驻充电进度通知（API %d · 若未显示胶囊请点「去开启实时活动权限」）", st.SDK)) })
+							uc.Post(func() {
+								a.pnAllNote.Set(fmt.Sprintf("已发送常驻充电进度通知（API %d · 若未显示胶囊请点「去开启实时活动权限」）", st.SDK))
+							})
 						}
 					}()
 				})
@@ -280,7 +292,9 @@ func (a *app) pushOverviewCard() {
 						if err := charginglive.OpenSettings(ctx); err != nil {
 							uc.Post(func() { a.pnAllNote.Set("打开系统通知设置失败: " + err.Error()) })
 						} else {
-							uc.Post(func() { a.pnAllNote.Set("请在系统页面开启「允许通知」与「锁屏/横幅」，返回后可点「检查权限状态」") })
+							uc.Post(func() {
+								a.pnAllNote.Set("请在系统页面开启「允许通知」与「锁屏/横幅」，返回后可点「检查权限状态」")
+							})
 						}
 					}()
 				})
@@ -302,11 +316,15 @@ func (a *app) pushOverviewCard() {
 						}
 						switch {
 						case st.Granted && st.CanPromote:
-							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("iOS 通知与锁屏展示已授权 ✓（iOS %d）", st.SDK)) })
+							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("iOS 通知与锁屏展示已授权 ✓（iOS %d · 活动 %d 个）", st.SDK, st.LiveCount)) })
 						case st.Granted:
-							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("iOS 通知已授权（iOS %d · 建议在通知设置中开启「锁定屏幕」）", st.SDK)) })
+							uc.Post(func() {
+								a.pnAllNote.Set(fmt.Sprintf("iOS 通知已授权（iOS %d · 建议在通知设置中开启「锁定屏幕」）", st.SDK))
+							})
 						default:
-							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("iOS 通知未授权（iOS %d · 请点「去开启通知权限」手动打开）", st.SDK)) })
+							uc.Post(func() {
+								a.pnAllNote.Set(fmt.Sprintf("iOS 通知未授权（iOS %d · 请点「去开启通知权限」手动打开）", st.SDK))
+							})
 						}
 					}()
 				})
@@ -318,10 +336,14 @@ func (a *app) pushOverviewCard() {
 						st, err := charginglive.Update(ctx, "小哈智电 · 充电中 78%", "71.40V · 3.1A · 221W · 约32分钟充满", "78%", 78)
 						if err != nil {
 							uc.Post(func() { a.pnAllNote.Set("充电进度通知失败: " + err.Error()) })
+						} else if st.LastError != "" {
+							uc.Post(func() { a.pnAllNote.Set("充电进度通知失败: " + st.LastError) })
 						} else if st.CanPromote {
 							uc.Post(func() { a.pnAllNote.Set("已更新锁屏/通知中心充电进度卡片 ✓") })
 						} else {
-							uc.Post(func() { a.pnAllNote.Set("已发送充电进度通知（建议在通知设置开启「锁定屏幕」）") })
+							uc.Post(func() {
+								a.pnAllNote.Set("已发送充电进度通知（建议在通知设置开启「锁定屏幕」）")
+							})
 						}
 					}()
 				})
