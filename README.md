@@ -20,8 +20,10 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.17 更新亮点**
-> - **重制 iOS 灵动岛与锁屏实时活动**：紧凑态升级为环形电量进度环 + 等宽百分比，展开态与锁屏卡片统一翠绿深色玻璃视觉，并拆分电压/电流/功率与剩余充满时间排版；同步补充 `lastError` / `liveCount` 诊断与桌面端托盘状态面板。
+> **v2.0.18 更新亮点**
+> - **打磨 Android 16+ Live Updates（ColorOS 流体云 / HyperOS 超级岛与小米背屏）双系统适配**：
+>   - 新增 Canvas 绘制的高清矢量闪电 `smallIcon`、环形电量进度 `largeIcon` 徽标与居中闪电进度滑块，并将剩余充满时间拆分至 `subText`、精简标题避免背屏截断。
+>   - 针对系统差异做双路适配：ColorOS 等系统启用单段翠绿/青绿进度条着色；HyperOS 自动回退系统高亮进度条，避免小米背屏渲染成黑条。
 
 
 ---
@@ -103,11 +105,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.17-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.17-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.17-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.17-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.17-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.18-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.18-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.18-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.18-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.18-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 
