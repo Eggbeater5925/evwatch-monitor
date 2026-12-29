@@ -1040,12 +1040,12 @@ func (e *engine) pointerDown(p Point, button, clicks int, mods Modifiers) {
 	// The primary button's alone: the others, as one opening no context
 	// menu or a middle click, leave it.
 	if i := e.layerIndex(deep); button == 0 && !keep && (i < 0 || e.layers[i].flags&layerKeepFocus == 0) {
-		if e.byFinger && e.focused != 0 && focus != e.focused && e.n(e.focused).flags&flagTextInput != 0 &&
-			(focus == 0 || e.n(focus).flags&flagTextInput == 0) {
-			// A finger takes the focus from a text input as it lifts in a
-			// tap (pointerUp), and leaves it there as it pans or the
-			// system takes it: the keyboard hiding would move what the
-			// finger is on from under it, and the tap click nothing.
+		if e.byFinger && ((e.focused != 0 && focus != e.focused && e.n(e.focused).flags&flagTextInput != 0) ||
+			(focus != 0 && focus != e.focused && e.n(focus).flags&flagTextInput != 0)) {
+			// A finger moves focus into or out of a text input only as it lifts
+			// in a tap (pointerUp), leaving it untouched when panning/scrolling
+			// cancels the press: avoids popping up the keyboard on scroll or
+			// hiding it mid-drag.
 			e.liftFocus.on, e.liftFocus.id, e.liftFocus.from = true, focus, e.focused
 		} else {
 			e.setFocus(focus, false)

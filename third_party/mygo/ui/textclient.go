@@ -425,6 +425,17 @@ func (a *clientEditor) index(x, y float64) (int, bool) {
 	return 0, false
 }
 
+// TextInputEnded clears focus when the platform dismisses the software keyboard.
+func (a *clientEditor) TextInputEnded() {
+	if a.e != nil && a.e.focused == a.id {
+		a.e.handle(func() {
+			if a.e.focused == a.id {
+				a.e.setFocus(0, false)
+			}
+		})
+	}
+}
+
 // SetTextSelection moves the selection of a client that can, as an
 // on-screen keyboard's cursor does.
 func (a *clientEditor) SetTextSelection(r platform.TextRange) {

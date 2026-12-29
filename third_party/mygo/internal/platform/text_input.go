@@ -44,6 +44,12 @@ type TextSelectionSetter interface {
 	SetTextSelection(TextRange)
 }
 
+// TextInputEndHandler is a TextInputClient notified when the platform
+// dismisses the software keyboard (e.g. iOS resignFirstResponder).
+type TextInputEndHandler interface {
+	TextInputEnded()
+}
+
 // InputComposition preserves the native end-preedit/commit ordering without
 // owning text. Some input methods unmark before delivering their result.
 type InputComposition struct{ pending *TextRange }

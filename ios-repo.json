@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.23",
+          "date": "2026-12-29",
+          "localizedDescription": "移动端输入框滑动防误触与键盘收起自动失焦；左侧导航栏分为「监控 / 设备与账号 / 通知与系统」三组并支持横屏/小窗上下滚动。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.23/evwatch-2.0.23-ios-arm64-unsigned.ipa",
+          "size": 8790171,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.22",
           "date": "2026-12-29",
           "localizedDescription": "桌面端 Daemon + GUI 单引擎协同（EasyTier 模式）：新增 daemonrpc 本机认证 RPC，桌面端检测到后台服务在线时自动接管为前端视图并实时同步后台日志；macOS GUI 启动检测到后台服务版本不一致时自动提示同步升级。",

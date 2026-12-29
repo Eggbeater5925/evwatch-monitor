@@ -427,27 +427,9 @@ func (a *app) mobileDrawerContent() {
 				ui.Text("充电管理控制台").Style(small)
 			})
 		})
-		ui.Text("导航").Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Padding(4, 4, 8, 4)))
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-			ui.Column().Style(s.Gap(4)).Children(func() {
-				for i, label := range tabLabels {
-					idx := i
-					lab := label
-					iconKey := navIconKeys[i]
-					ui.Dynamic(func() {
-						active := a.tab.Get() == idx
-						b := ui.Button("")
-						b.Label(lab).Style(sidebarItemStyle(active)).OnClick(func() { a.selectTab(idx) })
-						b.Children(func() {
-							ui.Icon(svgFor(iconKey)).Style(s.Width(17), s.Height(17))
-							ui.Text(lab).Style(sidebarLabelStyle(active))
-							ui.Spacer()
-							if active {
-								ui.Box().Style(s.Width(5), s.Height(5), s.Radius(3), s.Background(s.Palette.Accent))
-							}
-						})
-					})
-				}
+			ui.Column().Style(s.Gap(3)).Children(func() {
+				a.renderNavGroups(17)
 			})
 		})
 		ui.Divider()
@@ -465,7 +447,7 @@ func (a *app) mobileDrawerContent() {
 func (a *app) desktopShell() {
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(0)).Children(func() {
 		a.sidebarRail()
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0), s.Gap(0)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.Padding(0), s.Gap(0)).Children(func() {
 			// 顶部细工具栏：左侧实时电量小胶囊，右侧脱敏/自动刷新/刷新，不再重复大标题
 			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Padding(10, 20), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(4, 10), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
