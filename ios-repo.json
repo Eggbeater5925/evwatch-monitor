@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.21",
+          "date": "2026-12-29",
+          "localizedDescription": "统一后台服务与全端 GUI 的小哈充满自动停桩引擎（core.XiaohaAutoStopEngine），消除重复实现并让后台服务也支持麦希充/荟铭/充电啦/雷风全平台自动停桩。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.21/evwatch-2.0.21-ios-arm64-unsigned.ipa",
+          "size": 8784113,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.20",
           "date": "2026-12-29",
           "localizedDescription": "灵动岛充满状态与跨电池切换修复（充满显示「已充满 100%」并 2 分钟后自动收起，不再被台铃「已到顶」抢占）；全端 GUI 接入小哈充满自动停桩；优化小哈接口连接池与重试；下调 LFP 满充回落阈值。",
