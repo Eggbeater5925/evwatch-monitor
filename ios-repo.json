@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.19",
+          "date": "2026-12-29",
+          "localizedDescription": "兼容 iOS 16.2+（已在 iOS 16.3.1 TrollStore 实测通过）：为 MyGo iOS 宿主补齐 iOS 17 API 的 #available 回退，并将主应用与灵动岛扩展最低系统版本调整为 16.2。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.19/evwatch-2.0.19-ios-arm64-unsigned.ipa",
+          "size": 8764761,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.18",
           "date": "2026-12-29",
           "localizedDescription": "打磨 Android 16+ Live Updates（ColorOS 流体云 / HyperOS 超级岛与小米背屏）双系统视觉适配，更新 README 多端实测预览图。",

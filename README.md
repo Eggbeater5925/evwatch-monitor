@@ -21,10 +21,10 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.18 更新亮点**
-> - **打磨 Android 16+ Live Updates（ColorOS 流体云 / HyperOS 超级岛与小米背屏）双系统适配**：
->   - 新增 Canvas 绘制的高清矢量闪电 `smallIcon`、环形电量进度 `largeIcon` 徽标与居中闪电进度滑块，并将剩余充满时间拆分至 `subText`、精简标题避免背屏截断。
->   - 针对系统差异做双路适配：ColorOS 等系统启用单段翠绿/青绿进度条着色；HyperOS 自动回退系统高亮进度条，避免小米背屏渲染成黑条。
+> **v2.0.19 更新亮点**
+> - **iOS 最低系统版本兼容至 iOS 16.2+**：
+>   - 为 MyGo iOS 宿主补齐 `UISceneSessionActivationRequest`、`registerForTraitChanges`、`UITextLoupeSession`、`WKWebView.isInspectable` 与 `WKWebsiteDataStore(forIdentifier:)` 的 `#available` 系统版本回退。
+>   - 同步将主应用与灵动岛扩展（`EvwatchLiveActivity.appex`）编译目标调整为 `iOS 16.2`，支持在 iOS 16.2+ 设备通过自签 / 巨魔商店安装运行。
 
 
 ---
@@ -106,11 +106,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.18-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.18-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.18-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.18-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.18-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.19-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.19-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.19-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.19-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.19-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 
@@ -199,7 +199,7 @@ codesign --force --deep --sign - cmd/evwatch-gui/build/darwin-arm64/evwatch.app
 (cd cmd/evwatch-gui && go tool mygo build -platform android/arm64)
 
 # iOS（未签名 IPA，需先用 swiftc 编译 EvwatchLiveActivity.appex）
-xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -parse-as-library -application-extension -Xlinker -e -Xlinker _NSExtensionMain -o cmd/evwatch-gui/build/ios-ext/EvwatchLiveActivity.appex/EvwatchLiveActivity internal/charginglive/ios-shared/EvwatchChargingAttributes.swift internal/charginglive/ios-widget/EvwatchLiveActivity.swift
+xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -parse-as-library -application-extension -Xlinker -e -Xlinker _NSExtensionMain -o cmd/evwatch-gui/build/ios-ext/EvwatchLiveActivity.appex/EvwatchLiveActivity internal/charginglive/ios-shared/EvwatchChargingAttributes.swift internal/charginglive/ios-widget/EvwatchLiveActivity.swift
 (cd cmd/evwatch-gui && go tool mygo build -platform ios/arm64)
 
 # Windows

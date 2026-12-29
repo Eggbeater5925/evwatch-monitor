@@ -1,0 +1,285 @@
+package richtext
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
+
+// TableRow is what row of a table a paragraph is (ParagraphStyle.Row).
+type TableRow uint8
+
+const (
+	// NoRow is a paragraph that is not a row of a table.
+	NoRow TableRow = iota
+	// HeaderRow is a table's first row, which starts it.
+	HeaderRow
+	// BodyRow is a row after it.
+	BodyRow
+)
+
+const (
+	// CellSeparator parts a row's cells.
+	CellSeparator = '\t'
+	// CellLineBreak breaks a cell's line, as <br> in Markdown.
+	CellLineBreak = ' '
+)
+
+// columnsOf returns a table's alignments as ParagraphStyle.Columns.
+func columnsOf(aligns []parser.Align) string {
+	var b strings.Builder
+	for _, a := range aligns {
+		switch a {
+		case parser.AlignLeft:
+			b.WriteByte('l')
+		case parser.AlignCenter:
+			b.WriteByte('c')
+		case parser.AlignRight:
+			b.WriteByte('r')
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+// columnAlign returns how a column of columns aligns its cells' lines.
+func columnAlign(columns string, k int) Alignment {
+	if k < len(columns) {
+		switch columns[k] {
+		case 'c':
+			return AlignCenter
+		case 'r':
+			return AlignEnd
+		}
+	}
+	return AlignStart
+}
+
+// splitCells returns a row's runs as its cells' runs, at the tabs.
+func splitCells(runs []Run) [][]Run { return splitRuns(runs, CellSeparator) }
+
+// splitRuns returns runs cut at each sep, which goes.
+func splitRuns(runs []Run, sep rune) [][]Run {
+	parts := [][]Run{nil}
+	for _, r := range runs {
+		for {
+			part, rest, cut := strings.Cut(r.Text, string(sep))
+			if part != "" {
+				parts[len(parts)-1] = append(parts[len(parts)-1], Run{Text: part, Attributes: r.Attributes})
+			}
+			if !cut {
+				break
+			}
+			parts = append(parts, nil)
+			r.Text = rest
+		}
+	}
+	return parts
+}
+
+// cellText returns s as a cell's text: no tabs, its lines broken by line
+// separators.
+var cellTextReplacer = strings.NewReplacer("\t", " ", "\r\n", string(CellLineBreak), "\n", string(CellLineBreak))
+
+func cellText(s string) string {
+	if !strings.ContainsAny(s, "\t\r\n") {
+		return s
+	}
+	return cellTextReplacer.Replace(s)
+}
+
+// sameTable reports whether a body row of style b, right after a row of
+// style a, is a row of a's table: at the same depth of quotation and
+// indentation. The editor lays tables out by it, and Markdown writes them.
+func sameTable(a, b ParagraphStyle) bool {
+	return a.Row != NoRow && b.Row == BodyRow && a.quoteDepth() == b.quoteDepth() && a.Indent == b.Indent
+}
+
+// tableEnd returns the paragraph after the table whose first row is
+// paras[i].
+func tableEnd(paras []Paragraph, i int) int {
+	j := i + 1
+	for j < len(paras) && sameTable(paras[i].Style, paras[j].Style) {
+		j++
+	}
+	return j
+}
+
+// writeMarkdownTable writes the rows as a GFM table: the first as its
+// header, the delimiter row with the first row's alignments, every row as
+// many cells as the table's widest. Markdown has no table without a
+// header: rows with none before them go under an empty one, and stay
+// body rows.
+func writeMarkdownTable(b *strings.Builder, rows []Paragraph, quote string) {
+	cols := rows[0].Style.Columns
+	n := len(cols)
+	cells := make([][][]Run, len(rows))
+	for i, r := range rows {
+		cells[i] = splitCells(r.Runs)
+		n = max(n, len(cells[i]))
+	}
+	line := func(cs [][]Run) {
+		b.WriteString(quote + "|")
+		for k := range n {
+			s := ""
+			if k < len(cs) {
+				s = cellMarkdown(cs[k])
+			}
+			b.WriteString(" " + s + " |")
+		}
+	}
+	if rows[0].Style.Row != HeaderRow {
+		cells = append([][][]Run{nil}, cells...)
+	}
+	for i := range cells {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		line(cells[i])
+		if i == 0 {
+			b.WriteString("\n" + quote + "|")
+			for k := range n {
+				switch {
+				case k < len(cols) && cols[k] == 'l':
+					b.WriteString(" :--- |")
+				case k < len(cols) && cols[k] == 'c':
+					b.WriteString(" :---: |")
+				case k < len(cols) && cols[k] == 'r':
+					b.WriteString(" ---: |")
+				default:
+					b.WriteString(" --- |")
+				}
+			}
+		}
+	}
+}
+
+// cellMarkdown returns a cell's runs as Markdown in a table: each of its
+// lines written on its own and joined by <br>, as a code span or a mark
+// can't hold one, and the pipes escaped, in code spans too, as GFM's
+// tables have them.
+func cellMarkdown(runs []Run) string {
+	lines := splitRuns(runs, CellLineBreak)
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		var c strings.Builder
+		writeMarkdownRuns(&c, l, inLine)
+		out[i] = strings.ReplaceAll(c.String(), "|", "\\|")
+	}
+	return strings.Join(out, "<br>")
+}
+
+// keepCells returns how to replace the runes from start to end with s and
+// keep a table's shape: the spans of the range to delete, between the tabs
+// of its rows and the newlines at its rows, which stay, and what goes at
+// start, s made a cell's text when start is in a row that stays. ok is
+// false where the range touches no row, for the plain replace. A table the
+// range holds whole, from its first row's start to its last row's end,
+// goes with its rows' tabs and newlines, as select all and Delete take it
+// away; plain is set when the row at start goes so, for its paragraph to
+// be one no more. The newline of an empty paragraph by a table goes, as
+// does the one before it after a row, so Backspace and Delete take an
+// empty paragraph away and keep the row.
+func keepCells(t Text, start, end int, s string) (spans [][2]int, ins string, plain, ok bool) {
+	seq := t.seq()
+	n := t.ParagraphCount()
+	pa, pz := t.paraAt(start), t.paraAt(end)
+	isRow := func(p int) bool { return seqAt(seq, p).style.Row != NoRow }
+	row := false
+	for p := pa; p <= pz && !row; p++ {
+		row = isRow(p)
+	}
+	if !row {
+		return nil, s, false, false
+	}
+	// kept reports whether row p stays: a paragraph that is a row of a
+	// table the range doesn't hold whole.
+	type tableRange struct {
+		a, z  int
+		whole bool
+	}
+	var tables []tableRange
+	kept := func(p int) bool {
+		if p >= n || !isRow(p) {
+			return false
+		}
+		// The range goes forward: the table last found first.
+		for i := len(tables) - 1; i >= 0; i-- {
+			if r := tables[i]; r.a <= p && p <= r.z {
+				return !r.whole
+			}
+		}
+		a, z := p, p
+		for a > 0 && sameTable(seqAt(seq, a-1).style, seqAt(seq, a).style) {
+			a--
+		}
+		for z+1 < n && sameTable(seqAt(seq, z).style, seqAt(seq, z+1).style) {
+			z++
+		}
+		w := start <= t.paraStart(a) && end >= t.paraStart(z)+seqAt(seq, z).n
+		tables = append(tables, tableRange{a, z, w})
+		return !w
+	}
+	plain = isRow(pa) && !kept(pa)
+	if kept(pa) {
+		s = cellText(s)
+	}
+	// stays reports whether the newline after paragraph p stays.
+	stays := func(p int) bool {
+		here, next := seqAt(seq, p), seqAt(seq, min(p+1, n-1))
+		switch {
+		case !isRow(p) && here.n == 0:
+			return false // the empty paragraph goes, its newline with it
+		case kept(p) && !isRow(p+1) && next.n == 0:
+			return false // the row takes the empty paragraph after it
+		}
+		return kept(p) || kept(p+1)
+	}
+	from, p := start, pa
+	for k, r := range []rune(t.Slice(start, end).String()) {
+		at, stay := start+k, false
+		switch r {
+		case CellSeparator:
+			stay = kept(p)
+		case '\n':
+			stay = stays(p)
+			p++
+		}
+		if stay {
+			if at > from {
+				spans = append(spans, [2]int{from, at})
+			}
+			from = at + 1
+		}
+	}
+	if end > from {
+		spans = append(spans, [2]int{from, end})
+	}
+	return spans, s, plain, true
+}
+
+// unrow makes the paragraph at i no row, as what's left where a row went
+// whole.
+func unrow(e *Edit, i int) {
+	e.FormatParagraphs(i, i, func(s *ParagraphStyle) { s.Row, s.Columns = NoRow, "" })
+}
+
+// cellOf returns t as the text of one cell of a row of style st, as a
+// paste puts it there: its paragraphs the cell's lines, its tabs spaces.
+func cellOf(t Text, st ParagraphStyle) Text {
+	st.ID = ""
+	p := Paragraph{Style: st}
+	first := true
+	for _, q := range t.Paragraphs() {
+		if !first {
+			p.Runs = append(p.Runs, Run{Text: string(CellLineBreak)})
+		}
+		first = false
+		for _, r := range q.Runs {
+			r.Text = cellText(r.Text)
+			p.Runs = append(p.Runs, r)
+		}
+	}
+	return TextOf(p)
+}
