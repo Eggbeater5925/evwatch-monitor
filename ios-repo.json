@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.18",
+          "date": "2026-12-29",
+          "localizedDescription": "打磨 Android 16+ Live Updates（ColorOS 流体云 / HyperOS 超级岛与小米背屏）双系统视觉适配，更新 README 多端实测预览图。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.18/evwatch-2.0.18-ios-arm64-unsigned.ipa",
+          "size": 8758001,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "2.0.17",
           "date": "2026-12-29",
           "localizedDescription": "重制 iOS 灵动岛与锁屏实时活动视觉（紧凑态环形电量进度环 + 等宽百分比，展开态与锁屏统一翠绿深色玻璃排版并拆分电压/功率与剩余时间），补充实时活动诊断状态与桌面端托盘状态面板。",
