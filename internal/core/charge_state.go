@@ -25,7 +25,7 @@ type Chem struct {
 var Chems = map[string]Chem{
 	"lead_acid": {"lead_acid", "铅酸", 2.44, 2.13, 0.070},
 	"nmc":       {"nmc", "三元锂", 4.20, 4.16, 0.012},
-	"lfp":       {"lfp", "磷酸铁锂", 3.65, 3.40, 0.068},
+	"lfp":       {"lfp", "磷酸铁锂", 3.65, 3.40, 0.018},
 }
 
 func NormChem(s string) string {

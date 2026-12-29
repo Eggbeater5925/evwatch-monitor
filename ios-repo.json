@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.20",
+          "date": "2026-12-29",
+          "localizedDescription": "灵动岛充满状态与跨电池切换修复（充满显示「已充满 100%」并 2 分钟后自动收起，不再被台铃「已到顶」抢占）；全端 GUI 接入小哈充满自动停桩；优化小哈接口连接池与重试；下调 LFP 满充回落阈值。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.20/evwatch-2.0.20-ios-arm64-unsigned.ipa",
+          "size": 8782420,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.19",
           "date": "2026-12-29",
           "localizedDescription": "兼容 iOS 16.2+（已在 iOS 16.3.1 TrollStore 实测通过）：为 MyGo iOS 宿主补齐 iOS 17 API 的 #available 回退，并将主应用与灵动岛扩展最低系统版本调整为 16.2。",
