@@ -29,7 +29,6 @@ import (
 	"evwatch/internal/core"
 	"evwatch/internal/ioskeepalive"
 	"evwatch/internal/smscode"
-	"evwatch/internal/source/tower"
 	"evwatch/internal/update"
 )
 
@@ -84,7 +83,7 @@ type app struct {
 	tgAutoStopRun     bool
 	xAutoStopMu       sync.Mutex
 	xAutoStopRun      bool
-	xDeciders         map[string]*tower.StopDecider
+	xAutoStop         *core.XiaohaAutoStopEngine
 	liveMu            sync.Mutex
 	liveWasXiaoha     bool
 	liveWasTailg      bool

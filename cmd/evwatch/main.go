@@ -560,8 +560,20 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 			}
 		}
 	}
+	if xsBatt != nil && daemonXiaohaAutoStop.ShouldCheck(xsBatt.Status == "1", float64(xsBatt.SOC)) {
+		for _, ev := range daemonXiaohaAutoStop.Step(context.Background(), c, xsBatt, "tower") {
+			if ev.OK {
+				fmt.Printf("%s %s 已结束桩侧订单 %s（%s）\n", time.Now().Format("15:04:05"), ev.Platform, ev.OrderID, ev.AccName)
+				pushMergedNotify(c.Notify, ev.Message)
+			} else {
+				fmt.Printf("%s %s 自动停桩失败: %v\n", time.Now().Format("15:04:05"), ev.Platform, ev.Err)
+			}
+		}
+	}
 	return active, xErr, pol
 }
+
+var daemonXiaohaAutoStop = core.NewXiaohaAutoStopEngine()
 
 func pushMergedNotify(n config.NotifyConfig, msg string) string {
 	parts := []string{}
