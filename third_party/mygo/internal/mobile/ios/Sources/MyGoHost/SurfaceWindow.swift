@@ -37,6 +37,7 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
     var textContentType: UITextContentType! = nil
 
     private var elements: [AccessElement]?
+    private var kbHideObserver: NSObjectProtocol?
 
     /// What Go's renderer adds its layer to, from its thread. The view's own
     /// layer is UIKit's, which allows changes on the main thread alone.
@@ -68,6 +69,16 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         let wheel = UIPanGestureRecognizer(target: self, action: #selector(wheeled(_:)))
         wheel.allowedScrollTypesMask = .all
         wheel.allowedTouchTypes = []
+        kbHideObserver = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardDidHideNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            if self.editing && self.shows != 0 && self.isFirstResponder {
+                _ = self.resignFirstResponder()
+            }
+        }
         wheel.maximumNumberOfTouches = 0
         addGestureRecognizer(wheel)
         addInteraction(UIPointerInteraction(delegate: self))
@@ -177,6 +188,10 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
     }
 
     override func close() {
+        if let obs = kbHideObserver {
+            NotificationCenter.default.removeObserver(obs)
+            kbHideObserver = nil
+        }
         link?.invalidate()
         link = nil
         if isFirstResponder { resignFirstResponder() }
