@@ -19,14 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Additional restriction (part of this license):
-
-This software is provided for personal, educational and research use only, and
-only with accounts and devices that the user owns or is explicitly authorized
-to access. It must not be used to access data belonging to others, to bypass
-authentication or paid features, or for any commercial purpose. The protocol
-information was derived from static analysis of a publicly distributed client;
-all rights to that client and its trademarks belong to their respective owners.

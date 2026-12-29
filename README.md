@@ -12,6 +12,7 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 [![Go](https://img.shields.io/badge/Go-1.27.4+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-10B981?style=flat-square)](#安装与-ios-自签源)
 [![License](https://img.shields.io/github/license/Eggbeater5925/evwatch-monitor?style=flat-square)](LICENSE)
+[![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/evwatch-monitor)
 
 [界面预览](#界面预览) · [安装与 iOS 自签源](#安装与-ios-自签源) · [核心功能](#核心功能) · [快速开始](#快速开始) · [台铃判充策略](#台铃电压充电策略20-移植自原版判充规则) · [项目结构](#项目结构与开发)
 
@@ -259,7 +260,8 @@ go test ./...                         # Go 全部单元与 UI 测试
 - [麦希充接口分析](docs/麦希充-接口分析.md) · [荟铭接口分析](docs/荟铭-接口分析.md) · [荟铭充电策略](docs/荟铭-充电策略.md)
 - [充电啦接口分析](docs/充电啦-接口分析.md) · [雷风接口分析](docs/雷风-接口分析.md)
 
-## 安全提示
+## 安全提示与使用声明
 
 - `config/`、`data/`、`captures/` 下的个人会话、token、抓包和运行数据均在 `.gitignore` 中，不会提交到仓库。
 - 抓包、token 与短信续签仅限本人账号使用；分享配置或截图前请保持「脱敏防截图」开启。
+- 本项目基于标准 [MIT License](LICENSE) 开源；其中涉及的协议分析仅供个人学习、研究及用于本人拥有或经明确授权访问的账号与设备，请勿用于访问他人数据、绕过鉴权或付费功能或任何商业用途，相关客户端及其商标权归各自所有者所有。
