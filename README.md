@@ -20,8 +20,8 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.16 更新亮点**
-> - **修复连续刷新失败退避后自动轮询永久卡死**：`autoLoop` 在 `backoff` 时连「每 15 分钟自动重试」的探测请求也一并跳过，`xFailCount` 永远清不掉。新增 `BackoffGate`，睡满退避后放行一次探测请求（成功即恢复正常、失败继续退避）；台铃轮询同处连坐问题一并修复。
+> **v2.0.17 更新亮点**
+> - **重制 iOS 灵动岛与锁屏实时活动**：紧凑态升级为环形电量进度环 + 等宽百分比，展开态与锁屏卡片统一翠绿深色玻璃视觉，并拆分电压/电流/功率与剩余充满时间排版；同步补充 `lastError` / `liveCount` 诊断与桌面端托盘状态面板。
 
 
 ---
@@ -103,11 +103,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.16-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.16-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.16-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.16-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.16-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.17-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.17-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.17-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.17-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.17-ios-arm64-unsigned.ipa` | iOS 17.0+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 
@@ -196,6 +196,7 @@ codesign --force --deep --sign - cmd/evwatch-gui/build/darwin-arm64/evwatch.app
 (cd cmd/evwatch-gui && go tool mygo build -platform android/arm64)
 
 # iOS（未签名 IPA，需先用 swiftc 编译 EvwatchLiveActivity.appex）
+xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -parse-as-library -application-extension -Xlinker -e -Xlinker _NSExtensionMain -o cmd/evwatch-gui/build/ios-ext/EvwatchLiveActivity.appex/EvwatchLiveActivity internal/charginglive/ios-shared/EvwatchChargingAttributes.swift internal/charginglive/ios-widget/EvwatchLiveActivity.swift
 (cd cmd/evwatch-gui && go tool mygo build -platform ios/arm64)
 
 # Windows

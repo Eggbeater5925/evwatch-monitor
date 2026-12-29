@@ -10,6 +10,7 @@ final class ChargingLivePlugin: NSObject, MyGoPlugin {
     private let notifID = "evwatch_charging_live"
     private var activeObserver: NSObjectProtocol?
     private var pendingLive: (title: String, body: String, shortText: String, percent: Int)?
+    private var lastLiveError = ""
 
     override init() {
         super.init()
@@ -49,6 +50,8 @@ final class ChargingLivePlugin: NSObject, MyGoPlugin {
             "sdk": Int(ProcessInfo.processInfo.operatingSystemVersion.majorVersion),
             "canPromote": liveEnabled,
             "granted": granted,
+            "lastError": lastLiveError,
+            "liveCount": Activity<EvwatchChargingAttributes>.activities.count,
         ]
     }
 
@@ -84,6 +87,7 @@ final class ChargingLivePlugin: NSObject, MyGoPlugin {
             let percent = args["percent"] as? Int ?? -1
 
             Task {
+                self.lastLiveError = ""
                 let liveOK = await self.upsertLiveActivity(
                     title: title,
                     body: body,
@@ -169,6 +173,7 @@ final class ChargingLivePlugin: NSObject, MyGoPlugin {
             )
             return true
         } catch {
+            lastLiveError = String(describing: error)
             return false
         }
     }
