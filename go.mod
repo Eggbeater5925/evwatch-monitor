@@ -4,6 +4,8 @@ go 1.27.4
 
 tool github.com/egoist/mygo/cmd/mygo
 
+replace github.com/egoist/mygo => ./third_party/mygo
+
 require (
 	github.com/egoist/mygo v1.0.0-beta.15
 	modernc.org/sqlite v1.64.0

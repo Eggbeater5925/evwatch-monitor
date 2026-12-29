@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Check the version
+        run: bun scripts/version.ts --check "$GITHUB_REF_NAME"
+
+  # The GitHub release and the Go proxy do not wait for npm, which can take
+  # minutes to serve what it accepted (publish.ts waits for it).
+  github:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # the GitHub release
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Add the Go module to the module proxy
+        continue-on-error: true
+        run: curl -fsS "https://proxy.golang.org/github.com/egoist/mygo/@v/$GITHUB_REF_NAME.info"
+      - name: Create the GitHub release
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "The release $GITHUB_REF_NAME exists: kept as it is."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "MyGo ${GITHUB_REF_NAME#v}" --latest
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: bun install --frozen-lockfile
+      - name: Build the JavaScript packages
+        run: bun run build
+      - name: Update npm, for trusted publishing
+        run: npm install -g npm@latest
+      - name: Publish the npm packages
+        # Through trusted publishing alone: every package names release.yml
+        # as its trusted publisher (see "Releasing" in docs/architecture.md).
+        run: bun scripts/publish.ts --provenance
