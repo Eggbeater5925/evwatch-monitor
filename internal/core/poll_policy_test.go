@@ -37,3 +37,29 @@ func TestPollPolicyMatchesLegacyAdaptiveRules(t *testing.T) {
 		t.Fatal("pile idle/active interval mismatch")
 	}
 }
+
+func TestBackoffGateRetriesAfterSleep(t *testing.T) {
+	var g BackoffGate
+	// 普通档位：始终允许请求。
+	if !g.Allow("idle") || !g.Allow("active") {
+		t.Fatal("non-backoff mode must allow refresh")
+	}
+	// 刚进入退避的那一轮：先睡满 900 秒，不发请求。
+	if g.Allow("backoff") {
+		t.Fatal("first backoff tick must not refresh (must sleep first)")
+	}
+	// 睡醒之后的每一轮：必须放行一次探测请求，否则 xFailCount 永远清不掉。
+	if !g.Allow("backoff") {
+		t.Fatal("backoff tick after the sleep must probe")
+	}
+	if !g.Allow("backoff") {
+		t.Fatal("continued backoff must keep probing every period")
+	}
+	// 成功后恢复正常档位，并重新武装下一次退避。
+	if !g.Allow("idle") {
+		t.Fatal("idle after recovery must allow")
+	}
+	if g.Allow("backoff") {
+		t.Fatal("new backoff must sleep first again")
+	}
+}

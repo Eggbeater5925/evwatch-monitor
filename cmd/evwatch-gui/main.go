@@ -923,6 +923,7 @@ func (a *app) hasActivePileOrder() bool {
 func (a *app) autoLoop() {
 	lastPile := time.Time{}
 	lastMode := ""
+	var backoffGate core.BackoffGate
 	timer := time.NewTimer(5 * time.Second) // 启动 5 秒后拉第一轮
 	defer timer.Stop()
 	for {
@@ -931,6 +932,9 @@ func (a *app) autoLoop() {
 		st := a.snap.Peek()
 		fails := a.xFailCount.Peek()
 		nextSec, mode := pol.NextDelay(st.XChargeStat, st.XCurrent, fails)
+		// mode==backoff 不是「从此不再请求」：睡满退避后要放行一次探测请求，
+		// 否则 xFailCount 永远清不掉，会永久卡在 backoff（见 2026-12-29 轮询退避卡死诊断）。
+		allowBattery := backoffGate.Allow(mode)
 
 		w := a.win
 		if w != nil {
@@ -950,12 +954,12 @@ func (a *app) autoLoop() {
 				} else {
 					a.pollNote.Set(pol.ModeText(mode, nextSec))
 				}
-				if mode != "backoff" && !a.xBusy.Peek() {
+				if allowBattery && !a.xBusy.Peek() {
 					a.refreshXiaohaOnline()
 				}
 				// 从共享状态文件同步后台守护进程最新的策略读数到界面
 				a.refreshTgStrategyState()
-				if mode != "backoff" && !a.busy.Peek() {
+				if allowBattery && !a.busy.Peek() {
 					cNow := loadSourcesConfig()
 					sc := core.TgStrategyFromConfig(cNow)
 					gateSec := sc.IntervalSec

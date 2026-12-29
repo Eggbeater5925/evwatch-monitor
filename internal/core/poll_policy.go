@@ -70,6 +70,26 @@ func (p PollPolicy) NextDelay(chargeStat int, current float64, failStreak int) (
 	return p.BatteryInterval(chargeStat, current)
 }
 
+// BackoffGate 控制退避期间的「自动重试」节奏。
+// NextDelay 在 failStreak>=3 时一直返回 backoff；如果调用方在 backoff 时直接跳过请求，
+// xFailCount 就永远没有机会被成功清零，会永远停在退避里（每 900 秒空转一次）。
+// 正确节奏：刚进入 backoff 的那一轮先睡满 ErrorBackoffSec；睡醒后的每一轮放行一次
+// 探测请求，成功即恢复正常，仍失败则继续按 ErrorBackoffSec 退避。
+type BackoffGate struct{ armed bool }
+
+// Allow 返回本轮是否允许发出电池刷新请求（非 backoff 模式恒为 true）。
+func (g *BackoffGate) Allow(mode string) bool {
+	if mode != "backoff" {
+		g.armed = false
+		return true
+	}
+	if g.armed {
+		return true
+	}
+	g.armed = true
+	return false
+}
+
 // PileInterval 桩侧轮询间隔：电池活跃或有进行中桩单用 60s，否则空闲 120s。
 func (p PollPolicy) PileInterval(pileActive bool) int {
 	if pileActive {
