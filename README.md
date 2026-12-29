@@ -21,8 +21,8 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.21 更新亮点**
-> - **统一后台服务与全端 GUI 的小哈自动停桩引擎**：将小哈充满自动停桩逻辑抽离至 `internal/core`（`XiaohaAutoStopEngine`），消除 `daemon` 与 `GUI` 的重复实现，并让后台守护进程也补齐麦希充 / 荟铭 / 充电啦 / 雷风等全部已接入充电桩平台的自动停桩支持。
+> **v2.0.22 更新亮点**
+> - **桌面端 Daemon + GUI 单引擎协同（EasyTier 模式）**：新增 `internal/daemonrpc` 本机认证 HTTP RPC 通道。桌面端检测到 `evwatch daemon` 在线时，GUI 自动停止重复轮询，改为从 `daemon` 实时同步状态与结构化日志（在桌面端「日志」页可直接看到后台自动停桩日志），点击「刷新」通知 `daemon` 立即采集；手机端或未运行 `daemon` 时自动无缝回退本地轮询。
 
 
 ---
@@ -104,11 +104,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.21-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.21-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.21-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.21-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.21-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.22-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.22-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.22-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.22-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.22-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

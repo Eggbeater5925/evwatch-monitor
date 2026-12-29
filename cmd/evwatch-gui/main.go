@@ -84,6 +84,8 @@ type app struct {
 	xAutoStopMu       sync.Mutex
 	xAutoStopRun      bool
 	xAutoStop         *core.XiaohaAutoStopEngine
+	daemonMu          sync.Mutex
+	daemonLastLogSeq  int
 	liveMu            sync.Mutex
 	liveWasXiaoha     bool
 	liveWasTailg      bool
@@ -939,6 +941,16 @@ func (a *app) autoLoop() {
 	for {
 		<-timer.C
 		pol := core.PollPolicyFromConfig(loadSourcesConfig().Watch)
+		if cl := a.discoverDaemon(); cl != nil && a.syncFromDaemon(cl) {
+			st := a.snap.Peek()
+			pileActive := pol.IsBatteryActive(st.XChargeStat, st.XCurrent) || a.hasActivePileOrder()
+			if w := a.win; w != nil && !a.pileQueryBusy.Peek() && time.Since(lastPile) >= time.Duration(pol.PileInterval(pileActive))*time.Second {
+				w.Update(func() { a.queryDashPileOrders() })
+				lastPile = time.Now()
+			}
+			timer.Reset(10 * time.Second)
+			continue
+		}
 		st := a.snap.Peek()
 		fails := a.xFailCount.Peek()
 		nextSec, mode := pol.NextDelay(st.XChargeStat, st.XCurrent, fails)
@@ -1037,6 +1049,7 @@ func main() {
 
 		// 托盘：单击图标展开快捷面板（macOS NSPopover），右键仍弹原生菜单。
 		a.initTray()
+		go a.syncSystemServiceIfNeeded()
 	})
 	app.OnWindowAllClosed(func() {})
 	if err := app.Run(); err != nil {
@@ -1044,10 +1057,30 @@ func main() {
 	}
 }
 
-// manualRefreshOnline 顶栏「刷新」：立即清零退避计数并真正联网拉取电量与桩侧订单。
+// manualRefreshOnline 顶栏「刷新」：若本机后台服务在线则通知其立即执行一轮采集并同步结果，
+// 否则清零退避计数并在本地直接联网拉取电量与桩侧订单。
 func (a *app) manualRefreshOnline() {
 	a.xFailCount.Set(0)
 	a.pileMultiNote.Set("手动刷新中…")
+	if cl := a.discoverDaemon(); cl != nil {
+		a.xNote.Set("已通知后台服务立即刷新…")
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			_, err := cl.Refresh(ctx)
+			cancel()
+			if err != nil {
+				if w := a.win; w != nil {
+					w.Update(func() { a.refreshAllOnline() })
+				}
+				return
+			}
+			a.syncFromDaemon(cl)
+			if w := a.win; w != nil {
+				w.Update(func() { a.queryDashPileOrders() })
+			}
+		}()
+		return
+	}
 	a.refreshAllOnline()
 }
 

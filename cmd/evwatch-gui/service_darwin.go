@@ -3,15 +3,74 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"evwatch/internal/autostart"
 )
+
+var serviceSyncOnce sync.Once
+
+// syncSystemServiceIfNeeded 在 macOS GUI 启动时检查：若已安装系统服务且随包内置的
+// evwatch-cli 与 /usr/local/bin/evwatch 内容不一致，自动弹一次管理员授权框同步并重启 daemon。
+func (a *app) syncSystemServiceIfNeeded() {
+	serviceSyncOnce.Do(func() {
+		if !autostart.ServiceInstalled() {
+			return
+		}
+		bundled, err := bundledDaemonCLIPath()
+		if err != nil {
+			return
+		}
+		bNew, err := os.ReadFile(bundled)
+		if err != nil || len(bNew) == 0 {
+			return
+		}
+		bOld, err := os.ReadFile("/usr/local/bin/evwatch")
+		if err == nil && bytes.Equal(bNew, bOld) {
+			return
+		}
+		staged, err := stageDaemonCLI()
+		if err != nil {
+			return
+		}
+		defer os.Remove(staged)
+		a.logf("信息", "检测到桌面端已更新，正在请求同步升级后台系统服务…")
+		cmd := "install -m 755 " + shellSingleQuote(staged) + " /usr/local/bin/evwatch && launchctl kickstart -k system/com.evwatch.daemon && echo service-upgraded"
+		out := runRootScript("upgrade-service.sh", "#!/bin/bash\nset -e\n"+cmd+"\n", nil)
+		if strings.Contains(out, "service-upgraded") {
+			a.logf("信息", "后台系统服务已同步升级并重启 ✓")
+		} else {
+			a.logf("信息", "后台系统服务同步未完成: "+out)
+		}
+	})
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
+func bundledDaemonCLIPath() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	for _, c := range []string{
+		filepath.Join(filepath.Dir(exe), "..", "Resources", "evwatch-cli"),
+		filepath.Join(filepath.Dir(exe), "evwatch-cli"),
+	} {
+		if fi, err := os.Stat(c); err == nil && fi.Mode().IsRegular() {
+			return c, nil
+		}
+	}
+	return "", errMissingCLIBin{}
+}
 
 func (a *app) refreshServiceNote() {
 	if a.svcNote == nil {

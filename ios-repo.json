@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.22",
+          "date": "2026-12-29",
+          "localizedDescription": "桌面端 Daemon + GUI 单引擎协同（EasyTier 模式）：新增 daemonrpc 本机认证 RPC，桌面端检测到后台服务在线时自动接管为前端视图并实时同步后台日志；macOS GUI 启动检测到后台服务版本不一致时自动提示同步升级。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.22/evwatch-2.0.22-ios-arm64-unsigned.ipa",
+          "size": 8788771,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.21",
           "date": "2026-12-29",
           "localizedDescription": "统一后台服务与全端 GUI 的小哈充满自动停桩引擎（core.XiaohaAutoStopEngine），消除重复实现并让后台服务也支持麦希充/荟铭/充电啦/雷风全平台自动停桩。",
