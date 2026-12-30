@@ -30,7 +30,7 @@ func CopyMap(m map[string]any) map[string]any {
 
 func AccountCredentialKey(platform string) string {
 	switch platform {
-	case "tower":
+	case "tower", "tailg":
 		return "authorization"
 	case "lfcharge":
 		// 雷风不需要 token：接口只认 data 里的 userId（抓包 137 个请求 token 字段全是空字符串）。

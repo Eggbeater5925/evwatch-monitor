@@ -27,11 +27,13 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 > - **实测**：小哈 6445 电池在不同充电桩充电，**每次最少省 1～4 元服务费**。
 
 > [!NOTE]
-> **v2.0.32 更新亮点**
-> - **整点计费守卫（可选，小哈 / 闪充智行 / 台铃通用）**：针对按小时整档跳价的充电桩，高电量时吃满当前小时（含宽限窗口）后断开，避免为最后少量电量多花一小时服务费。
-> - **边际性价比停充（可选）**：高电量阶段每 1% 停留超过阈值（默认 `3.0` 分钟）时提前停单。
-> - **充电策略与成本分析工具**：
->   - 新增充电电流挡位推荐（`evwatch plan-current` 及设置页实时测算器）、计费模型反推与分时电价统计（`evwatch billing-check`）、功率档位参考（`evwatch fee`）与离线策略回放（`evwatch sim`）。
+> **v2.0.33 更新亮点**
+> - **登录中心支持电池多账号与双模式切换**：
+>   - 小哈智电 / 闪充智行 / 台铃全部支持多账号管理（+ 添加 / 设为主用 / 改名 / 删除）。
+>   - 小哈 / 闪充 / 铁塔 / 台铃 / 麦希充支持在 **`token + 手机号`** 与 **`手机号 + 验证码`**（麦希充为 `手机号登录`）两种方式间一键切换。
+> - **充电策略文案与逻辑修正**：
+>   - 整点守卫移除「整点后宽限」，仅保留「整点前 N 分钟断开」；「边际性价比停充」更名为更直观的 **「慢充超时自动停」**。
+>   - 电流挡位测算器明确标注服务费按默认参考功率档位估算（非站点实时费率）。
 
 
 ---
@@ -132,11 +134,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.32-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.32-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.32-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.32-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.32-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.33-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.33-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.33-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.33-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.33-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

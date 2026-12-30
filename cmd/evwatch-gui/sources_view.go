@@ -62,6 +62,12 @@ func bmsSourceLabel(v string) string {
 
 func platformName(src string) string {
 	switch src {
+	case "xiaoha":
+		return "小哈智电"
+	case "sczx":
+		return "闪充智行"
+	case "tailg":
+		return "台铃"
 	case "tower":
 		return "中国铁塔"
 	case "pile":
@@ -79,6 +85,12 @@ func platformName(src string) string {
 
 func platformShortName(src string) string {
 	switch src {
+	case "xiaoha":
+		return "小哈"
+	case "sczx":
+		return "闪充"
+	case "tailg":
+		return "台铃"
 	case "tower":
 		return "铁塔"
 	case "pile":

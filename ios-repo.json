@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.33",
+          "date": "2026-12-31",
+          "localizedDescription": "登录中心支持电池来源（小哈/闪充智行/台铃）多账号管理，并开放「token + 手机号」与「手机号 + 验证码」双模式切换；整点守卫去掉整点后宽限仅保留整点前断开；「边际性价比停充」更名为「慢充超时自动停」；电流测算器明确标注默认参考档位。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.33/evwatch-2.0.33-ios-arm64-unsigned.ipa",
+          "size": 9255485,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.32",
           "date": "2026-12-31",
           "localizedDescription": "新增整点计费守卫（可选，小哈/闪充智行/台铃通用）、边际性价比停充（可选）、充电电流挡位推荐测算器、计费模型反推与分时电价统计工具（evwatch plan-current / billing-check / fee / sim）。",

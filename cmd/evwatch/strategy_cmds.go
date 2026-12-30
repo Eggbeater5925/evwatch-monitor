@@ -32,7 +32,7 @@ func cmdPlanCurrent(args []string) int {
 		MinCurrentA: *minA,
 		MaxCurrentA: *maxA,
 	})
-	fmt.Printf("电压 %.1fV · 容量 %.0fAh · %.0f%% → %.0f%% · 电价 ¥%.2f/度\n", *volt, *capAh, *startSOC, *targetSOC, *elec)
+	fmt.Printf("电压 %.1fV · 容量 %.0fAh · %.0f%% → %.0f%% · 电价 ¥%.2f/度（服务费按默认参考功率档位估算，非站点实时费率）\n", *volt, *capAh, *startSOC, *targetSOC, *elec)
 	fmt.Printf("%-6s %-8s %-10s %-10s %-10s %-8s %s\n", "电流", "功率", "服务费/时", "综合/度", "预计耗时", "预计花费", "建议")
 	for _, r := range rows {
 		tag := ""
@@ -120,12 +120,11 @@ func cmdSim(args []string) int {
 	fs := flag.NewFlagSet("sim", flag.ContinueOnError)
 	minSOC := fs.Int("min-soc", 90, "触发策略最低 SOC (%)")
 	preMin := fs.Int("pre-min", 3, "整点前断开分钟")
-	graceMin := fs.Int("grace-min", 2, "整点后宽限分钟")
-	maxMinPct := fs.Float64("max-min-per-pct", 3.0, "边际停充阈值（分钟/1%）")
+	maxMinPct := fs.Float64("max-min-per-pct", 3.0, "慢充超时自动停阈值（分钟/1%）")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	hgCfg := core.HourGuardConfig{Enabled: true, MinSOC: *minSOC, PreMin: *preMin, GraceMin: *graceMin}
+	hgCfg := core.HourGuardConfig{Enabled: true, MinSOC: *minSOC, PreMin: *preMin}
 	mgCfg := core.MarginalStopConfig{Enabled: true, MinSOC: *minSOC, MaxMinPerPct: *maxMinPct}
 	tr := core.NewMarginalStopTracker()
 
@@ -135,7 +134,7 @@ func cmdSim(args []string) int {
 	}{
 		{10, 60}, {30, 78}, {50, 90}, {55, 92}, {58, 92}, {61, 93}, {62, 93},
 	}
-	fmt.Println("离线策略回放（整点守卫 + 边际性价比）：")
+	fmt.Println("离线策略回放（整点守卫 + 慢充超时自动停）：")
 	for _, sp := range samples {
 		hgStop, hgReason := core.EvaluateHourGuard(hgCfg, float64(sp.min*60), 60, float64(sp.soc), true)
 		mgStop, _, mgReason := tr.Feed("sim", "ord-sim", sp.soc, int64(sp.min*60), mgCfg)

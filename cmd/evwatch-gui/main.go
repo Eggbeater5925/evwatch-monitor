@@ -165,7 +165,6 @@ type app struct {
 	hgEnabled         *ui.Signal[bool]
 	hgMinSOC          *ui.Signal[string]
 	hgPreMin          *ui.Signal[string]
-	hgGraceMin        *ui.Signal[string]
 	hgNote            *ui.Signal[string]
 	mgEnabled         *ui.Signal[bool]
 	mgMinSOC          *ui.Signal[string]

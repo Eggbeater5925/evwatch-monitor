@@ -103,7 +103,7 @@ func TestLoginTab(t *testing.T) {
 	}
 	loginCenter.formTab.Set("tailg")
 	tt.Frame()
-	for _, want := range []string{"台铃 TAILG · 验证码登录", "状态：已登录 · 当前绑定手机号：*** **** 8000", "登录手机号（可修改保存）", "保存手机号", "台铃登录"} {
+	for _, want := range []string{"台铃 TAILG · 登录", "token + 手机号", "手机号 + 验证码", "状态：已登录 · 当前绑定手机号：*** **** 8000", "登录手机号（可修改保存）", "保存手机号", "台铃登录"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q in %q", want, tt.Texts())
 		}
@@ -119,6 +119,7 @@ func TestLoginTab(t *testing.T) {
 		t.Errorf("expected full phone after turning privacy off: %q", tt.Texts())
 	}
 	loginCenter.formTab.Set("xiaoha")
+	loginCenter.loginMode.Set("sms")
 }
 
 func TestMobileView(t *testing.T) {
@@ -153,13 +154,14 @@ func TestLoginCenterTab(t *testing.T) {
 	}
 	// 默认显示小哈表单，切换 formTab 后分别显示对应平台的登录表单
 	loginCenter.formTab.Set("xiaoha")
+	loginCenter.loginMode.Set("token")
 	tt.Frame()
-	if !tt.HasText("小哈智电 · 短信登录") {
+	if !tt.HasText("小哈智电 · 登录") || !tt.HasText("电池账号管理") || !tt.HasText("token + 手机号") || !tt.HasText("手机号 + 验证码") {
 		t.Errorf("xiaoha form missing: %q", tt.Texts())
 	}
 	for form, title := range map[string]string{
-		"tower":   "中国铁塔 · 短信登录",
-		"pile":    "麦希充 · 手机号登录",
+		"tower":   "中国铁塔 · 登录",
+		"pile":    "麦希充 · 登录",
 		"huiming": "荟铭 · token 登录",
 	} {
 		loginCenter.formTab.Set(form)
@@ -169,6 +171,7 @@ func TestLoginCenterTab(t *testing.T) {
 		}
 	}
 	loginCenter.formTab.Set("xiaoha")
+	loginCenter.loginMode.Set("sms")
 }
 
 func TestMobileNavDrawer(t *testing.T) {
@@ -229,4 +232,5 @@ func TestTailgPhoneMaintenance(t *testing.T) {
 	}
 	// 清理共享全局输入草稿，避免影响后续测试
 	loginCenter.formTab.Set("xiaoha")
+	loginCenter.loginMode.Set("sms")
 }

@@ -23,7 +23,6 @@ func (a *app) ensureHourGuardSignals() {
 	a.hgEnabled = ui.NewSignal(hg.Enabled)
 	a.hgMinSOC = ui.NewSignal(strconv.Itoa(hg.MinSOC))
 	a.hgPreMin = ui.NewSignal(strconv.Itoa(hg.PreMin))
-	a.hgGraceMin = ui.NewSignal(strconv.Itoa(hg.GraceMin))
 	a.hgNote = ui.NewSignal("")
 
 	a.mgEnabled = ui.NewSignal(mg.Enabled)
@@ -40,9 +39,9 @@ func (a *app) ensureHourGuardSignals() {
 func (a *app) hourGuardCard() {
 	a.ensureHourGuardSignals()
 	ui.Column().Style(cardStyle).Children(func() {
-		// 1. 整点计费守卫
+		// 1. 整点计费守卫（仅在整点前提前断，不设整点后宽限）
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			ui.Text("充电策略：整点守卫 & 边际停充").Style(s.FontWeight(s.Bold))
+			ui.Text("充电策略：整点守卫 & 慢充自动停").Style(s.FontWeight(s.Bold))
 			ui.Spacer()
 			ui.Switch(a.hgEnabled, "整点守卫").OnChange(func() {
 				on := a.hgEnabled.Peek()
@@ -51,43 +50,40 @@ func (a *app) hourGuardCard() {
 				}, a.hgNote, map[bool]string{true: "已开启整点守卫", false: "已关闭整点守卫"}[on])
 			})
 		})
-		ui.Text("整点守卫：按小时整档计费桩，在当前小时末尾断开，避免多花一小时服务费（小哈 / 闪充 / 台铃通用）。").Style(small)
+		ui.Text("按小时整档计费的桩：电量达到门槛且距整点只剩 N 分钟时提前断开，避免跨进下一小时多花一整小时服务费（小哈 / 闪充 / 台铃通用）。").Style(small)
 		ui.Row().Style(s.Gap(10), s.Align(s.End), s.Wrap(true)).Children(func() {
-			ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(90)).Children(func() {
+			ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(110)).Children(func() {
 				ui.Text("最低电量 (%)").Style(fieldLabel)
 				ui.TextInput(a.hgMinSOC).Label("整点守卫最低电量").Placeholder("90").Style(s.Width(s.Fill))
 			})
-			ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(90)).Children(func() {
-				ui.Text("整点前断 (分)").Style(fieldLabel)
+			ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(110)).Children(func() {
+				ui.Text("整点前断开 (分)").Style(fieldLabel)
 				ui.TextInput(a.hgPreMin).Label("整点前断开分钟").Placeholder("3").Style(s.Width(s.Fill))
-			})
-			ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(90)).Children(func() {
-				ui.Text("整点后宽限 (分)").Style(fieldLabel)
-				ui.TextInput(a.hgGraceMin).Label("整点后宽限分钟").Placeholder("2").Style(s.Width(s.Fill))
 			})
 		})
 
 		ui.Divider()
 
-		// 2. 边际性价比停充
+		// 2. 慢充超时自动停（原「边际性价比停充」）
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			ui.Text("边际性价比停充（可选）").Style(s.FontSize(13), s.FontWeight(s.Bold))
+			ui.Text("慢充超时自动停（可选）").Style(s.FontSize(13), s.FontWeight(s.Bold))
 			ui.Spacer()
 			ui.Switch(a.mgEnabled, "启用").OnChange(func() {
 				on := a.mgEnabled.Peek()
 				a.persistConfigNow(func(c *config.Config) {
 					c.Watch.MarginalStopEnabled = on
-				}, a.hgNote, map[bool]string{true: "已开启边际停充", false: "已关闭边际停充"}[on])
+				}, a.hgNote, map[bool]string{true: "已开启慢充超时自动停", false: "已关闭慢充超时自动停"}[on])
 			})
 		})
+		ui.Text("电量达到起始值后，如果超过设定分钟数仍未再涨 1%（说明进入涓流慢充），就自动停单，避免最后一点电拖太久白交服务费。").Style(small)
 		ui.Row().Style(s.Gap(10), s.Align(s.End), s.Wrap(true)).Children(func() {
 			ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(100)).Children(func() {
 				ui.Text("起始电量 (%)").Style(fieldLabel)
-				ui.TextInput(a.mgMinSOC).Label("边际停充起始电量").Placeholder("90").Style(s.Width(s.Fill))
+				ui.TextInput(a.mgMinSOC).Label("慢充停充起始电量").Placeholder("90").Style(s.Width(s.Fill))
 			})
-			ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(110)).Children(func() {
-				ui.Text("每 1% 阈值 (分)").Style(fieldLabel)
-				ui.TextInput(a.mgMaxMinPct).Label("边际停充分钟阈值").Placeholder("3.0").Style(s.Width(s.Fill))
+			ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(120)).Children(func() {
+				ui.Text("卡住多久就停 (分/1%)").Style(fieldLabel)
+				ui.TextInput(a.mgMaxMinPct).Label("慢充停充分钟阈值").Placeholder("3.0").Style(s.Width(s.Fill))
 			})
 			ui.Button("保存策略参数").OnClick(a.saveHourGuardParams)
 		})
@@ -99,6 +95,7 @@ func (a *app) hourGuardCard() {
 
 		// 3. 充电电流挡位测算器
 		ui.Text("充电电流挡位测算").Style(s.FontSize(13), s.FontWeight(s.Bold))
+		ui.Text("按默认参考功率档位估算（非当前站点实时费率，电费默认 ¥0.65/度）：≤200W ¥0.25 · 200-400W ¥0.45 · 400-600W ¥0.70 · 600-800W ¥1.00 · 800-1000W ¥1.50 · ≥1000W ¥2.00 元/时。").Style(small)
 		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(68)).Children(func() {
 				ui.Text("电压 V").Style(fieldLabel)
@@ -144,7 +141,7 @@ func (a *app) hourGuardCard() {
 				}
 			}
 			if rec != nil {
-				ui.Text(fmt.Sprintf("推荐：%d A（%.0f W · 服务费 ¥%.2f/时 · 综合 ¥%.2f/度 · 约 %.2f h）",
+				ui.Text(fmt.Sprintf("推荐：%d A（%.0f W · 参考服务费 ¥%.2f/时 · 综合约 ¥%.2f/度 · 约 %.2f h）",
 					rec.CurrentA, rec.PowerW, rec.FeePerHour, rec.TotalPerKWh, rec.EstHours)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)))
 			}
 		})
@@ -154,22 +151,20 @@ func (a *app) hourGuardCard() {
 func (a *app) saveHourGuardParams() {
 	minSOC, e1 := strconv.Atoi(strings.TrimSpace(a.hgMinSOC.Peek()))
 	preMin, e2 := strconv.Atoi(strings.TrimSpace(a.hgPreMin.Peek()))
-	graceMin, e3 := strconv.Atoi(strings.TrimSpace(a.hgGraceMin.Peek()))
-	mgMinSOC, e4 := strconv.Atoi(strings.TrimSpace(a.mgMinSOC.Peek()))
-	mgMax, e5 := strconv.ParseFloat(strings.TrimSpace(a.mgMaxMinPct.Peek()), 64)
-	if e1 != nil || minSOC < 50 || minSOC > 100 || e2 != nil || preMin < 1 || preMin > 30 || e3 != nil || graceMin < 0 || graceMin > 15 {
-		a.hgNote.Set("整点守卫参数范围：最低电量 50~100，整点前 1~30 分钟，宽限 0~15 分钟")
+	mgMinSOC, e3 := strconv.Atoi(strings.TrimSpace(a.mgMinSOC.Peek()))
+	mgMax, e4 := strconv.ParseFloat(strings.TrimSpace(a.mgMaxMinPct.Peek()), 64)
+	if e1 != nil || minSOC < 50 || minSOC > 100 || e2 != nil || preMin < 1 || preMin > 30 {
+		a.hgNote.Set("整点守卫参数范围：最低电量 50~100，整点前 1~30 分钟")
 		return
 	}
-	if e4 != nil || mgMinSOC < 50 || mgMinSOC > 100 || e5 != nil || mgMax < 0.5 || mgMax > 30 {
-		a.hgNote.Set("边际停充参数范围：起始电量 50~100，阈值 0.5~30 分钟/1%")
+	if e3 != nil || mgMinSOC < 50 || mgMinSOC > 100 || e4 != nil || mgMax < 0.5 || mgMax > 30 {
+		a.hgNote.Set("慢充自动停参数范围：起始电量 50~100，阈值 0.5~30 分钟/1%")
 		return
 	}
 	c := loadSourcesConfig()
 	c.Watch.HourGuardEnabled = a.hgEnabled.Peek()
 	c.Watch.HourGuardMinSOC = minSOC
 	c.Watch.HourGuardPreMin = preMin
-	c.Watch.HourGuardGraceMin = graceMin
 	c.Watch.MarginalStopEnabled = a.mgEnabled.Peek()
 	c.Watch.MarginalStopMinSOC = mgMinSOC
 	c.Watch.MarginalMaxMinPerPct = mgMax

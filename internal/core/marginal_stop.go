@@ -96,5 +96,5 @@ func (t *MarginalStopTracker) Feed(accountID, orderID string, soc int, nowUnix i
 	if stalledMin <= cfg.MaxMinPerPct {
 		return false, stalledMin, ""
 	}
-	return true, stalledMin, fmt.Sprintf("边际停充：SOC %d%% 停留 %.1f 分钟仍未涨到 %d%%（超过阈值 %.1f 分钟/1%%）", soc, stalledMin, soc+1, cfg.MaxMinPerPct)
+	return true, stalledMin, fmt.Sprintf("慢充超时自动停：SOC %d%% 已停留 %.1f 分钟仍未涨到 %d%%（超过阈值 %.1f 分钟/1%%）", soc, stalledMin, soc+1, cfg.MaxMinPerPct)
 }
