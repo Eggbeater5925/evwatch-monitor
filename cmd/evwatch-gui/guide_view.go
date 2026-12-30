@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -11,7 +13,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"evwatch/internal/autostart"
+	"evwatch/internal/charginglive"
 	"evwatch/internal/config"
+	"evwatch/internal/ioskeepalive"
+	"evwatch/internal/smsbridge"
 )
 
 // 新手引导：实时检测配置完成状态的四步互动清单 + 常见问题，可一键跳到对应页面操作。
@@ -130,6 +135,62 @@ func (a *app) guideStepInfos() [4]guideStepStatus {
 func (a *app) openGuide() {
 	a.guideOpen.Set(true)
 	a.srcVersion.Set(a.srcVersion.Peek() + 1)
+	a.refreshGuidePermissions()
+}
+
+func (a *app) ensureGuidePermSignals() {
+	if a.guideNotifOK == nil {
+		a.guideNotifOK = ui.NewSignal(false)
+	}
+	if a.guideLocAlways == nil {
+		a.guideLocAlways = ui.NewSignal(false)
+	}
+	if a.guideBatteryOptOK == nil {
+		a.guideBatteryOptOK = ui.NewSignal(false)
+	}
+	if a.guideSmsNotifOK == nil {
+		a.guideSmsNotifOK = ui.NewSignal(false)
+	}
+}
+
+func (a *app) refreshGuidePermissions() {
+	a.ensureGuidePermSignals()
+	uc := ui.Current()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var notifOK, locAlways, battOpt, smsNotif bool
+		switch runtime.GOOS {
+		case "ios":
+			if st, err := charginglive.GetStatus(ctx); err == nil {
+				notifOK = st.Granted
+			}
+			if st, err := ioskeepalive.GetStatus(ctx); err == nil {
+				locAlways = st.Always
+			}
+		case "android":
+			if st, err := charginglive.GetStatus(ctx); err == nil {
+				notifOK = st.Granted
+			}
+			if st, err := smsbridge.QueryStatus(ctx); err == nil {
+				battOpt = st.BatteryOpt
+				smsNotif = st.NotifAccess || st.Granted
+			}
+		default:
+			return
+		}
+		apply := func() {
+			a.guideNotifOK.Set(notifOK)
+			a.guideLocAlways.Set(locAlways)
+			a.guideBatteryOptOK.Set(battOpt)
+			a.guideSmsNotifOK.Set(smsNotif)
+		}
+		if uc != nil {
+			uc.Post(apply)
+		} else {
+			apply()
+		}
+	}()
 }
 
 func (a *app) guideView() {
@@ -231,11 +292,12 @@ func (a *app) guideView() {
 
 // guidePermissionItem 描述一项平台权限及其跳转入口。
 type guidePermissionItem struct {
-	Name   string
-	Why    string
-	Btn    string
-	Target string
-	Done   bool
+	Name    string
+	Why     string
+	Btn     string
+	Target  string
+	Done    bool
+	OnClick func()
 }
 
 func guidePlatformName(goos string) string {
@@ -254,19 +316,98 @@ func guidePlatformName(goos string) string {
 }
 
 func (a *app) guidePlatformPermissions(goos string) []guidePermissionItem {
+	a.ensureGuidePermSignals()
 	c := loadSourcesConfig()
 	switch goos {
 	case "ios":
 		return []guidePermissionItem{
-			{Name: "通知权限（提醒 & 灵动岛）", Why: "接收充满/停充/低电量提醒，并启用锁屏实时活动与灵动岛。", Btn: "去推送通知开启", Target: "推送通知", Done: c.Notify.LocalEnabled},
-			{Name: "后台定位（选「始终」）", Why: "开启后台常驻保活，系统定位选「始终」。", Btn: "去设置开启", Target: "设置", Done: c.Str("ui", "ios_keepalive") == "1"},
+			{
+				Name: "通知权限（提醒 & 灵动岛）",
+				Why:  "接收充满/停充/低电量提醒，并启用锁屏实时活动与灵动岛。",
+				Btn:  "去系统设置",
+				Done: a.guideNotifOK.Get() || (runtime.GOOS != "ios" && c.Notify.LocalEnabled),
+				OnClick: func() {
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						_ = charginglive.OpenSettings(ctx)
+					}()
+				},
+			},
+			{
+				Name: "后台定位（选「始终」）",
+				Why:  "开启后台常驻保活，系统定位选「始终」。",
+				Btn:  "去系统设置",
+				Done: a.guideLocAlways.Get(),
+				OnClick: func() {
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						_ = ioskeepalive.OpenSettings(ctx)
+					}()
+				},
+			},
 			{Name: "桌面 / 锁屏小组件与 App Group", Why: "长按桌面添加「电池状态 · 自选」（支持多选 1–3 块电池）。", Btn: "查看仪表盘", Target: "仪表盘", Done: len(c.Batteries) > 0},
 		}
 	case "android":
 		return []guidePermissionItem{
-			{Name: "通知权限 & 实时活动", Why: "用于电量提醒与流体云 / 超级岛实时通知。", Btn: "去推送通知开启", Target: "推送通知", Done: c.Notify.LocalEnabled},
-			{Name: "通知使用权 / 短信读取", Why: "用于本机读取验证码自动续签。", Btn: "去设置开启", Target: "设置", Done: a.smsReady.Get()},
-			{Name: "电池优化白名单 & 自启动", Why: "避免系统杀后台影响自动停充与小组件刷新。", Btn: "去设置开启", Target: "设置"},
+			{
+				Name: "通知权限 & 实时活动",
+				Why:  "用于电量提醒与流体云 / 超级岛实时通知。",
+				Btn:  "去系统设置",
+				Done: a.guideNotifOK.Get() || (runtime.GOOS != "android" && c.Notify.LocalEnabled),
+				OnClick: func() {
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						_ = charginglive.OpenSettings(ctx)
+					}()
+				},
+			},
+			{
+				Name: "通知使用权 / 短信读取",
+				Why:  "用于本机读取验证码自动续签。",
+				Btn:  "去系统设置",
+				Done: a.guideSmsNotifOK.Get() || a.smsReady.Get(),
+				OnClick: func() {
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						if err := smsbridge.OpenNotificationSettings(ctx); err != nil {
+							_ = smsbridge.OpenSettings(ctx)
+						}
+					}()
+				},
+			},
+			{
+				Name: "电池优化白名单",
+				Why:  "避免系统休眠杀后台影响自动停充与小组件刷新。",
+				Btn:  "去系统设置",
+				Done: a.guideBatteryOptOK.Get(),
+				OnClick: func() {
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						if _, err := smsbridge.RequestBatteryWhitelist(ctx); err != nil {
+							_ = smsbridge.OpenAppDetails(ctx)
+						}
+					}()
+				},
+			},
+			{
+				Name: "自启动 / 后台运行",
+				Why:  "在系统应用管理中允许自启动与后台运行。",
+				Btn:  "去系统设置",
+				OnClick: func() {
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						if _, err := smsbridge.OpenAutostart(ctx); err != nil {
+							_ = smsbridge.OpenAppDetails(ctx)
+						}
+					}()
+				},
+			},
 			{Name: "桌面小组件", Why: "ColorOS：卡片中心 → 插件；HyperOS：安卓小部件。", Btn: "查看仪表盘", Target: "仪表盘", Done: len(c.Batteries) > 0},
 		}
 	case "darwin":
@@ -297,11 +438,15 @@ func (a *app) guidePermissionsCard() {
 	if cur != "ios" && cur != "android" && cur != "darwin" && cur != "windows" {
 		cur = "darwin"
 	}
+	a.ensureGuidePermSignals()
 	a.guidePermOS = initStringSignal(a.guidePermOS, cur)
 	ui.Column().Style(cardStyle).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ui.Text("系统权限清单（" + guidePlatformName(runtime.GOOS) + " 当前平台）").Style(s.FontWeight(s.Bold))
 			ui.Spacer()
+			if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+				ui.Button("重新检查").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(a.refreshGuidePermissions)
+			}
 			ui.Text("切换查看各端").Style(small)
 		})
 		ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
@@ -338,9 +483,13 @@ func (a *app) guidePermissionsCard() {
 						}
 					})
 					ui.Text(item.Why).Style(small)
-					if sel == runtime.GOOS && item.Btn != "" && item.Target != "" {
+					if sel == runtime.GOOS && item.Btn != "" && (item.OnClick != nil || item.Target != "") {
 						ui.Row().Style(s.Padding(2, 0, 0, 0)).Children(func() {
 							ui.Button(item.Btn).OnClick(func() {
+								if item.OnClick != nil {
+									item.OnClick()
+									return
+								}
 								a.guideOpen.Set(false)
 								a.selectTab(tabIndex(item.Target))
 							})

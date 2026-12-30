@@ -161,6 +161,10 @@ type app struct {
 	themeApplied      bool
 	guideOpen         *ui.Signal[bool]
 	guidePermOS       *ui.Signal[string]
+	guideNotifOK      *ui.Signal[bool]
+	guideLocAlways    *ui.Signal[bool]
+	guideBatteryOptOK *ui.Signal[bool]
+	guideSmsNotifOK   *ui.Signal[bool]
 	iosKeepAliveOn    *ui.Signal[bool]
 	iosKeepAliveMode  *ui.Signal[string]
 	iosKeepAliveNote  *ui.Signal[string]

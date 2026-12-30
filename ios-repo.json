@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.30",
+          "date": "2026-12-30",
+          "localizedDescription": "新手引导权限清单接入 iOS/Android 真实系统授权检测与系统设置直达（iOS 后台定位「始终」与通知权限、Android 通知权限/通知使用权/电池优化白名单/自启动），并新增「重新检查」按钮。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.30/evwatch-2.0.30-ios-arm64-unsigned.ipa",
+          "size": 9217833,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.29",
           "date": "2026-12-30",
           "localizedDescription": "骑行记录按电池区分与筛选（旧库自动迁移回填，历史提取按电池分组，优化手机窄屏排版）；新手引导新增 iOS/Android/macOS/Windows 分平台系统权限清单并解绑单数据源判断；精简全页面冗余说明文案并整理至 docs/使用说明与排查.md。",
