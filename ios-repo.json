@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.25",
+          "date": "2026-12-30",
+          "localizedDescription": "补齐小哈（哈啰）code=103 自动短信续签（复用同次 ssid、走 10 分钟闸门并按「哈啰/小哈」关键词过滤防串码）与麦希充（北电）tokenState 失效按手机号无感自动续签。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.25/evwatch-2.0.25-ios-arm64-unsigned.ipa",
+          "size": 8795387,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.24",
           "date": "2026-12-30",
           "localizedDescription": "自动续签短信验证码防串码修复：发码前先拉取并标记 ntfy 信箱历史消息（避免把旧码当新码），等码时按服务关键词（铁塔/中国铁塔）过滤短信正文，跳过其它 App 验证码。",

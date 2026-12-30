@@ -76,3 +76,49 @@ func TestReloginTowerUsesFreshCodeAndWritesMultiAccount(t *testing.T) {
 		t.Fatalf("smsgate throttle should block immediate second SMS: err=%v sent=%v", err, sentCalled)
 	}
 }
+
+func TestReloginXiaohaUsesSameSSIDAndFiltersKeywords(t *testing.T) {
+	c := config.Default()
+	c.Src("xiaoha")["mobile"] = "13800000099"
+	c.Src("xiaoha")["city_code"] = "0755"
+	savePath := filepath.Join(t.TempDir(), "config.json")
+	_ = c.Save(savePath)
+	gatePath := filepath.Join(t.TempDir(), "gate.json")
+
+	broker := smscode.NewBroker()
+	broker.Push("【哈啰】旧验证码 000111")
+
+	oldSend, oldLogin := xiaohaSendSMS, xiaohaLoginWithSMS
+	defer func() { xiaohaSendSMS, xiaohaLoginWithSMS = oldSend, oldLogin }()
+	var sentSSID string
+	xiaohaSendSMS = func(ctx context.Context, phone, ssid string) (map[string]any, error) {
+		sentSSID = ssid
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			broker.Push("【中国铁塔】您的验证码是 123456") // 其它服务验证码应被跳过
+			time.Sleep(20 * time.Millisecond)
+			broker.Push("【哈啰】验证码 654321 五分钟内有效")
+		}()
+		return map[string]any{"ok": true}, nil
+	}
+	xiaohaLoginWithSMS = func(ctx context.Context, phone, code, ssid string) (map[string]any, error) {
+		if ssid == "" || ssid != sentSSID {
+			t.Fatalf("ssid mismatch: send=%q login=%q", sentSSID, ssid)
+		}
+		if code != "654321" {
+			t.Fatalf("want 哈啰 code 654321, got %q", code)
+		}
+		return map[string]any{"token": "xh-tok-new", "ticket": "xh-tkt-new", "guid": "g1"}, nil
+	}
+
+	err := ReloginXiaoha(context.Background(), c, smscode.LocalSource{Broker: broker}, ReloginOpts{
+		GatePath: gatePath, SavePath: savePath, Timeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("ReloginXiaoha: %v", err)
+	}
+	loaded, _ := config.Load(savePath)
+	if loaded.Str("xiaoha", "token") != "xh-tok-new" || loaded.Str("xiaoha", "ticket") != "xh-tkt-new" || loaded.Str("xiaoha", "city_code") != "0755" {
+		t.Fatalf("unexpected xiaoha config saved: %+v", loaded.Src("xiaoha"))
+	}
+}

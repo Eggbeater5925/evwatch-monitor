@@ -13,6 +13,7 @@ import (
 
 	"evwatch/internal/config"
 	"evwatch/internal/core"
+	"evwatch/internal/source/pile"
 	"evwatch/internal/source/tower"
 )
 
@@ -164,6 +165,9 @@ func queryOneAccountCharge(ctx context.Context, c *config.Config, acc config.Acc
 	case "pile":
 		sn, err := app.PileClient().Snapshot(ctx)
 		if err != nil {
+			if pe, ok := err.(*pile.Error); ok && pe.TokenState != nil {
+				return prefix + "：登录已过期，正在尝试自动续签…", false, true
+			}
 			return prefix + "：查询失败 " + err.Error(), false, false
 		}
 		if sn.Active {

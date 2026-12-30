@@ -14,15 +14,35 @@ import (
 	"evwatch/internal/smscode"
 	"evwatch/internal/smsgate"
 	"evwatch/internal/source/tower"
+	"evwatch/internal/source/xiaoha"
 )
 
-// 测试可替换的短信函数指针；默认走真实铁塔接口。
-var towerReloginMu sync.Mutex
+// 测试可替换的短信函数指针；默认走真实接口。
+var (
+	towerReloginMu  sync.Mutex
+	xiaohaReloginMu sync.Mutex
+)
 
 var (
-	towerSendSMS      = tower.SendCode
-	towerLoginWithSMS = tower.LoginSMS
+	towerSendSMS       = tower.SendCode
+	towerLoginWithSMS  = tower.LoginSMS
+	xiaohaSendSMS      = xiaoha.SendCode
+	xiaohaLoginWithSMS = xiaoha.LoginSMS
 )
+
+func waitMatchingCode(ctx context.Context, src smscode.CodeSource, beforeSeq uint64, timeout time.Duration, keywords ...string) (smscode.Item, error) {
+	if m, ok := src.(smscode.CodeMatcher); ok && len(keywords) > 0 {
+		return m.WaitMatching(ctx, beforeSeq, timeout, func(cand smscode.Item) bool {
+			return smscode.MatchServiceKeywords(cand.Text, cand.Code, keywords...)
+		})
+	}
+	return src.Wait(ctx, beforeSeq, timeout)
+}
+
+// IsXiaohaAuthExpired 判断小哈接口错误是否为登录态失效（code=103）。
+func IsXiaohaAuthExpired(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "code=103")
+}
 
 // EnsureCodeRelay 确保收码配置齐全（token、公网 ntfy 私密主题、服务器地址）。
 func EnsureCodeRelay(c *config.Config) {
@@ -99,16 +119,7 @@ func ReloginTower(ctx context.Context, c *config.Config, src smscode.CodeSource,
 	smsgate.RecordAt(gatePath, mobile, time.Now())
 
 	// 3. 等发码后的新验证码（若快捷指令附带短信正文，则过滤非铁塔验证码）
-	var (
-		it smscode.Item
-	)
-	if m, ok := src.(smscode.CodeMatcher); ok {
-		it, err = m.WaitMatching(ctx, beforeSeq, timeout, func(cand smscode.Item) bool {
-			return smscode.MatchServiceKeywords(cand.Text, cand.Code, "铁塔", "中国铁塔")
-		})
-	} else {
-		it, err = src.Wait(ctx, beforeSeq, timeout)
-	}
+	it, err := waitMatchingCode(ctx, src, beforeSeq, timeout, "铁塔", "中国铁塔")
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +152,77 @@ func ReloginTower(ctx context.Context, c *config.Config, src smscode.CodeSource,
 		return nil, fmt.Errorf("保存重登结果失败: %w", err)
 	}
 	return &accCopy, nil
+}
+
+// ReloginXiaoha 自动给小哈智电（哈啰）重登换 token/ticket：
+// 沿用旧 Python login.py 经验：同一次发码与登录必须复用同一个 ssid，且走发码闸门防连发；
+// 发码前先取起始序号/清空信箱，等码时按「哈啰 / 小哈」关键词过滤防串码。
+func ReloginXiaoha(ctx context.Context, c *config.Config, src smscode.CodeSource, opts ReloginOpts) error {
+	xiaohaReloginMu.Lock()
+	defer xiaohaReloginMu.Unlock()
+	mobile := strings.TrimSpace(opts.Mobile)
+	if mobile == "" {
+		mobile = c.Str("xiaoha", "mobile")
+	}
+	if mobile == "" {
+		return fmt.Errorf("小哈手机号未配置")
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 3 * time.Minute
+	}
+	gatePath := opts.GatePath
+	if gatePath == "" {
+		gatePath = smsgate.DefaultPath()
+	}
+	savePath := opts.SavePath
+	if savePath == "" {
+		savePath = config.DefaultPath()
+	}
+
+	beforeSeq, err := src.CurrentSeq(ctx)
+	if err != nil {
+		return fmt.Errorf("连接收码服务失败: %w", err)
+	}
+	if !opts.Force {
+		if ok, left := smsgate.AllowAt(gatePath, mobile, time.Now()); !ok {
+			return fmt.Errorf("发码闸门限流保护：还需等 %d 分 %d 秒（防止短信轰炸）", left/60, left%60)
+		}
+	}
+	ssid := xiaoha.MakeSSID()
+	if _, err := xiaohaSendSMS(ctx, mobile, ssid); err != nil {
+		return fmt.Errorf("小哈发验证码失败: %w", err)
+	}
+	smsgate.RecordAt(gatePath, mobile, time.Now())
+
+	it, err := waitMatchingCode(ctx, src, beforeSeq, timeout, "哈啰", "小哈", "HelloBike")
+	if err != nil {
+		return err
+	}
+	d, err := xiaohaLoginWithSMS(ctx, mobile, it.Code, ssid)
+	if err != nil {
+		return fmt.Errorf("小哈短信登录失败: %w", err)
+	}
+	tok, _ := d["token"].(string)
+	ticket, _ := d["ticket"].(string)
+	if tok == "" || ticket == "" {
+		return fmt.Errorf("小哈登录响应里缺少 token/ticket")
+	}
+	m := c.Src("xiaoha")
+	m["token"] = tok
+	m["ticket"] = ticket
+	m["mobile"] = mobile
+	if guid, _ := d["guid"].(string); guid != "" {
+		m["guid"] = guid
+	}
+	if uid, _ := d["userNewId"].(string); uid != "" {
+		m["userNewId"] = uid
+	}
+	m["obtained_at"] = time.Now().Format("2006-01-02 15:04:05")
+	if err := c.Save(savePath); err != nil {
+		return fmt.Errorf("保存小哈重登结果失败: %w", err)
+	}
+	return nil
 }
 
 // RelayLoopbackBase 把监听地址（如 0.0.0.0:18765）换算成本机回环访问地址 http://127.0.0.1:18765。

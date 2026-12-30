@@ -509,6 +509,7 @@ func (a *app) refreshXiaohaOnline() {
 				a.xFailCount.Set(a.xFailCount.Peek() + 1)
 				a.xNote.Set("在线刷新失败: " + err.Error())
 				a.logf("错误", "小哈在线刷新失败: "+err.Error())
+				a.maybeAutoReloginXiaoha(err)
 				for _, msg := range a.settleIdleRide() {
 					a.logf("提醒", msg)
 					a.pushAlert(msg)

@@ -21,13 +21,22 @@ import (
 //   - 安卓端：原生插件直接读本机短信 → 同一个 Broker（见 relay_android.go）。
 // Broker 对两条路完全一致，因此 tower 303 自动续签逻辑无需区分来源。
 
-var reloginTowerFn = core.ReloginTower
+var (
+	reloginTowerFn  = core.ReloginTower
+	reloginXiaohaFn = core.ReloginXiaoha
+)
 
 var towerAutoReloginGate = struct {
 	sync.Mutex
 	lastTry map[string]time.Time
 	running map[string]bool
 }{lastTry: map[string]time.Time{}, running: map[string]bool{}}
+
+var xiaohaAutoReloginGate = struct {
+	sync.Mutex
+	lastTry time.Time
+	running bool
+}{}
 
 func (a *app) initRelayBroker() {
 	b := smscode.NewBroker()
@@ -95,7 +104,61 @@ func (a *app) maybeAutoReloginExpired(c *config.Config, results []accountChargeR
 			continue
 		}
 		acc := c.FindAccount(r.AccID)
-		if acc == nil || acc.Platform != "tower" {
+		if acc == nil {
+			continue
+		}
+		if acc.Platform == "pile" && acc.Mobile != "" {
+			accID, mobile := acc.ID, acc.Mobile
+			towerAutoReloginGate.Lock()
+			if towerAutoReloginGate.running[accID] || time.Since(towerAutoReloginGate.lastTry[accID]) < 5*time.Minute {
+				towerAutoReloginGate.Unlock()
+				continue
+			}
+			towerAutoReloginGate.running[accID] = true
+			towerAutoReloginGate.lastTry[accID] = time.Now()
+			towerAutoReloginGate.Unlock()
+
+			a.logf("提醒", "麦希充账号 "+acc.Name+" 登录过期，正在按手机号自动续签…")
+			cfgCopy := loadSourcesConfig()
+			go func(accID, mobile string, baseCfg *config.Config) {
+				defer func() {
+					towerAutoReloginGate.Lock()
+					towerAutoReloginGate.running[accID] = false
+					towerAutoReloginGate.Unlock()
+				}()
+				accNow := baseCfg.FindAccount(accID)
+				if accNow == nil {
+					return
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				d, err := core.New(core.AccountConfig(baseCfg, accNow)).PileClient().LoginByPhone(ctx, mobile)
+				cancel()
+				msg := "麦希充自动续签成功，已刷新 token"
+				if err != nil {
+					msg = "麦希充自动续签失败: " + err.Error()
+				} else if tok, _ := d["token"].(string); tok != "" {
+					data := config.CopyMap(accNow.Data)
+					data["token"] = tok
+					data["mobile"] = mobile
+					baseCfg.UpsertAccount("pile", accNow.Name, mobile, data, false)
+					_ = baseCfg.Save(effectiveConfigPath())
+				}
+				a.logf("信息", msg)
+				if a.win != nil {
+					a.win.Update(func() {
+						a.pileMultiNote.Set(msg)
+						if err == nil {
+							a.queryDashPileOrders()
+						}
+						if onDone != nil {
+							onDone()
+						}
+					})
+				}
+			}(accID, mobile, cfgCopy)
+			continue
+		}
+		if acc.Platform != "tower" {
 			continue
 		}
 		accID, mobile := acc.ID, acc.Mobile
@@ -133,6 +196,54 @@ func (a *app) maybeAutoReloginExpired(c *config.Config, results []accountChargeR
 			}
 		}(accID, mobile, cfgCopy)
 	}
+}
+
+// maybeAutoReloginXiaoha 在小哈接口返回 code=103（登录失效）时，若开启了自动续签且已配手机号，
+// 自动发短信并等待含「哈啰 / 小哈」关键词的验证码重登刷新 token/ticket。
+func (a *app) maybeAutoReloginXiaoha(err error) {
+	if !core.IsXiaohaAuthExpired(err) {
+		return
+	}
+	c := loadSourcesConfig()
+	if !c.CodeRelay.AutoRelogin || a.codeBroker == nil {
+		return
+	}
+	mobile := strings.TrimSpace(c.Str("xiaoha", "mobile"))
+	if mobile == "" {
+		return
+	}
+	xiaohaAutoReloginGate.Lock()
+	if xiaohaAutoReloginGate.running || time.Since(xiaohaAutoReloginGate.lastTry) < 5*time.Minute {
+		xiaohaAutoReloginGate.Unlock()
+		return
+	}
+	xiaohaAutoReloginGate.running = true
+	xiaohaAutoReloginGate.lastTry = time.Now()
+	xiaohaAutoReloginGate.Unlock()
+
+	a.logf("提醒", "小哈智电登录失效（code=103），触发自动短信续签…")
+	go func(baseCfg *config.Config) {
+		err := reloginXiaohaFn(context.Background(), baseCfg, a.reloginCodeSource(), core.ReloginOpts{
+			Mobile:   mobile,
+			SavePath: effectiveConfigPath(),
+		})
+		xiaohaAutoReloginGate.Lock()
+		xiaohaAutoReloginGate.running = false
+		xiaohaAutoReloginGate.Unlock()
+		msg := "小哈智电自动续签成功，已刷新 token/ticket"
+		if err != nil {
+			msg = "小哈智电自动续签未完成: " + err.Error()
+		}
+		a.logf("信息", msg)
+		if a.win != nil {
+			a.win.Update(func() {
+				a.xNote.Set(msg)
+				if err == nil {
+					a.refreshXiaohaOnline()
+				}
+			})
+		}
+	}(c)
 }
 
 // manualTestAutoRelogin 手动触发一次铁塔自动重登（会发一条短信，等码期间按需拉取收码源）。
