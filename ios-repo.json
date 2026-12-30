@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.27",
+          "date": "2026-12-30",
+          "localizedDescription": "全新 Android / iOS 桌面与锁屏小组件（双端统一 26dp/26pt 圆角卡片、进度条、三列独立瓷砖、浅/深色自适应）；iOS 17+ 独立配置扩展支持动态多选 1–3 块电池与手动刷新按钮，iOS 16.2+ 保留桌面/锁屏静态小组件与灵动岛；点击小组件卡片通过 evwatch:// 深链直达对应电池；新增闪充智行（sczx）数据源支持。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.27/evwatch-2.0.27-ios-arm64-unsigned.ipa",
+          "size": 9191023,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.26",
           "date": "2026-12-30",
           "localizedDescription": "充满电/满电停充/自动停桩后自动查询并推送充电桩账单（铁塔/麦希充/荟铭/充电啦/雷风，30 分钟内同订单自动去重）；精简电量进度通知，移除多余的「达成 XX% 里程碑」后缀。",

@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -26,13 +27,27 @@ internal object BatteryWidgetRenderer {
     const val WIDE_BINDINGS_FILE = "evwatch_widget_wide_bindings.json"
     const val ACTION_MIUI_UPDATE = "miui.appwidget.action.APPWIDGET_UPDATE"
 
-    private class WideColumn(val col: Int, val name: Int, val big: Int, val sub: Int, val detail: Int)
+    private class WideColumn(val col: Int, val name: Int, val big: Int, val progress: Int, val sub: Int, val detail: Int)
 
     private val wideColumns = arrayOf(
-        WideColumn(R.id.w1_col, R.id.w1_name, R.id.w1_big, R.id.w1_sub, R.id.w1_detail),
-        WideColumn(R.id.w2_col, R.id.w2_name, R.id.w2_big, R.id.w2_sub, R.id.w2_detail),
-        WideColumn(R.id.w3_col, R.id.w3_name, R.id.w3_big, R.id.w3_sub, R.id.w3_detail),
+        WideColumn(R.id.w1_col, R.id.w1_name, R.id.w1_big, R.id.w1_progress, R.id.w1_sub, R.id.w1_detail),
+        WideColumn(R.id.w2_col, R.id.w2_name, R.id.w2_big, R.id.w2_progress, R.id.w2_sub, R.id.w2_detail),
+        WideColumn(R.id.w3_col, R.id.w3_name, R.id.w3_big, R.id.w3_progress, R.id.w3_sub, R.id.w3_detail),
     )
+
+    private fun batteryProgress(b: JSONObject?): Int {
+        if (b == null || !b.optBoolean("available", false)) return 0
+        if (b.optBoolean("hasSoc", false)) {
+            return b.optDouble("soc", 0.0).roundToInt().coerceIn(0, 100)
+        }
+        val volt = b.optDouble("volt", 0.0)
+        return when {
+            volt <= 0.0 -> 0
+            volt >= 66.0 -> 75
+            volt >= 60.0 -> 50
+            else -> 25
+        }
+    }
 
     private fun readPayload(ctx: Context): JSONObject? {
         return try {
@@ -145,6 +160,24 @@ internal object BatteryWidgetRenderer {
         rv.setOnClickPendingIntent(R.id.widget_root, pi)
     }
 
+    private fun setBatteryClick(ctx: Context, rv: RemoteViews, viewId: Int, batteryId: String, requestCode: Int) {
+        val intent = if (batteryId.isNotEmpty()) {
+            Intent(Intent.ACTION_VIEW, Uri.parse("evwatch://battery?id=" + Uri.encode(batteryId))).apply {
+                setPackage(ctx.packageName)
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+        } else {
+            ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            } ?: return
+        }
+        val pi = PendingIntent.getActivity(
+            ctx, requestCode, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        rv.setOnClickPendingIntent(viewId, pi)
+    }
+
     private fun setPickClick(ctx: Context, rv: RemoteViews, widgetId: Int) {
         if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
         val cfg = Intent(ctx, BatteryWidgetConfigActivity::class.java).apply {
@@ -211,6 +244,7 @@ internal object BatteryWidgetRenderer {
             rv.setTextViewText(col.sub, "打开 evwatch 刷新")
             rv.setTextViewText(col.detail, "")
             rv.setTextColor(col.big, ctx.getColor(R.color.evwatch_widget_muted))
+            rv.setProgressBar(col.progress, 100, 0, false)
             for (i in 1 until wideColumns.size) rv.setViewVisibility(wideColumns[i].col, View.GONE)
             return rv
         }
@@ -228,6 +262,8 @@ internal object BatteryWidgetRenderer {
             rv.setTextViewText(col.sub, b.optString("sourceName", ""))
             rv.setTextViewText(col.detail, batteryDetail(b))
             rv.setTextColor(col.big, ctx.getColor(bigColorRes(b)))
+            rv.setProgressBar(col.progress, 100, batteryProgress(b), false)
+            setBatteryClick(ctx, rv, col.col, b.optString("id", ""), 3000 + widgetId * 10 + i)
         }
         return rv
     }
@@ -276,6 +312,8 @@ internal object BatteryWidgetRenderer {
         rv.setTextViewText(R.id.widget_detail, detail)
         rv.setTextViewText(R.id.widget_time, timeText(payload))
         rv.setTextColor(R.id.widget_big, ctx.getColor(bigColorRes(b)))
+        rv.setProgressBar(R.id.widget_progress, 100, batteryProgress(b), false)
+        setBatteryClick(ctx, rv, R.id.widget_root, b?.optString("id", "") ?: "", 2000 + widgetId)
         return rv
     }
 

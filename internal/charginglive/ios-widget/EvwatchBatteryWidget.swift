@@ -178,6 +178,52 @@ private struct WidgetPalette {
     static func green(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(red: 0.204, green: 0.827, blue: 0.600) : Color(red: 0.020, green: 0.588, blue: 0.412)
     }
+    static func tile(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.067, green: 0.110, blue: 0.192) : Color(red: 0.945, green: 0.961, blue: 0.976)
+    }
+    static func track(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.118, green: 0.161, blue: 0.231) : Color(red: 0.886, green: 0.910, blue: 0.941)
+    }
+    static func pill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.090, green: 0.145, blue: 0.329) : Color(red: 0.937, green: 0.965, blue: 1.000)
+    }
+}
+
+private func batteryProgressFraction(_ b: WidgetBattery?) -> Double {
+    guard let b, b.isAvailable else { return 0 }
+    if b.hasSOC { return min(max((b.soc ?? 0) / 100.0, 0), 1) }
+    let v = b.volt ?? 0
+    if v <= 0 { return 0 }
+    if v >= 66 { return 0.75 }
+    if v >= 60 { return 0.50 }
+    return 0.25
+}
+
+private func widgetBatteryURL(_ b: WidgetBattery?) -> URL? {
+    guard let b, !b.id.isEmpty,
+          let encoded = b.id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        return nil
+    }
+    return URL(string: "evwatch://battery?id=\(encoded)")
+}
+
+private struct WidgetProgressBar: View {
+    let fraction: Double
+    let tint: Color
+    let track: Color
+    let height: CGFloat
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(track)
+                Capsule()
+                    .fill(tint)
+                    .frame(width: max(0, geo.size.width * min(max(fraction, 0), 1)))
+            }
+        }
+        .frame(height: height)
+    }
 }
 
 private extension View {
@@ -208,13 +254,15 @@ struct RefreshBatteryWidgetIntent: AppIntent {
 @available(iOS 17.0, *)
 private struct WidgetRefreshButton: View {
     let color: Color
+    let background: Color
 
     var body: some View {
         Button(intent: RefreshBatteryWidgetIntent()) {
             Image(systemName: "arrow.clockwise")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(color)
                 .frame(width: 22, height: 22)
+                .background(Circle().fill(background))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -230,58 +278,71 @@ private struct BatteryHomeSmallView: View {
     var body: some View {
         let payload = entry.payload
         let b = selectedBattery(payload, filters: entry.filterSources)
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
                 Image(systemName: "bolt.fill")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(4)
                     .background(Circle().fill(WidgetPalette.accent(scheme)))
                 Text(b?.displayName ?? "电池状态")
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(WidgetPalette.text(scheme))
                     .lineLimit(1)
-                Spacer(minLength: 0)
+                Spacer(minLength: 2)
                 if #available(iOSApplicationExtension 17.0, *) {
-                    WidgetRefreshButton(color: WidgetPalette.muted(scheme))
+                    WidgetRefreshButton(color: WidgetPalette.accent(scheme), background: WidgetPalette.pill(scheme))
                 }
             }
+            Spacer(minLength: 4)
             if let b, b.isAvailable {
                 Text(b.bigText)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(b.chargingNow ? WidgetPalette.green(scheme) : WidgetPalette.text(scheme))
                     .minimumScaleFactor(0.7)
                     .lineLimit(1)
                 Text(b.hasSOC ? "电量 · \(b.sourceText)" : "电压 · \(b.sourceText)")
-                    .font(.caption2)
+                    .font(.system(size: 10))
                     .foregroundStyle(WidgetPalette.muted(scheme))
                     .lineLimit(1)
-                Text(b.hasSOC ? b.voltText : b.statusText)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(WidgetPalette.text(scheme))
-                    .lineLimit(1)
-                if b.hasSOC {
-                    Text(b.detailText)
-                        .font(.caption2)
-                        .foregroundStyle(WidgetPalette.detail(scheme))
+                    .padding(.top, 1)
+                WidgetProgressBar(
+                    fraction: batteryProgressFraction(b),
+                    tint: b.chargingNow ? WidgetPalette.green(scheme) : WidgetPalette.accent(scheme),
+                    track: WidgetPalette.track(scheme),
+                    height: 5
+                )
+                .padding(.top, 6)
+                Spacer(minLength: 6)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(b.hasSOC ? b.voltText : b.statusText)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(WidgetPalette.text(scheme))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Text(updatedText(payload))
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(WidgetPalette.muted(scheme))
                         .lineLimit(1)
                 }
-                Spacer(minLength: 0)
-                Text(updatedText(payload))
-                    .font(.system(size: 9))
-                    .foregroundStyle(WidgetPalette.muted(scheme))
-                    .lineLimit(1)
+                if b.hasSOC {
+                    Text(b.detailText)
+                        .font(.system(size: 10))
+                        .foregroundStyle(WidgetPalette.detail(scheme))
+                        .lineLimit(1)
+                        .padding(.top, 1)
+                }
             } else {
-                Spacer(minLength: 0)
                 Text("暂无数据").font(.headline).foregroundStyle(WidgetPalette.muted(scheme))
                 Text("打开 evwatch 刷新").font(.caption2).foregroundStyle(WidgetPalette.muted(scheme))
                 Spacer(minLength: 0)
             }
         }
-        .padding(2)
+        .padding(1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .evwatchWidgetBackground(WidgetPalette.background(scheme))
+        .widgetURL(widgetBatteryURL(b))
     }
 }
 
@@ -310,18 +371,23 @@ private struct BatteryHomeMediumView: View {
     var body: some View {
         let payload = entry.payload
         let batteries = homeMediumBatteries(entry)
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: "bolt.fill")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(4)
                     .background(Circle().fill(WidgetPalette.accent(scheme)))
-                Text("evwatch 电池状态").font(.caption.weight(.semibold)).foregroundStyle(WidgetPalette.text(scheme))
+                Text("evwatch 电池状态")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(WidgetPalette.text(scheme))
                 Spacer(minLength: 4)
-                Text(updatedText(payload)).font(.system(size: 9)).foregroundStyle(WidgetPalette.muted(scheme)).lineLimit(1)
+                Text(updatedText(payload))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(WidgetPalette.muted(scheme))
+                    .lineLimit(1)
                 if #available(iOSApplicationExtension 17.0, *) {
-                    WidgetRefreshButton(color: WidgetPalette.muted(scheme))
+                    WidgetRefreshButton(color: WidgetPalette.accent(scheme), background: WidgetPalette.pill(scheme))
                 }
             }
             if batteries.isEmpty {
@@ -332,38 +398,57 @@ private struct BatteryHomeMediumView: View {
                 }
                 Spacer(minLength: 0)
             } else {
-                HStack(alignment: .top, spacing: 8) {
+                HStack(spacing: 8) {
                     ForEach(batteries) { b in
-                        VStack(alignment: .leading, spacing: 2) {
+                        let tile = VStack(alignment: .leading, spacing: 0) {
                             Text(b.displayName)
-                                .font(.caption.weight(.semibold))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(WidgetPalette.text(scheme))
                                 .lineLimit(1)
                             Text(b.isAvailable ? b.bigText : "—")
-                                .font(.system(size: 23, weight: .bold, design: .rounded))
+                                .font(.system(size: 24, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(b.chargingNow ? WidgetPalette.green(scheme) : WidgetPalette.text(scheme))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.65)
+                                .padding(.top, 3)
+                            WidgetProgressBar(
+                                fraction: batteryProgressFraction(b),
+                                tint: b.chargingNow ? WidgetPalette.green(scheme) : WidgetPalette.accent(scheme),
+                                track: WidgetPalette.track(scheme),
+                                height: 5
+                            )
+                            .padding(.top, 5)
                             Text(b.sourceText)
-                                .font(.caption2)
+                                .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(WidgetPalette.accent(scheme))
                                 .lineLimit(1)
+                                .padding(.top, 5)
                             if b.isAvailable {
                                 Text(b.hasSOC ? b.detailText : b.statusText)
-                                    .font(.caption2)
+                                    .font(.system(size: 9))
                                     .foregroundStyle(WidgetPalette.muted(scheme))
                                     .lineLimit(1)
+                                    .padding(.top, 1)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(WidgetPalette.tile(scheme)))
+                        if let url = widgetBatteryURL(b) {
+                            Link(destination: url) { tile }
+                        } else {
+                            tile
+                        }
                     }
                 }
             }
         }
-        .padding(2)
+        .padding(1)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .evwatchWidgetBackground(WidgetPalette.background(scheme))
+        .widgetURL(widgetBatteryURL(batteries.first))
     }
 }
 

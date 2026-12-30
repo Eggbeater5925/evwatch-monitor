@@ -19,10 +19,9 @@
 
 ## 厂商适配
 
-- 两个 provider 均声明了 `miuiWidget=true`、`miuiWidgetRefresh=exposure`、
-  `miuiWidgetRefreshMinInterval=10000`，并监听
-  `miui.appwidget.action.APPWIDGET_UPDATE`，可在 HyperOS 曝光刷新链路中工作；
-  要进入小米「小部件」精选入口仍需小米小部件开放平台审核上架（应用外流程）。
+- 两个 provider 均以标准 Android AppWidget 注册（`android:exported="true"`），
+  并提供 `previewImage` 与 `previewLayout` 双重预览，兼容 HyperOS / ColorOS / 原生桌面；
+  不再声明未上架小米小部件开放平台的 `miuiWidget` 标记。
 - 使用独立 `:widgetProvider` 进程，仅使用 RemoteViews 与文件缓存，不启动主进程。
 - ColorOS 的「速览卡片」是负一屏/服务卡片合作通道（需 OPPO 服务接入），
   桌面端第三方入口是「卡片中心 → 插件」的标准 AppWidget；本实现已验证在 ColorOS

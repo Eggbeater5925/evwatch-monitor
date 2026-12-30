@@ -12,4 +12,8 @@
     <color name="evwatch_widget_green">#34D399</color>
     <color name="evwatch_widget_icon_bg">#2563EB</color>
     <color name="evwatch_widget_icon_fg">#FFFFFF</color>
+    <color name="evwatch_widget_pill_bg">#172554</color>
+    <color name="evwatch_widget_tile_bg">#111C31</color>
+    <color name="evwatch_widget_progress_track">#1E293B</color>
+    <color name="evwatch_widget_stroke_soft">#1E293B</color>
 </resources>

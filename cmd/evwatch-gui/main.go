@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1226,6 +1227,9 @@ func main() {
 	defer unlock()
 	a := newApp()
 	app := mygo.App
+	app.OnOpenURL(func(rawURL string) {
+		a.handleOpenURL(rawURL)
+	})
 	app.WhenReady(func() {
 		a.win = newMainWindow(a)
 		a.startPlatformRelay()
@@ -1238,6 +1242,51 @@ func main() {
 	app.OnWindowAllClosed(func() {})
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func (a *app) handleOpenURL(rawURL string) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Scheme != "evwatch" {
+		return
+	}
+	if u.Host != "battery" {
+		return
+	}
+	id := strings.TrimSpace(u.Query().Get("id"))
+	if id == "" {
+		return
+	}
+	apply := func() {
+		c := loadSourcesConfig()
+		var target config.Battery
+		found := false
+		for _, b := range c.Batteries {
+			if b.ID == id {
+				target = b
+				found = true
+				break
+			}
+		}
+		if !found {
+			for _, b := range c.Batteries {
+				if b.Source == id {
+					target = b
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			return
+		}
+		a.tab.Set(0)
+		a.selectDashBattery(target)
+	}
+	if w := a.win; w != nil {
+		w.Update(apply)
+	} else {
+		apply()
 	}
 }
 
