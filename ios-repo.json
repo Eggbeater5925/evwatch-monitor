@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.31",
+          "date": "2026-12-30",
+          "localizedDescription": "新手引导升级为就地开关与权限直达（iOS 本机推送/后台保活/定位模式切换、Android 实时活动/通知使用权/电池优化白名单/自启动/后台锁定提示、macOS/Windows 本机推送与守护自启）；修复 iOS 点击「请求通知权限」闪退；移动端回前台自动刷新权限状态；新增「← 返回引导」入口。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.31/evwatch-2.0.31-ios-arm64-unsigned.ipa",
+          "size": 9235891,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.30",
           "date": "2026-12-30",
           "localizedDescription": "新手引导权限清单接入 iOS/Android 真实系统授权检测与系统设置直达（iOS 后台定位「始终」与通知权限、Android 通知权限/通知使用权/电池优化白名单/自启动），并新增「重新检查」按钮。",

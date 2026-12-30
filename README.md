@@ -27,10 +27,14 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 > - **实测**：小哈 6445 电池在不同充电桩充电，**每次最少省 1～4 元服务费**。
 
 > [!NOTE]
-> **v2.0.30 更新亮点**
-> - **新手引导权限清单接入真实系统状态与系统设置直达**：
->   - iOS：直接读取 `ioskeepalive.GetStatus`（后台定位「始终」）与 `charginglive.GetStatus`（通知权限），按钮直达本应用系统设置页。
->   - Android：直接读取 `charginglive.GetStatus`（通知权限）与 `smsbridge.QueryStatus`（通知使用权 / 短信读取 / 电池优化白名单），各按钮直达对应系统设置/授权对话框；新增「重新检查」按钮。
+> **v2.0.31 更新亮点**
+> - **新手引导就地开关与权限直达**：
+>   - iOS：行内提供 `本机推送` 开关、`请求通知权限`、`后台保活` 开关（支持低功耗定位 / 静音音频切换）及系统定位/通知设置直达。
+>   - Android：行内提供 `本机推送` 开关、`去开启实时活动`（流体云 / 超级岛 / Android 16 实时活动）、通知使用权 / 短信权限、电池优化白名单、自启动直达与后台锁定提示。
+>   - macOS / Windows：行内提供 `本机推送` 开关、系统守护 / 后台守护与登录后自启切换。
+>   - 修复 iOS 点击「请求通知权限」因后台 goroutine 调用 `ui.Current()` 导致的闪退。
+>   - 移动端从系统设置切回前台时自动刷新权限状态，无需重新打开引导页。
+>   - 从引导页跳转到其他页面后顶部显示「← 返回引导」快捷入口。
 
 
 ---
@@ -131,11 +135,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.30-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.30-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.30-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.30-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.30-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.31-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.31-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.31-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.31-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.31-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

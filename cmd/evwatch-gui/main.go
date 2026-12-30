@@ -160,6 +160,7 @@ type app struct {
 	nextLogSeq        int
 	themeApplied      bool
 	guideOpen         *ui.Signal[bool]
+	guideReturnBanner *ui.Signal[bool]
 	guidePermOS       *ui.Signal[string]
 	guideNotifOK      *ui.Signal[bool]
 	guideLocAlways    *ui.Signal[bool]
@@ -304,6 +305,7 @@ func newApp() *app {
 		}
 	}
 	a.guideOpen = ui.NewSignal(false)
+	a.guideReturnBanner = ui.NewSignal(false)
 	a.drawerOpen = ui.NewSignal(false)
 	a.svcNote = ui.NewSignal("")
 	a.svcIsOn = ui.NewSignal(false)
@@ -426,6 +428,7 @@ func (a *app) mobileShell() {
 			rb.Label("刷新").Style(s.Width(36), s.Height(36), s.Padding(0), s.BorderWidth(0), s.Background(s.Transparent), s.Justify(s.Center), s.Align(s.Center)).OnClick(a.manualRefreshOnline)
 			rb.Children(func() { ui.Icon(svgFor("refresh")).Style(s.Width(20), s.Height(20)) })
 		})
+		a.guideReturnBar()
 		ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.batteryExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(12, 12, 0, 14))
 		// 原生侧滑抽屉（支持手势滑关、点遮罩关闭）
 		a.mobileDrawer(a.drawerOpen, 272, a.mobileDrawerContent)
@@ -476,6 +479,7 @@ func (a *app) desktopShell() {
 				ui.Text("自适应轮询").Style(small)
 				ui.Button("刷新").OnClick(a.manualRefreshOnline)
 			})
+			a.guideReturnBar()
 			ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.batteryExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(20, 20, 18, 28))
 		})
 	})
@@ -1206,6 +1210,18 @@ func newMainWindow(a *app) *mygo.Window {
 		w.Hide()
 		mygo.App.Dock.Hide()
 	})
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		w.OnFocus(func() {
+			if a.guideOpen.Peek() {
+				a.refreshGuidePermissions()
+			}
+		})
+		w.OnShow(func() {
+			if a.guideOpen.Peek() {
+				a.refreshGuidePermissions()
+			}
+		})
+	}
 	return w
 }
 

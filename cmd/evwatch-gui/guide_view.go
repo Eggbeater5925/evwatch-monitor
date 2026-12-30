@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -132,10 +133,47 @@ func (a *app) guideStepInfos() [4]guideStepStatus {
 	return [4]guideStepStatus{s1, s2, s3, s4}
 }
 
+var guidePermPolling atomic.Bool
+
 func (a *app) openGuide() {
+	a.guideReturnBanner.Set(false)
 	a.guideOpen.Set(true)
 	a.srcVersion.Set(a.srcVersion.Peek() + 1)
 	a.refreshGuidePermissions()
+	if (runtime.GOOS == "ios" || runtime.GOOS == "android") && guidePermPolling.CompareAndSwap(false, true) {
+		go func() {
+			defer guidePermPolling.Store(false)
+			tk := time.NewTicker(1500 * time.Millisecond)
+			defer tk.Stop()
+			for range tk.C {
+				if !a.guideOpen.Peek() {
+					return
+				}
+				a.refreshGuidePermissions()
+			}
+		}()
+	}
+}
+
+func (a *app) jumpFromGuide(target string) {
+	a.guideReturnBanner.Set(true)
+	a.guideOpen.Set(false)
+	a.selectTab(tabIndex(target))
+}
+
+func (a *app) guideReturnBar() {
+	ui.Show(func() bool {
+		return a.guideReturnBanner != nil && a.guideReturnBanner.Get() && !a.guideOpen.Get()
+	}, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(6, 12), s.Gap(8), s.Align(s.Center), s.Background(s.Palette.Accent.Alpha(0.10)), s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.28))).Children(func() {
+			ui.Text("配置完成后可一键返回引导").Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.Accent)))
+			ui.Spacer()
+			ui.PrimaryButton("← 返回引导").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(a.openGuide)
+			ui.Button("关闭").Style(s.Height(26), s.FontSize(11), s.Padding(0, 8)).OnClick(func() {
+				a.guideReturnBanner.Set(false)
+			})
+		})
+	})
 }
 
 func (a *app) ensureGuidePermSignals() {
@@ -155,7 +193,6 @@ func (a *app) ensureGuidePermSignals() {
 
 func (a *app) refreshGuidePermissions() {
 	a.ensureGuidePermSignals()
-	uc := ui.Current()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -185,8 +222,8 @@ func (a *app) refreshGuidePermissions() {
 			a.guideBatteryOptOK.Set(battOpt)
 			a.guideSmsNotifOK.Set(smsNotif)
 		}
-		if uc != nil {
-			uc.Post(apply)
+		if a.win != nil {
+			a.win.Update(apply)
 		} else {
 			apply()
 		}
@@ -199,7 +236,10 @@ func (a *app) guideView() {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text("新手引导 · 四步上手").Style(cardTitle)
 				ui.Spacer()
-				ui.PrimaryButton("完成，开始使用").OnClick(func() { a.guideOpen.Set(false) })
+				ui.PrimaryButton("完成，开始使用").OnClick(func() {
+					a.guideReturnBanner.Set(false)
+					a.guideOpen.Set(false)
+				})
 			})
 			ui.Text("实时检查当前配置进度，缺哪步点按钮跳转。").Style(muted)
 			ui.Text(func() string {
@@ -213,16 +253,19 @@ func (a *app) guideView() {
 				return fmt.Sprintf("当前进度：已完成 %d / 4 步", done)
 			}).Style(s.Of(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)))
 
+			// 本机推荐开关与权限（放在最前，无需跳去别的页面就能直接开启）
+			a.guidePermissionsCard()
+
 			ui.Dynamic(func() {
 				infos := a.guideStepInfos()
 				steps := []struct {
 					title, desc, btn string
 					target           string
 				}{
-					{"第 1 步 · 登录平台账号", "从电池来源（小哈智电 / 闪充智行 / 台铃）中登录你要监测的平台；铁塔/麦希充/荟铭/充电啦/雷风是你充电的平台，常去哪个登哪个。同一平台还能登多个号（小号）。", "去登录中心", "登录中心"},
-					{"第 2 步 · 绑定电池与充电账号", "给电池起个好记的别名（如「主电池」），选它的来源（小哈/闪充智行/台铃），并勾它会去哪些充电平台账号充电（可多选）。", "去数据源绑定", "数据源"},
+					{"第 1 步 · 登录平台账号", "从电池来源（小哈智电 / 闪充智行 / 台铃）中登录你要监测的平台；铁塔/麦希充/荟铭/充电啦/雷风按需登录。", "去登录中心", "登录中心"},
+					{"第 2 步 · 绑定电池与充电账号", "给电池起别名并勾选它会用到的充电平台账号（可多选）。", "去数据源绑定", "数据源"},
 					{"第 3 步 · 验证码自动续签", "", "", ""},
-					{"第 4 步 · 配置推送通知", "充电开始、充电停止、电量到 80/90/100% 或低电量时会自动推送。配好后建议点一下卡片里的「发送测试」确认能收到。", "去推送通知配置", "推送通知"},
+					{"第 4 步 · 配置推送通知", "充电开始/停止/里程碑/低电量时自动推送。", "更多推送通道", "推送通知"},
 				}
 				for i, sp := range steps {
 					info := infos[i]
@@ -237,39 +280,60 @@ func (a *app) guideView() {
 						if i == 2 {
 							if runtime.GOOS == "android" {
 								ui.Text("开启「通知使用权」或短信权限，本机直读验证码。").Style(muted)
-								ui.Row().Style(s.Gap(8)).Children(func() {
-									ui.Button("去开启本机短信权限").OnClick(func() { a.guideOpen.Set(false); a.selectTab(tabIndex("设置")) })
+								ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+									ui.Button("去开启通知使用权").OnClick(func() {
+										go func() {
+											ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+											defer cancel()
+											if err := smsbridge.OpenNotificationSettings(ctx); err != nil {
+												_ = smsbridge.OpenSettings(ctx)
+											}
+										}()
+									})
+									ui.Button("申请短信权限").OnClick(func() {
+										go func() {
+											ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+											defer cancel()
+											_, _ = smsbridge.RequestPermission(ctx)
+											a.refreshGuidePermissions()
+										}()
+									})
 								})
 							} else {
 								ui.Text("通过 iPhone 快捷指令推送到公网信箱，仅在等码时拉取。").Style(muted)
 								ui.Text(func() string { return a.displayNtfyPushURL(a.privacyOn.Get()) }).Style(small)
-								ui.Row().Style(s.Gap(8)).Children(func() {
+								ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 									ui.Button("复制公网推送地址").OnClick(func() {
-										// 复用 relay 的复制逻辑
 										mygo.Clipboard.WriteText(a.displayNtfyPushURL(false))
 										a.relayNote.Set("已复制公网推送地址，去 iPhone 快捷指令粘贴")
 									})
-									ui.Button("去设置查看详情").OnClick(func() { a.guideOpen.Set(false); a.selectTab(tabIndex("设置")) })
-								})
-								ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-									ui.Link("添加 iPhone 快捷指令（iCloud）", iphoneShortcutURL).Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
+									ui.Link("添加快捷指令（iCloud）", iphoneShortcutURL).Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
 								})
 							}
+							ui.Text(info.Detail).Style(small)
+						} else if i == 3 {
+							ui.Text(desc).Style(muted)
+							ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+								ui.Switch(a.notifyOn, "启用本机推送通知（推荐）").OnChange(func() {
+									a.autoSaveLocalNotify(a.notifyOn.Peek())
+									a.srcVersion.Set(a.srcVersion.Peek() + 1)
+								})
+								ui.Spacer()
+								ui.Button(btn).Style(s.Height(28), s.FontSize(12), s.Padding(0, 10)).OnClick(func() {
+									a.jumpFromGuide(target)
+								})
+							})
 							ui.Text(info.Detail).Style(small)
 						} else {
 							ui.Text(desc).Style(muted)
 							ui.Text(info.Detail).Style(small)
 							ui.Button(btn).OnClick(func() {
-								a.guideOpen.Set(false)
-								a.selectTab(tabIndex(target))
+								a.jumpFromGuide(target)
 							})
 						}
 					})
 				}
 			})
-
-			// 系统权限清单（按当前平台展开，并支持查看其他平台）
-			a.guidePermissionsCard()
 
 			// 常见问题
 			ui.Column().Style(cardStyle).Children(func() {
@@ -290,7 +354,7 @@ func (a *app) guideView() {
 	})
 }
 
-// guidePermissionItem 描述一项平台权限及其跳转入口。
+// guidePermissionItem 描述一项平台权限及其就地操作/跳转入口。
 type guidePermissionItem struct {
 	Name    string
 	Why     string
@@ -298,6 +362,7 @@ type guidePermissionItem struct {
 	Target  string
 	Done    bool
 	OnClick func()
+	Custom  func() // 若非空，则在行内直接渲染推荐开关或操作控件
 }
 
 func guidePlatformName(goos string) string {
@@ -320,23 +385,80 @@ func (a *app) guidePlatformPermissions(goos string) []guidePermissionItem {
 	c := loadSourcesConfig()
 	switch goos {
 	case "ios":
+		kaOn := a.iosKeepAliveOn != nil && a.iosKeepAliveOn.Get()
 		return []guidePermissionItem{
 			{
-				Name: "通知权限（提醒 & 灵动岛）",
+				Name: "本机通知 & 灵动岛（推荐）",
 				Why:  "接收充满/停充/低电量提醒，并启用锁屏实时活动与灵动岛。",
-				Btn:  "去系统设置",
 				Done: a.guideNotifOK.Get() || (runtime.GOOS != "ios" && c.Notify.LocalEnabled),
-				OnClick: func() {
-					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						defer cancel()
-						_ = charginglive.OpenSettings(ctx)
-					}()
+				Custom: func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Switch(a.notifyOn, "本机推送").OnChange(func() {
+							a.autoSaveLocalNotify(a.notifyOn.Peek())
+							a.srcVersion.Set(a.srcVersion.Peek() + 1)
+						})
+						ui.Button("请求通知权限").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+							go func() {
+								ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+								defer cancel()
+								st, err := charginglive.RequestPermission(ctx)
+								if err == nil && a.win != nil {
+									a.win.Update(func() {
+										a.guideNotifOK.Set(st.Granted)
+									})
+								}
+								a.refreshGuidePermissions()
+							}()
+						})
+						ui.Button("去系统设置").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+							go func() {
+								ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+								defer cancel()
+								_ = charginglive.OpenSettings(ctx)
+							}()
+						})
+					})
+				},
+			},
+			{
+				Name: "后台保活（推荐开启）",
+				Why:  "保持 App 后台运行以便持续监测充电与刷新提醒。",
+				Done: kaOn,
+				Custom: func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Switch(a.iosKeepAliveOn, "后台保活").OnChange(func() {
+							want := a.iosKeepAliveOn.Peek()
+							mode := a.iosKeepAliveMode.Peek()
+							go a.applyIOSKeepAlive(want, mode, true)
+						})
+						ui.Button(func() string {
+							if a.iosKeepAliveMode.Get() == ioskeepalive.ModeAudio {
+								return "方式：静音音频"
+							}
+							return "方式：低功耗定位"
+						}).Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+							next := ioskeepalive.ModeAudio
+							if a.iosKeepAliveMode.Peek() == ioskeepalive.ModeAudio {
+								next = ioskeepalive.ModeLocation
+							}
+							a.iosKeepAliveMode.Set(next)
+							if a.iosKeepAliveOn.Peek() {
+								go a.applyIOSKeepAlive(true, next, true)
+							} else {
+								cfg := loadSourcesConfig()
+								cfg.Watch.IOSKeepAliveMode = next
+								_ = cfg.Save(effectiveConfigPath())
+							}
+						})
+					})
+					ui.Show(func() bool { return a.iosKeepAliveNote.Get() != "" }, func() {
+						ui.Text(a.iosKeepAliveNote).Style(small)
+					})
 				},
 			},
 			{
 				Name: "后台定位（选「始终」）",
-				Why:  "开启后台常驻保活，系统定位选「始终」。",
+				Why:  "使用低功耗定位保活时，系统定位需选「始终」。",
 				Btn:  "去系统设置",
 				Done: a.guideLocAlways.Get(),
 				OnClick: func() {
@@ -347,42 +469,60 @@ func (a *app) guidePlatformPermissions(goos string) []guidePermissionItem {
 					}()
 				},
 			},
-			{Name: "桌面 / 锁屏小组件与 App Group", Why: "长按桌面添加「电池状态 · 自选」（支持多选 1–3 块电池）。", Btn: "查看仪表盘", Target: "仪表盘", Done: len(c.Batteries) > 0},
+			{Name: "桌面 / 锁屏小组件", Why: "长按桌面添加「电池状态 · 自选」（支持多选 1–3 块电池）。", Done: len(c.Batteries) > 0},
 		}
 	case "android":
 		return []guidePermissionItem{
 			{
-				Name: "通知权限 & 实时活动",
-				Why:  "用于电量提醒与流体云 / 超级岛实时通知。",
-				Btn:  "去系统设置",
+				Name: "通知 & 实时活动 / 流体云 / 超级岛（推荐）",
+				Why:  "用于电量提醒与 ColorOS 流体云、HyperOS 超级岛、Android 16 实时活动。",
 				Done: a.guideNotifOK.Get() || (runtime.GOOS != "android" && c.Notify.LocalEnabled),
-				OnClick: func() {
-					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						defer cancel()
-						_ = charginglive.OpenSettings(ctx)
-					}()
+				Custom: func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Switch(a.notifyOn, "本机推送").OnChange(func() {
+							a.autoSaveLocalNotify(a.notifyOn.Peek())
+							a.srcVersion.Set(a.srcVersion.Peek() + 1)
+						})
+						ui.Button("去开启实时活动").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+							go func() {
+								ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+								defer cancel()
+								_ = charginglive.OpenSettings(ctx)
+							}()
+						})
+					})
 				},
 			},
 			{
-				Name: "通知使用权 / 短信读取",
+				Name: "通知使用权 / 短信读取（自动续签）",
 				Why:  "用于本机读取验证码自动续签。",
-				Btn:  "去系统设置",
 				Done: a.guideSmsNotifOK.Get() || a.smsReady.Get(),
-				OnClick: func() {
-					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						defer cancel()
-						if err := smsbridge.OpenNotificationSettings(ctx); err != nil {
-							_ = smsbridge.OpenSettings(ctx)
-						}
-					}()
+				Custom: func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Button("去开启通知使用权").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+							go func() {
+								ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+								defer cancel()
+								if err := smsbridge.OpenNotificationSettings(ctx); err != nil {
+									_ = smsbridge.OpenSettings(ctx)
+								}
+							}()
+						})
+						ui.Button("申请短信权限").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+							go func() {
+								ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+								defer cancel()
+								_, _ = smsbridge.RequestPermission(ctx)
+								a.refreshGuidePermissions()
+							}()
+						})
+					})
 				},
 			},
 			{
-				Name: "电池优化白名单",
+				Name: "电池优化白名单（推荐开启）",
 				Why:  "避免系统休眠杀后台影响自动停充与小组件刷新。",
-				Btn:  "去系统设置",
+				Btn:  "一键加入白名单",
 				Done: a.guideBatteryOptOK.Get(),
 				OnClick: func() {
 					go func() {
@@ -408,23 +548,103 @@ func (a *app) guidePlatformPermissions(goos string) []guidePermissionItem {
 					}()
 				},
 			},
-			{Name: "桌面小组件", Why: "ColorOS：卡片中心 → 插件；HyperOS：安卓小部件。", Btn: "查看仪表盘", Target: "仪表盘", Done: len(c.Batteries) > 0},
+			{Name: "后台锁定（防清理）", Why: "从底部上划进入多任务 → 点 evwatch 右上角菜单 → 锁定。"},
+			{Name: "桌面小组件", Why: "ColorOS：卡片中心 → 插件；HyperOS：安卓小部件。", Done: len(c.Batteries) > 0},
 		}
 	case "darwin":
 		svcOK := runtime.GOOS == "darwin" && autostart.ServiceInstalled()
 		guiOK := runtime.GOOS == "darwin" && autostart.GUIInstalled()
 		return []guidePermissionItem{
-			{Name: "系统守护服务（LaunchDaemon）", Why: "开机后在登录界面阶段即可后台监测与推送。", Btn: "去设置管理", Target: "设置", Done: svcOK},
-			{Name: "本机通知权限", Why: "在系统设置中允许 evwatch 通知提醒。", Btn: "去推送通知测试", Target: "推送通知", Done: c.Notify.LocalEnabled},
-			{Name: "开机自启 / 登录项", Why: "可按需开启登录后自动打开界面。", Btn: "去设置查看", Target: "设置", Done: guiOK || svcOK},
+			{
+				Name: "本机推送通知（推荐开启）",
+				Why:  "在系统设置中允许 evwatch 通知提醒。",
+				Done: c.Notify.LocalEnabled,
+				Custom: func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Switch(a.notifyOn, "本机推送").OnChange(func() {
+							a.autoSaveLocalNotify(a.notifyOn.Peek())
+							a.srcVersion.Set(a.srcVersion.Peek() + 1)
+						})
+					})
+				},
+			},
+			{
+				Name: "系统守护服务（推荐）",
+				Why:  "开机后在登录界面阶段即可后台监测与推送。",
+				Done: svcOK,
+				Custom: func() {
+					ui.Button(func() string {
+						_ = a.svcNote.Get()
+						if autostart.ServiceInstalled() {
+							return "服务模式：已开启（点击关闭）"
+						}
+						return "服务模式：未开启（点击开启）"
+					}).Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+						a.toggleSystemService(ui.Current())
+					})
+				},
+			},
+			{
+				Name: "开机自启 / 登录项",
+				Why:  "登录后自动打开界面。",
+				Done: guiOK || svcOK,
+				Custom: func() {
+					ui.Button(func() string {
+						_ = a.note.Get()
+						if autostart.GUIInstalled() {
+							return "登录后自启：已开启（点击关闭）"
+						}
+						return "登录后自启：未开启（点击开启）"
+					}).Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(a.toggleAutostart)
+				},
+			},
 		}
 	case "windows":
 		winDaemon := runtime.GOOS == "windows" && autostart.WindowsDaemonInstalled()
 		winGUI := runtime.GOOS == "windows" && autostart.GUIInstalled()
 		return []guidePermissionItem{
-			{Name: "开机自启 / 后台守护", Why: "在「设置」中管理后台守护开机自启。", Btn: "去设置查看", Target: "设置", Done: winDaemon || winGUI},
-			{Name: "系统通知权限", Why: "在「设置 → 系统 → 通知」允许 evwatch 发送提醒。", Btn: "去推送通知测试", Target: "推送通知", Done: c.Notify.LocalEnabled},
-			{Name: "防火墙 / 局域网放行（可选）", Why: "使用局域网短信中继时需放行防火墙端口。", Btn: "去设置查看", Target: "设置"},
+			{
+				Name: "本机推送通知（推荐开启）",
+				Why:  "在「设置 → 系统 → 通知」允许 evwatch 发送提醒。",
+				Done: c.Notify.LocalEnabled,
+				Custom: func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Switch(a.notifyOn, "本机推送").OnChange(func() {
+							a.autoSaveLocalNotify(a.notifyOn.Peek())
+							a.srcVersion.Set(a.srcVersion.Peek() + 1)
+						})
+					})
+				},
+			},
+			{
+				Name: "后台守护自启（推荐）",
+				Why:  "无窗口常驻后台监测与推送。",
+				Done: winDaemon,
+				Custom: func() {
+					ui.Button(func() string {
+						if a.svcIsOn.Get() {
+							return "后台守护：已开启（点击关闭）"
+						}
+						return "后台守护：未开启（点击开启）"
+					}).Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+						a.toggleSystemService(ui.Current())
+					})
+				},
+			},
+			{
+				Name: "登录后自启界面",
+				Why:  "登录后自动打开界面。",
+				Done: winGUI,
+				Custom: func() {
+					ui.Button(func() string {
+						_ = a.note.Get()
+						if autostart.GUIInstalled() {
+							return "登录后自启：已开启（点击关闭）"
+						}
+						return "登录后自启：未开启（点击开启）"
+					}).Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(a.toggleAutostart)
+				},
+			},
 		}
 	default:
 		return []guidePermissionItem{
@@ -483,17 +703,20 @@ func (a *app) guidePermissionsCard() {
 						}
 					})
 					ui.Text(item.Why).Style(small)
-					if sel == runtime.GOOS && item.Btn != "" && (item.OnClick != nil || item.Target != "") {
-						ui.Row().Style(s.Padding(2, 0, 0, 0)).Children(func() {
-							ui.Button(item.Btn).OnClick(func() {
-								if item.OnClick != nil {
-									item.OnClick()
-									return
-								}
-								a.guideOpen.Set(false)
-								a.selectTab(tabIndex(item.Target))
+					if sel == runtime.GOOS {
+						if item.Custom != nil {
+							item.Custom()
+						} else if item.Btn != "" && (item.OnClick != nil || item.Target != "") {
+							ui.Row().Style(s.Padding(2, 0, 0, 0)).Children(func() {
+								ui.Button(item.Btn).Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+									if item.OnClick != nil {
+										item.OnClick()
+										return
+									}
+									a.jumpFromGuide(item.Target)
+								})
 							})
-						})
+						}
 					}
 				})
 			}

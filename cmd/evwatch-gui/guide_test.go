@@ -33,6 +33,15 @@ func TestGuideOpenNavigateAndProgress(t *testing.T) {
 	if a.guideOpen.Peek() || a.tab.Peek() != tabIndex("登录中心") {
 		t.Fatalf("guide jump failed: open=%v tab=%d", a.guideOpen.Peek(), a.tab.Peek())
 	}
+	if !tt.HasText("← 返回引导") {
+		t.Fatalf("expected return-to-guide button after jumping from guide: %q", tt.Texts())
+	}
+	if err := tt.Click("← 返回引导"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.guideOpen.Peek() {
+		t.Fatalf("expected guide to reopen after clicking return button")
+	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Errorf("untracked signals on guide: %v", u)
 	}
