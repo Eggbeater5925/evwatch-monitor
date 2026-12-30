@@ -5,6 +5,7 @@ package smscode
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,21 +78,49 @@ func (b *Broker) Latest() (Item, bool) {
 	return b.items[len(b.items)-1], true
 }
 
+// MatchServiceKeywords 判断短信内容是否属于目标服务：
+// 若快捷指令只传了纯数字验证码（无正文），放行兼容；否则必须包含任一服务关键词。
+func MatchServiceKeywords(text, code string, keywords ...string) bool {
+	if len(keywords) == 0 {
+		return true
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || trimmed == strings.TrimSpace(code) {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	for _, kw := range keywords {
+		if kw != "" && strings.Contains(lower, strings.ToLower(kw)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Wait 阻塞等待 Seq > afterSeq 的新码，直到收到、超时或 ctx 取消。
 func (b *Broker) Wait(ctx context.Context, afterSeq uint64, timeout time.Duration) (Item, error) {
+	return b.WaitMatching(ctx, afterSeq, timeout, nil)
+}
+
+// WaitMatching 阻塞等待 Seq > afterSeq 且满足 match 条件的新码；
+// 不满足条件的消息（如其它 App 的验证码）会被跳过并继续等待目标服务的新码。
+func (b *Broker) WaitMatching(ctx context.Context, afterSeq uint64, timeout time.Duration, match func(Item) bool) (Item, error) {
 	if timeout <= 0 {
 		timeout = 3 * time.Minute
 	}
 	deadline := time.Now().Add(timeout)
+	cursor := afterSeq
 	for {
 		b.mu.Lock()
-		for i := len(b.items) - 1; i >= 0; i-- {
-			it := b.items[i]
-			if it.Seq > afterSeq {
+		for _, it := range b.items {
+			if it.Seq <= cursor {
+				continue
+			}
+			cursor = it.Seq
+			if match == nil || match(it) {
 				b.mu.Unlock()
 				return it, nil
 			}
-			break
 		}
 		ch := b.ch
 		b.mu.Unlock()

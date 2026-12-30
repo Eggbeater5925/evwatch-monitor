@@ -98,8 +98,17 @@ func ReloginTower(ctx context.Context, c *config.Config, src smscode.CodeSource,
 	}
 	smsgate.RecordAt(gatePath, mobile, time.Now())
 
-	// 3. 等发码后的新验证码
-	it, err := src.Wait(ctx, beforeSeq, timeout)
+	// 3. 等发码后的新验证码（若快捷指令附带短信正文，则过滤非铁塔验证码）
+	var (
+		it smscode.Item
+	)
+	if m, ok := src.(smscode.CodeMatcher); ok {
+		it, err = m.WaitMatching(ctx, beforeSeq, timeout, func(cand smscode.Item) bool {
+			return smscode.MatchServiceKeywords(cand.Text, cand.Code, "铁塔", "中国铁塔")
+		})
+	} else {
+		it, err = src.Wait(ctx, beforeSeq, timeout)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -97,3 +97,23 @@ func TestServerHTTPAndRemoteSource(t *testing.T) {
 		t.Fatalf("bad health json: %v", hm)
 	}
 }
+
+func TestBrokerWaitMatchingSkipsOtherServices(t *testing.T) {
+	b := NewBroker()
+	after := b.CurrentSeq()
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		b.Push("【支付宝】您的验证码是 654321，请勿泄露")
+		time.Sleep(20 * time.Millisecond)
+		b.Push("【中国铁塔】您的验证码是 889900，5分钟内有效")
+	}()
+	got, err := b.WaitMatching(context.Background(), after, 2*time.Second, func(it Item) bool {
+		return MatchServiceKeywords(it.Text, it.Code, "铁塔", "中国铁塔")
+	})
+	if err != nil || got.Code != "889900" {
+		t.Fatalf("want 889900 for 中国铁塔, got %+v err=%v", got, err)
+	}
+	if !MatchServiceKeywords("123456", "123456", "铁塔") {
+		t.Fatal("bare digits should stay compatible when shortcut sends code only")
+	}
+}

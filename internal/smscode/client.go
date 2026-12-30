@@ -18,6 +18,11 @@ type CodeSource interface {
 	Wait(ctx context.Context, afterSeq uint64, timeout time.Duration) (Item, error)
 }
 
+// CodeMatcher 是可选接口：支持按短信内容/服务关键词过滤验证码。
+type CodeMatcher interface {
+	WaitMatching(ctx context.Context, afterSeq uint64, timeout time.Duration, match func(Item) bool) (Item, error)
+}
+
 // LocalSource 适配本地 Broker 为 CodeSource。
 type LocalSource struct{ Broker *Broker }
 
@@ -26,6 +31,9 @@ func (l LocalSource) CurrentSeq(ctx context.Context) (uint64, error) {
 }
 func (l LocalSource) Wait(ctx context.Context, after uint64, timeout time.Duration) (Item, error) {
 	return l.Broker.Wait(ctx, after, timeout)
+}
+func (l LocalSource) WaitMatching(ctx context.Context, after uint64, timeout time.Duration, match func(Item) bool) (Item, error) {
+	return l.Broker.WaitMatching(ctx, after, timeout, match)
 }
 
 // RemoteSource 通过另一进程/另一台机器上运行中的收码 HTTP 服务取码（共享同一个码源，端口不冲突）。

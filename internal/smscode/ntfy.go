@@ -343,12 +343,21 @@ func NewOnDemandNtfySource(b *Broker, opts NtfyOptions) *OnDemandNtfySource {
 }
 
 func (s *OnDemandNtfySource) CurrentSeq(ctx context.Context) (uint64, error) {
+	// 发码前先拉一次公网信箱，把发码前已存在的积压/其它服务验证码标记为已读并推进 since/seq，
+	// 避免发码后 Wait 把旧消息当成新码。
+	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	_, _ = s.Puller.PollOnce(pctx)
+	cancel()
 	return s.Broker.CurrentSeq(), nil
 }
 
 func (s *OnDemandNtfySource) Wait(ctx context.Context, afterSeq uint64, timeout time.Duration) (Item, error) {
+	return s.WaitMatching(ctx, afterSeq, timeout, nil)
+}
+
+func (s *OnDemandNtfySource) WaitMatching(ctx context.Context, afterSeq uint64, timeout time.Duration, match func(Item) bool) (Item, error) {
 	wctx, cancel := context.WithCancel(ctx)
 	defer cancel() // 拿到码或返回时立刻停掉拉取循环
 	go s.Puller.PollWindow(wctx, timeout, 5*time.Second, nil)
-	return s.Broker.Wait(ctx, afterSeq, timeout)
+	return s.Broker.WaitMatching(ctx, afterSeq, timeout, match)
 }
