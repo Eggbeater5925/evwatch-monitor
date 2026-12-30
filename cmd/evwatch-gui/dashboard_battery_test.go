@@ -149,7 +149,7 @@ func TestDashSourcesFullySeparatedOnMobile(t *testing.T) {
 	}
 
 	// 台铃视图不混入小哈专属卡片与 BMS SOC 判据、桩侧订单、历史曲线
-	for _, forbid := range []string{"BMS SOC", "自动停桩判据", "查询桩侧订单", "充电状态", "小哈扩展", "电压历史"} {
+	for _, forbid := range []string{"BMS SOC", "自动停桩判据", "查询桩侧订单", "充电状态", "电池扩展", "电压历史"} {
 		if containsSub(forbid) {
 			t.Errorf("tailg view mixed xiaoha content %q: %q", forbid, tt.Texts())
 		}

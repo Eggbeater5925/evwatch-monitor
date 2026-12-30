@@ -33,8 +33,9 @@ func NewXiaohaAutoStopEngine() *XiaohaAutoStopEngine {
 	return &XiaohaAutoStopEngine{deciders: map[string]*tower.StopDecider{}}
 }
 
-// XiaohaAutoStopTargets 返回小哈电池绑定的充电平台账号；若未显式绑定，
-// 回退为全部已配置凭证的充电平台账号。
+// XiaohaAutoStopTargets 返回 BMS 电池（小哈 / 闪充智行）绑定的充电平台账号；
+// 若未显式绑定，回退为全部已配置凭证的充电平台账号。
+// 函数名是历史命名；evwatch 的 BMS 侧自动停桩引擎对两种 BMS 数据源通用。
 func XiaohaAutoStopTargets(c *config.Config) []config.Account {
 	if c == nil {
 		return nil
@@ -42,7 +43,7 @@ func XiaohaAutoStopTargets(c *config.Config) []config.Account {
 	var bound []config.Account
 	seen := map[string]bool{}
 	for _, b := range c.Batteries {
-		if b.Source != "xiaoha" {
+		if b.Source != "xiaoha" && b.Source != "sczx" {
 			continue
 		}
 		for _, id := range b.AccountIDs {
@@ -65,6 +66,40 @@ func XiaohaAutoStopTargets(c *config.Config) []config.Account {
 	return all
 }
 
+// accountsForBattery returns only the charging-platform accounts explicitly
+// bound to this battery. No cross-battery or "all accounts" fallback: a BMS
+// battery with no AccountIDs must not query another battery's charger account.
+func accountsForBattery(c *config.Config, b config.Battery) []config.Account {
+	var out []config.Account
+	seen := map[string]bool{}
+	for _, id := range b.AccountIDs {
+		acc := c.FindAccount(id)
+		if acc != nil && !seen[acc.ID] && config.HasAccountCredential(acc.Platform, acc.Data) {
+			seen[acc.ID] = true
+			out = append(out, *acc)
+		}
+	}
+	return out
+}
+
+// AutoStopTargetsForBattery returns the accounts bound to one BMS battery
+// (matched by source and battery SN). It never falls back to other batteries.
+func AutoStopTargetsForBattery(c *config.Config, source, batteryNo string) []config.Account {
+	if c == nil {
+		return nil
+	}
+	for _, b := range c.Batteries {
+		if b.Source != source {
+			continue
+		}
+		if batteryNo != "" && b.BatteryNo != "" && b.BatteryNo != batteryNo {
+			continue
+		}
+		return accountsForBattery(c, b)
+	}
+	return nil
+}
+
 // HasTracked 返回当前是否有正在跟踪订单的 StopDecider。
 func (e *XiaohaAutoStopEngine) HasTracked() bool {
 	e.mu.Lock()
@@ -80,14 +115,30 @@ func (e *XiaohaAutoStopEngine) ShouldCheck(charging bool, soc float64) bool {
 // Step 用一帧小哈 BMS 样本推进所有目标账号的自动停桩检查。
 // excludePlatforms 可选跳过已由调用方单独处理的平台（例如 daemon 中已单独处理的 tower）。
 func (e *XiaohaAutoStopEngine) Step(ctx context.Context, c *config.Config, batt *tower.BattSample, excludePlatforms ...string) []XiaohaAutoStopEvent {
-	if c == nil || batt == nil {
+	if c == nil {
+		return nil
+	}
+	return e.stepTargets(ctx, c, XiaohaAutoStopTargets(c), batt, excludePlatforms...)
+}
+
+// StepForBattery advances only the accounts explicitly bound to the battery
+// that produced batt. A sczx battery without charger-account bindings is a
+// no-op instead of borrowing the tower/xiaoha account from another battery.
+func (e *XiaohaAutoStopEngine) StepForBattery(ctx context.Context, c *config.Config, source, batteryNo string, batt *tower.BattSample, excludePlatforms ...string) []XiaohaAutoStopEvent {
+	if c == nil {
+		return nil
+	}
+	return e.stepTargets(ctx, c, AutoStopTargetsForBattery(c, source, batteryNo), batt, excludePlatforms...)
+}
+
+func (e *XiaohaAutoStopEngine) stepTargets(ctx context.Context, c *config.Config, targets []config.Account, batt *tower.BattSample, excludePlatforms ...string) []XiaohaAutoStopEvent {
+	if c == nil || batt == nil || len(targets) == 0 {
 		return nil
 	}
 	skip := map[string]bool{}
 	for _, p := range excludePlatforms {
 		skip[p] = true
 	}
-	targets := XiaohaAutoStopTargets(c)
 	var events []XiaohaAutoStopEvent
 
 	for _, acc := range targets {

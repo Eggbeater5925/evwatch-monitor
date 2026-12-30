@@ -183,6 +183,7 @@ go build -o evwatch ./cmd/evwatch
 | `evwatch config path` / `show` / `import-legacy` | 查看配置路径、脱敏查看配置、从旧版 JSON 导入统一配置 |
 | `evwatch status [--json]` | 一次查看当前电池与充电概览 |
 | `evwatch xiaoha status` / `limit` / `gps` / `login` / `relogin` | 小哈状态、限流查询与调整、GPS、短信登录与续签 |
+| `evwatch sczx status [--sn SN] [--json]` / `list` / `gps` | 闪充智行电池快照 / 已绑定电池 / 位置 |
 | `evwatch tailg` | 查询台铃整车电压（策略在 GUI 与 daemon 中持续执行） |
 | `evwatch tower status` / `watch` / `stop` / `start` / `relogin` | 铁塔订单、自动停充守护、结束/恢复订单、登录续签 |
 | `evwatch pile watch` / `huiming watch` | 麦希充、荟铭充电监控（支持 `--once`） |
@@ -213,7 +214,9 @@ codesign --force --deep --sign - cmd/evwatch-gui/build/darwin-arm64/evwatch.app
 (cd cmd/evwatch-gui && go tool mygo build -platform android/arm64)
 
 # iOS（未签名 IPA，需先用 swiftc 编译 EvwatchLiveActivity.appex）
-xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -parse-as-library -application-extension -Xlinker -e -Xlinker _NSExtensionMain -o cmd/evwatch-gui/build/ios-ext/EvwatchLiveActivity.appex/EvwatchLiveActivity internal/charginglive/ios-shared/EvwatchChargingAttributes.swift internal/charginglive/ios-widget/EvwatchLiveActivity.swift
+xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -parse-as-library -application-extension -Xlinker -e -Xlinker _NSExtensionMain -o cmd/evwatch-gui/build/ios-ext/EvwatchLiveActivity.appex/EvwatchLiveActivity internal/charginglive/ios-shared/EvwatchChargingAttributes.swift internal/charginglive/ios-widget/EvwatchLiveActivity.swift internal/charginglive/ios-widget/EvwatchBatteryWidget.swift
+# iOS 17+ 自选电池小组件扩展（可选，但 mygo.json 已引用此路径）
+xcrun --sdk iphoneos swiftc -target arm64-apple-ios17.0 -parse-as-library -application-extension -Xlinker -e -Xlinker _NSExtensionMain -o cmd/evwatch-gui/build/ios-ext/EvwatchBatteryWidgets.appex/EvwatchBatteryWidgets internal/charginglive/ios-widget/EvwatchBatteryWidget.swift internal/charginglive/ios-widget/EvwatchConfigurableWidgetBundle.swift
 (cd cmd/evwatch-gui && go tool mygo build -platform ios/arm64)
 
 # Windows
@@ -248,9 +251,9 @@ xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.2 -parse-as-library -appli
 
 ```text
 cmd/evwatch/            无界面 CLI（status / 各平台 / daemon / db / autostart）
-cmd/evwatch-gui/        MyGo 原生跨平台 GUI（仪表盘、充电桩、数据源、小哈扩展、推送、登录中心、日志、新手引导）
+cmd/evwatch-gui/        MyGo 原生跨平台 GUI（仪表盘、充电桩、数据源、电池扩展、推送、登录中心、日志、新手引导）
 internal/core/          核心逻辑与充电策略（charge_state.go 电压判充、自动续签、计价等）
-internal/source/        xiaoha / tailg / tower / pile / huiming / chargeland / lfcharge 接口封装
+internal/source/        xiaoha / tailg / sczx / tower / pile / huiming / chargeland / lfcharge 接口封装
 internal/store/         SQLite 持久化（modernc.org/sqlite，无 cgo）
 internal/notify/        钉钉 / 企微 / Bark 等推送渠道
 internal/smscode/       按需 ntfy 与局域网收码源；internal/smsbridge/、smsgate/ 短信中继与发码闸门
@@ -272,6 +275,7 @@ go test ./...                         # Go 全部单元与 UI 测试
 - [数据库存储说明](docs/数据库存储.md) · [跨端验证码续签方案](docs/跨端验证码续签方案.md)
 - [小哈智电接口分析](docs/小哈智电-接口分析.md) · [台铃接口分析](docs/台铃-接口分析.md) · [台铃电压刷新验证](docs/台铃-电压刷新验证.md) · [铁塔充电策略](docs/铁塔-充电策略.md)
 - [麦希充接口分析](docs/麦希充-接口分析.md) · [荟铭接口分析](docs/荟铭-接口分析.md) · [荟铭充电策略](docs/荟铭-充电策略.md)
+- [闪充智行（闪充电动之家）数据源 specs](specs/闪充智行/README.md)
 - [充电啦接口分析](docs/充电啦-接口分析.md) · [雷风接口分析](docs/雷风-接口分析.md)
 
 ## 安全提示与使用声明

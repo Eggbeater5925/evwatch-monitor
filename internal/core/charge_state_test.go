@@ -55,3 +55,25 @@ func TestChargeTrackerLFPFullDrop(t *testing.T) {
 		t.Fatalf("want full after 1.45%% LFP drop, got %s (%s, drop=%.4f)", r.State, r.Reason, r.Drop)
 	}
 }
+
+func TestChargeTrackerFullDoesNotLatchForHours(t *testing.T) {
+	p := &PackProfile{PackID: "p", Chemistry: "lfp", Cells: 20}
+	tr := NewChargeTracker(p, DefaultChargeCfg())
+	var r Reading
+	for i := 0; i <= 10; i++ {
+		r = tr.Update(float64(i*60), 67.8+float64(i)*0.1)
+	}
+	for i := 11; i <= 15; i++ {
+		r = tr.Update(float64(i*60), 67.8)
+	}
+	if r.State != StateFull {
+		t.Fatalf("want full, got %s (%s)", r.State, r.Reason)
+	}
+	// 充满后持续平坦，不再按旧的 6 小时锁存；超过默认 30 分钟应回到未充电。
+	for i := 16; i <= 46; i++ {
+		r = tr.Update(float64(i*60), 67.8)
+	}
+	if r.State != StateIdle {
+		t.Fatalf("full should release after 30min flat hold, got %s (%s)", r.State, r.Reason)
+	}
+}

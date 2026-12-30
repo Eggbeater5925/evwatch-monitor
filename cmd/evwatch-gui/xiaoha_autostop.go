@@ -57,7 +57,11 @@ func (a *app) runXiaohaAutoStop(sn snapshot) {
 			HasCurrent: true,
 		}
 
-		for _, ev := range eng.Step(context.Background(), c, batt) {
+		source := sn.XSource
+		if source == "" {
+			source = "xiaoha"
+		}
+		for _, ev := range eng.StepForBattery(context.Background(), c, source, sn.XBatteryNo, batt) {
 			if ev.OK {
 				a.markOrderBillPushed(ev.Platform + ":" + ev.OrderID)
 				a.logf("提醒", fmt.Sprintf("已自动结束桩侧订单 %s（%s · %s）：%s", ev.OrderID, ev.Label, ev.AccName, ev.Reason))

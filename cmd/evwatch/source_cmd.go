@@ -16,6 +16,7 @@ import (
 	"evwatch/internal/smsgate"
 	"evwatch/internal/source/huiming"
 	"evwatch/internal/source/pile"
+	"evwatch/internal/source/sczx"
 	"evwatch/internal/source/tower"
 	"evwatch/internal/source/xiaoha"
 )
@@ -230,6 +231,178 @@ func cmdTailg(args []string) int {
 	}
 	fmt.Printf("tailg %.1fV\n", v)
 	return 0
+}
+
+func cmdScxz(args []string) int {
+	app, c, err := loadApp()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	const sczxUsage = "usage: evwatch sczx status [--sn SN] [--json] | list | gps [--sn SN] | login-send [--phone P] | login [--phone P] --code CODE"
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		fmt.Println(sczxUsage)
+		return 0
+	}
+	fs := flag.NewFlagSet("sczx "+args[0], flag.ContinueOnError)
+	sn := fs.String("sn", "", "电池 SN（默认按配置/BatteryNo/唯一绑定电池解析）")
+	asJSON := fs.Bool("json", false, "json output")
+	phone := fs.String("phone", "", "手机号（默认 sources.sczx.mobile）")
+	code := fs.String("code", "", "6 位短信验证码")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	ctx, cancel := withTimeout()
+	defer cancel()
+	switch args[0] {
+	case "login-send":
+		ph := strings.TrimSpace(*phone)
+		if ph == "" {
+			ph = strings.TrimSpace(c.Str("sczx", "mobile"))
+		}
+		if ph == "" {
+			fmt.Fprintln(os.Stderr, "需要 --phone 或 sources.sczx.mobile")
+			return 2
+		}
+		if e := app.SczxClient().SendCode(ctx, ph); e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			return 1
+		}
+		c.Src("sczx")["mobile"] = ph
+		if e := c.Save(config.DefaultPath()); e != nil {
+			fmt.Fprintln(os.Stderr, "发码成功但保存手机号失败:", e)
+		}
+		fmt.Println("闪充智行验证码已发送，收到后运行 evwatch sczx login --code <6位验证码>")
+		return 0
+	case "login":
+		ph := strings.TrimSpace(*phone)
+		if ph == "" {
+			ph = strings.TrimSpace(c.Str("sczx", "mobile"))
+		}
+		cd := strings.TrimSpace(*code)
+		if ph == "" || cd == "" {
+			fmt.Fprintln(os.Stderr, "需要 --phone（或 sources.sczx.mobile）与 --code")
+			return 2
+		}
+		res, e := app.SczxClient().LoginSMS(ctx, ph, cd)
+		if e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			return 1
+		}
+		m := c.Src("sczx")
+		m["token"] = res.Token
+		m["mobile"] = ph
+		if res.UID != 0 {
+			m["uid"] = res.UID
+		}
+		m["obtained_at"] = time.Now().Format("2006-01-02 15:04:05")
+		if e := c.Save(config.DefaultPath()); e != nil {
+			fmt.Fprintln(os.Stderr, "登录成功但保存失败:", e)
+			return 1
+		}
+		fmt.Println("闪充智行登录成功，token 已写回 config")
+		return 0
+	}
+	if !app.SczxConfigured() {
+		fmt.Fprintln(os.Stderr, "sczx 未配置（sources.sczx.token 为空）")
+		return 1
+	}
+	switch args[0] {
+	case "status", "once":
+		var s sczx.Snapshot
+		var no string
+		if strings.TrimSpace(*sn) != "" {
+			no = strings.TrimSpace(*sn)
+			s, err = app.SczxSnapshotFor(ctx, no)
+		} else {
+			s, no, err = app.SczxSnapshot(ctx)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if *asJSON {
+			b, _ := json.MarshalIndent(s, "", "  ")
+			fmt.Println(string(b))
+			return 0
+		}
+		fmt.Printf("闪充智行 %s  %s  SOC %.0f%%  %.2fV  %.2fA  %.2fW\n", no, s.StatusText, s.SOC, s.Voltage, s.Current, s.PowerW)
+		fmt.Printf("  剩余 %s · 预估续航 %.0fkm · SOH %.0f%% · 参考充电次数 %d · 更新于 %s\n",
+			orDashCLI(s.Remain), s.RangeKm, s.SOH, s.Cycles, s.UploadTimeRaw)
+		if len(s.Cells) > 0 {
+			fmt.Printf("  单体 %d 节 · %.3f~%.3fV · 压差 %.3fV · 温度 %.1f℃/%.1f℃/%.1f℃\n",
+				len(s.Cells), s.CellMinV, s.CellMaxV, s.CellDiffV, s.TempC, s.EnvTempC, s.MosTempC)
+		}
+		return 0
+	case "list":
+		list, e := app.SczxClient().BindList(ctx)
+		if e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			return 1
+		}
+		for _, b := range list {
+			st := -99
+			soc := 0.0
+			if b.BatteryData != nil {
+				st = b.BatteryData.Status
+				soc = b.BatteryData.SOC
+			}
+			fmt.Printf("%s  bindStatus=%d  cellType=%s  status=%s  SOC=%.0f%%\n", b.SN, b.Status, cellTypeText(b.CellType), sczx.StatusText(st), soc)
+		}
+		return 0
+	case "gps":
+		snVal := strings.TrimSpace(*sn)
+		if snVal == "" {
+			snVal, err = app.SczxBatteryNo(ctx)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+		}
+		p, e := app.SczxClient().GPS(ctx, snVal)
+		if e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			return 1
+		}
+		if *asJSON {
+			b, _ := json.MarshalIndent(p, "", "  ")
+			fmt.Println(string(b))
+			return 0
+		}
+		fmt.Printf("%s  lat=%.6f lng=%.6f odo=%.0f ts=%s\n", snVal, p.Lat, p.Lng, p.Odo, p.TS)
+		return 0
+	default:
+		fmt.Fprintln(os.Stderr, sczxUsage)
+		return 2
+	}
+}
+
+func orDashCLI(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "—"
+	}
+	return s
+}
+
+func cellTypeText(p *int) string {
+	if p == nil {
+		return "?"
+	}
+	switch *p {
+	case 0:
+		return "三元锂"
+	case 1:
+		return "磷酸铁锂"
+	case 2:
+		return "锰酸钾"
+	case 3:
+		return "多元复合锂"
+	case 4:
+		return "钛酸锂"
+	case 5:
+		return "氢燃料电池"
+	}
+	return fmt.Sprintf("%d", *p)
 }
 
 func cmdTower(args []string) int {

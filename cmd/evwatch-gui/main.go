@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -29,6 +30,7 @@ import (
 	"evwatch/internal/core"
 	"evwatch/internal/ioskeepalive"
 	"evwatch/internal/smscode"
+	"evwatch/internal/source/sczx"
 	"evwatch/internal/update"
 )
 
@@ -47,6 +49,7 @@ type app struct {
 	busy              *ui.Signal[bool]
 	liveNote          *ui.Signal[string]
 	xBusy             *ui.Signal[bool]
+	sBusy             *ui.Signal[bool]
 	xFailCount        *ui.Signal[int]
 	autoPollOn        *ui.Signal[bool]
 	pollNote          *ui.Signal[string]
@@ -91,6 +94,8 @@ type app struct {
 	liveMu            sync.Mutex
 	liveWasXiaoha     bool
 	liveWasTailg      bool
+	widgetMu          sync.Mutex
+	widgetSig         string
 	liveFullUntil     time.Time
 	xNote             *ui.Signal[string]
 	win               *mygo.Window
@@ -193,7 +198,7 @@ func newApp() *app {
 		}
 	}
 	info := loadTailgLoginInfo(root)
-	hist := loadHistory(root, 24*time.Hour, 500)
+	hist := loadHistoryForBattery(root, 24*time.Hour, 500, first.XBatteryNo)
 	// GUI 与后台 daemon 共用配置目录下的 alerts_state.json（跨进程锁内重读），避免两边各推一遍
 	alerts := core.NewAlertEngine(sharedAlertStatePath(), loadSourcesConfig().Watch.Milestones, loadSourcesConfig().Watch.LowPercent)
 	a := &app{
@@ -205,6 +210,7 @@ func newApp() *app {
 		busy:            ui.NewSignal(false),
 		liveNote:        ui.NewSignal(""),
 		xBusy:           ui.NewSignal(false),
+		sBusy:           ui.NewSignal(false),
 		xFailCount:      ui.NewSignal(0),
 		autoPollOn:      ui.NewSignal(loadSourcesConfig().Watch.AutoPollEnabled()),
 		pollNote:        ui.NewSignal("自适应轮询：启动准备中"),
@@ -346,7 +352,7 @@ func chargeLabel(n int) string {
 	}
 }
 
-var tabLabels = []string{"仪表盘", "骑行记录", "充电桩", "数据源", "小哈扩展", "推送通知", "登录中心", "日志", "设置", "关于"}
+var tabLabels = []string{"仪表盘", "骑行记录", "充电桩", "数据源", "电池扩展", "推送通知", "登录中心", "日志", "设置", "关于"}
 
 func tabIndex(name string) int {
 	for i, n := range tabLabels {
@@ -412,7 +418,7 @@ func (a *app) mobileShell() {
 			rb.Label("刷新").Style(s.Width(36), s.Height(36), s.Padding(0), s.BorderWidth(0), s.Background(s.Transparent), s.Justify(s.Center), s.Align(s.Center)).OnClick(a.manualRefreshOnline)
 			rb.Children(func() { ui.Icon(svgFor("refresh")).Style(s.Width(20), s.Height(20)) })
 		})
-		ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(12, 12, 0, 14))
+		ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.batteryExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(12, 12, 0, 14))
 		// 原生侧滑抽屉（支持手势滑关、点遮罩关闭）
 		a.mobileDrawer(a.drawerOpen, 272, a.mobileDrawerContent)
 	})
@@ -454,7 +460,7 @@ func (a *app) desktopShell() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Padding(10, 20), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(4, 10), s.Radius(12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 					ui.Text(func() string {
-						return chargeStatusTitle(a.snap.Get().XChargeStat)
+						return a.topStatusText()
 					}).Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.TextMuted)))
 				})
 				ui.Spacer()
@@ -462,7 +468,7 @@ func (a *app) desktopShell() {
 				ui.Text("自适应轮询").Style(small)
 				ui.Button("刷新").OnClick(a.manualRefreshOnline)
 			})
-			ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.xiaohaExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(20, 20, 18, 28))
+			ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.batteryExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(20, 20, 18, 28))
 		})
 	})
 }
@@ -472,8 +478,19 @@ func (a *app) desktopShell() {
 // refreshAllOnline refreshes both sources: the zero=empty first-run screen uses it.
 func (a *app) refreshAllOnline() {
 	a.refreshXiaohaOnline()
+	a.refreshScxzOnline()
 	a.refreshTailgOnline()
 	a.queryDashPileOrders()
+}
+
+// refreshSelectedBMSOnline dispatches the configured BMS source for the
+// selected dashboard battery. Tailg uses its voltage strategy instead.
+func (a *app) refreshSelectedBMSOnline() {
+	if b, ok := a.selectedDashBattery(); ok && b.Source == "sczx" {
+		a.refreshScxzOnline()
+		return
+	}
+	a.refreshXiaohaOnline()
 }
 
 func (a *app) capturePoster() func(func()) {
@@ -491,12 +508,22 @@ func (a *app) refreshXiaohaOnline() {
 		return
 	}
 	root := a.root.Get()
-	no := a.snap.Get().XBatteryNo
+	no := ""
 	if b, ok := a.selectedDashBattery(); ok && b.Source == "xiaoha" && b.BatteryNo != "" {
 		no = b.BatteryNo
+	} else {
+		for _, b := range loadSourcesConfig().Batteries {
+			if b.Source == "xiaoha" && strings.TrimSpace(b.BatteryNo) != "" {
+				no = b.BatteryNo
+				break
+			}
+		}
 	}
+	viewThis := a.viewingBattery("xiaoha", no)
 	a.xBusy.Set(true)
-	a.xNote.Set("正在请求小哈电池接口…")
+	if viewThis {
+		a.xNote.Set("正在请求小哈电池接口…")
+	}
 	post := a.capturePoster()
 	go func() {
 		if no == "" {
@@ -509,7 +536,9 @@ func (a *app) refreshXiaohaOnline() {
 			a.xBusy.Set(false)
 			if err != nil {
 				a.xFailCount.Set(a.xFailCount.Peek() + 1)
-				a.xNote.Set("在线刷新失败: " + err.Error())
+				if viewThis {
+					a.xNote.Set("在线刷新失败: " + err.Error())
+				}
 				a.logf("错误", "小哈在线刷新失败: "+err.Error())
 				a.maybeAutoReloginXiaoha(err)
 				for _, msg := range a.settleIdleRide() {
@@ -520,9 +549,18 @@ func (a *app) refreshXiaohaOnline() {
 			}
 			a.xFailCount.Set(0)
 			sn := a.snap.Get()
-			if sn.XBatteryNo == "" {
-				sn.XBatteryNo = no
-			}
+			sn.XSource = "xiaoha"
+			sn.XStatusRaw = 0
+			sn.XStatusText = ""
+			sn.XOnline = false
+			sn.XUploadUnix = 0
+			sn.XBatteryID = 0
+			sn.XBmsSn = ""
+			sn.XProviderID = 0
+			sn.XBmsType = 0
+			// 切换电池后必须跟着当前小哈电池号走；只在为空时设置会把上一块
+			// 闪充智行的 SN 留在这里，把小哈样本写进 sczx 的历史里。
+			sn.XBatteryNo = no
 			sn.XVolt = v.Volt
 			sn.XCurrent = v.Current
 			sn.XSOC = v.SOC
@@ -538,14 +576,126 @@ func (a *app) refreshXiaohaOnline() {
 				sn.XReport = v.Report
 			}
 			recalc(&sn)
-			a.snap.Set(sn)
-			a.syncChargingLive(sn)
-			saveSnapshotDB(sn)
-			a.hist.Set(loadHistory(root, 24*time.Hour, 500))
-			a.cells.Set(v.Cells)
-			a.xDetail.Set(xiaohaDetailLine(v))
-			a.xNote.Set(fmt.Sprintf("在线刷新成功: %.2f V", v.Volt))
+			saveSourceSnapshot(sn)
+			a.pushAndroidBatteryWidget()
+			if viewThis {
+				a.snap.Set(sn)
+				a.syncChargingLive(sn)
+				saveSnapshotDB(sn)
+				a.hist.Set(loadHistoryForBattery(root, 24*time.Hour, 500, sn.XBatteryNo))
+				a.cells.Set(v.Cells)
+				a.xDetail.Set(xiaohaDetailLine(v))
+				a.xNote.Set(fmt.Sprintf("在线刷新成功: %.2f V", v.Volt))
+			}
 			a.logf("遥测状态", fmt.Sprintf("小哈 %s SOC %.0f%% %.2fV %.1fA %d串", sn.XBatteryNo, sn.XSOC, sn.XVolt, sn.XCurrent, len(v.Cells)))
+			for _, msg := range a.evaluateAlerts(sn) {
+				a.logf("提醒", msg)
+				a.pushAlert(msg)
+				if strings.HasPrefix(msg, "【电池已充满】") || (strings.HasPrefix(msg, "【电池充电结束】") && sn.XSOC >= 98) {
+					a.pushFullChargeBillAsync(a.batteryAliasFor(sn.XBatteryNo))
+				}
+			}
+			for _, msg := range a.evaluateRide(sn) {
+				a.logf("提醒", msg)
+				a.pushAlert(msg)
+			}
+			a.runXiaohaAutoStop(sn)
+		})
+	}()
+}
+
+// refreshScxzOnline fetches the 闪充智行 (sczx) battery snapshot. The selected
+// Battery.BatteryNo is the SN; when empty core.SczxSnapshot resolves it
+// (config fallback or the single bound battery from bind/list).
+func (a *app) refreshScxzOnline() {
+	if a.sBusy.Get() {
+		return
+	}
+	if !core.New(loadSourcesConfig()).SczxConfigured() {
+		return
+	}
+	root := a.root.Get()
+	no := ""
+	if b, ok := a.selectedDashBattery(); ok && b.Source == "sczx" {
+		no = strings.TrimSpace(b.BatteryNo)
+	}
+	viewThis := a.viewingBattery("sczx", no)
+	a.sBusy.Set(true)
+	if viewThis {
+		a.xNote.Set("正在请求闪充智行电池接口…")
+	}
+	post := a.capturePoster()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		app := core.New(loadSourcesConfig())
+		v, err := app.SczxSnapshotFor(ctx, no)
+		post(func() {
+			a.sBusy.Set(false)
+			if err != nil {
+				a.xFailCount.Set(a.xFailCount.Peek() + 1)
+				if viewThis {
+					if errors.Is(err, sczx.ErrTokenInvalid) {
+						a.xNote.Set("闪充智行 token 失效，请到「数据源」页重新填入")
+					} else {
+						a.xNote.Set("闪充智行在线刷新失败: " + err.Error())
+					}
+				}
+				a.logf("错误", "闪充智行在线刷新失败: "+err.Error())
+				a.maybeAutoReloginSczx(err)
+				for _, msg := range a.settleIdleRide() {
+					a.logf("提醒", msg)
+					a.pushAlert(msg)
+				}
+				return
+			}
+			a.xFailCount.Set(0)
+			sn := a.snap.Get()
+			sn.XSource = "sczx"
+			sn.XVolt = v.Voltage
+			sn.XCurrent = v.Current
+			sn.XSOC = v.SOC
+			sn.XChargeStat = 0
+			if v.Charging {
+				sn.XChargeStat = 1
+			}
+			sn.XStatusRaw = v.Status
+			sn.XStatusText = v.StatusText
+			sn.XOnline = v.Online
+			sn.XUploadUnix = 0
+			if !v.UploadedAt.IsZero() {
+				sn.XUploadUnix = v.UploadedAt.Unix()
+			}
+			sn.XBatteryNo = v.SN
+			sn.XBatteryID = v.BatteryID
+			sn.XBmsSn = v.BMSSN
+			sn.XProviderID = v.ProviderID
+			sn.XBmsType = v.BMSType
+			sn.XRemain = v.Remain
+			sn.XEndurance = ""
+			if v.RangeKm > 0 {
+				sn.XEndurance = fmt.Sprintf("%.0fkm", v.RangeKm)
+			}
+			sn.XReport = v.UploadTimeRaw
+			sn.OK = sn.XVolt > 0 || sn.XSOC > 0
+			recalc(&sn)
+			saveSourceSnapshot(sn)
+			dispStatus := sczxStatusLabel(v.Status, v.Current, v.StatusText)
+			if viewThis {
+				a.snap.Set(sn)
+				a.syncChargingLive(sn)
+				saveSnapshotDB(sn)
+				a.hist.Set(loadHistoryForBattery(root, 24*time.Hour, 500, v.SN))
+				a.cells.Set(v.Cells)
+				a.xDetail.Set("")
+				a.xNote.Set(fmt.Sprintf("在线刷新成功: %.2f V · %s", v.Voltage, dispStatus))
+			}
+			a.logf("遥测状态", fmt.Sprintf("闪充智行 %s SOC %.0f%% %.2fV %.2fA %s 更新于 %s",
+				v.SN, v.SOC, v.Voltage, v.Current, dispStatus, v.UploadTimeRaw))
+			if !v.Online {
+				// 离线时不要误发「充电结束/充满」，也不要推进自动停桩。
+				return
+			}
 			for _, msg := range a.evaluateAlerts(sn) {
 				a.logf("提醒", msg)
 				a.pushAlert(msg)
@@ -599,6 +749,7 @@ func (a *app) refreshTailgOnline() {
 			saveSnapshotDB(sn)
 			a.liveNote.Set(fmt.Sprintf("在线刷新成功: %.1f V", v))
 			a.stepTailgAfterFetch(v)
+			a.pushAndroidBatteryWidget()
 			a.logf("遥测状态", fmt.Sprintf("台铃 %.2fV %s", v, a.tgDash.Peek().R.Label()))
 		})
 	}()
@@ -614,6 +765,7 @@ func (a *app) settingsView() {
 				ui.Text("凭证管理在「登录中心」，这里只看是否已配置。").Style(small)
 				for _, item := range [][3]string{
 					{"xiaoha", "token", "小哈智电"}, {"tailg", "authorization", "台铃 TAILG"},
+					{"sczx", "token", "闪充智行"},
 					{"tower", "authorization", "中国铁塔"}, {"pile", "token", "麦希充"}, {"huiming", "token", "荟铭"},
 					{"chargeland", "token", "充电啦"}, {"lfcharge", "user_id", "雷风"},
 				} {
@@ -633,6 +785,45 @@ func (a *app) settingsView() {
 				}
 				ui.Text(func() string { return "配置文件：" + config.DefaultPath() }).Style(small)
 			})
+
+			if runtime.GOOS == "ios" {
+				ui.Column().Style(cardStyle).Children(func() {
+					ui.Text("iOS 小组件显示哪块电池").Style(s.FontWeight(s.Bold))
+					ui.Text("桌面小号 / 锁屏小组件跟随这里的选择；中号始终展示全部电池。").Style(small)
+					ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+						c := loadSourcesConfig()
+						curID := strings.TrimSpace(c.Str("ui", "ios_widget_battery_id"))
+						ui.PrimaryButton("跟随仪表盘").OnClick(func() {
+							c := loadSourcesConfig()
+							c.Src("ui")["ios_widget_battery_id"] = ""
+							_ = c.Save(effectiveConfigPath())
+							a.pushAndroidBatteryWidget()
+						})
+						for _, b := range c.Batteries {
+							bb := b
+							label := bb.Name
+							if label == "" {
+								label = trayPanelSourceName(bb.Source)
+							}
+							ui.Button(label).OnClick(func() {
+								c := loadSourcesConfig()
+								c.Src("ui")["ios_widget_battery_id"] = bb.ID
+								_ = c.Save(effectiveConfigPath())
+								a.pushAndroidBatteryWidget()
+							})
+						}
+						_ = curID
+					})
+				})
+			}
+
+			if runtime.GOOS == "android" {
+				ui.Column().Style(cardStyle).Children(func() {
+					ui.Text("Android 桌面小组件").Style(s.FontWeight(s.Bold))
+					ui.Text("在桌面长按空白处 / 双指捏合 → 卡片或小部件 → 找到「电池状态 · 宽卡片」或「电池状态 · 小卡片」。ColorOS 可在卡片中心底部「插件」里找；HyperOS 可在「安卓小部件」里找，小米小部件入口需平台审核上架。").Style(small)
+					ui.Text("小组件显示当前查看的电池：电量、电压、电流、充电状态与更新时间；点按卡片打开 evwatch 刷新数据。").Style(small)
+				})
+			}
 
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.Text("偏好设置").Style(s.FontWeight(s.Bold))
@@ -839,7 +1030,7 @@ func (a *app) toggleAutostart() {
 func (a *app) reload() {
 	root := strings.TrimSpace(a.root.Get())
 	a.snap.Set(loadSnapshot(root))
-	a.hist.Set(loadHistory(root, 24*time.Hour, 500))
+	a.hist.Set(loadHistoryForBattery(root, 24*time.Hour, 500, a.snap.Peek().XBatteryNo))
 	a.note.Set("已重新读取 " + time.Now().Format("15:04:05"))
 }
 
@@ -856,7 +1047,7 @@ func (a *app) applyRoot() {
 	}
 	a.root.Set(r)
 	a.snap.Set(loadSnapshot(r))
-	a.hist.Set(loadHistory(r, 24*time.Hour, 500))
+	a.hist.Set(loadHistoryForBattery(r, 24*time.Hour, 500, a.snap.Peek().XBatteryNo))
 }
 
 // --- settings: a tiny JSON file under the user config dir ---
@@ -964,8 +1155,13 @@ func (a *app) autoLoop() {
 				} else {
 					a.pollNote.Set(pol.ModeText(mode, nextSec))
 				}
-				if allowBattery && !a.xBusy.Peek() {
-					a.refreshXiaohaOnline()
+				if allowBattery {
+					if !a.xBusy.Peek() {
+						a.refreshXiaohaOnline()
+					}
+					if !a.sBusy.Peek() {
+						a.refreshScxzOnline()
+					}
 				}
 				// 从共享状态文件同步后台守护进程最新的策略读数到界面
 				a.refreshTgStrategyState()
@@ -1062,7 +1258,19 @@ func (a *app) manualRefreshOnline() {
 				}
 				return
 			}
-			a.syncFromDaemon(cl)
+			if !a.syncFromDaemon(cl) {
+				// 旧版 daemon 不支持 sczx 时上面的调用返回 false，改由本地轮询。
+				if w := a.win; w != nil {
+					w.Update(func() {
+						a.refreshSelectedBMSOnline()
+						a.queryDashPileOrders()
+					})
+				} else {
+					a.refreshSelectedBMSOnline()
+					a.queryDashPileOrders()
+				}
+				return
+			}
 			if w := a.win; w != nil {
 				w.Update(func() { a.queryDashPileOrders() })
 			}

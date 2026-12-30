@@ -3,9 +3,27 @@ import SwiftUI
 import WidgetKit
 
 @main
-struct EvwatchLiveActivityBundle: WidgetBundle {
+struct EvwatchLiveActivityEntry {
+    static func main() {
+        if #available(iOS 17.0, *) {
+            EvwatchLiveActivityOnlyBundle.main()
+        } else {
+            EvwatchLegacyWidgetBundle.main()
+        }
+    }
+}
+
+struct EvwatchLiveActivityOnlyBundle: WidgetBundle {
     var body: some Widget {
         EvwatchChargingLiveActivity()
+    }
+}
+
+struct EvwatchLegacyWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        EvwatchChargingLiveActivity()
+        EvwatchBatteryHomeWidget()
+        EvwatchBatteryLockWidget()
     }
 }
 

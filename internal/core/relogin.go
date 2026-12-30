@@ -13,6 +13,7 @@ import (
 	"evwatch/internal/config"
 	"evwatch/internal/smscode"
 	"evwatch/internal/smsgate"
+	"evwatch/internal/source/sczx"
 	"evwatch/internal/source/tower"
 	"evwatch/internal/source/xiaoha"
 )
@@ -21,6 +22,7 @@ import (
 var (
 	towerReloginMu  sync.Mutex
 	xiaohaReloginMu sync.Mutex
+	sczxReloginMu   sync.Mutex
 )
 
 var (
@@ -28,6 +30,8 @@ var (
 	towerLoginWithSMS  = tower.LoginSMS
 	xiaohaSendSMS      = xiaoha.SendCode
 	xiaohaLoginWithSMS = xiaoha.LoginSMS
+	sczxSendSMS        = sczx.SendCode
+	sczxLoginWithSMS   = sczx.LoginSMS
 )
 
 func waitMatchingCode(ctx context.Context, src smscode.CodeSource, beforeSeq uint64, timeout time.Duration, keywords ...string) (smscode.Item, error) {
@@ -221,6 +225,64 @@ func ReloginXiaoha(ctx context.Context, c *config.Config, src smscode.CodeSource
 	m["obtained_at"] = time.Now().Format("2006-01-02 15:04:05")
 	if err := c.Save(savePath); err != nil {
 		return fmt.Errorf("保存小哈重登结果失败: %w", err)
+	}
+	return nil
+}
+
+// ReloginSczx 自动给闪充智行（sczx）短信重登换 token：
+// 发码闸门 → 记录收码序号 → 发码 → 等含「闪充」关键词的新码 → login/mobile → 写回 sources.sczx。
+func ReloginSczx(ctx context.Context, c *config.Config, src smscode.CodeSource, opts ReloginOpts) error {
+	sczxReloginMu.Lock()
+	defer sczxReloginMu.Unlock()
+	mobile := strings.TrimSpace(opts.Mobile)
+	if mobile == "" {
+		mobile = c.Str("sczx", "mobile")
+	}
+	if mobile == "" {
+		return fmt.Errorf("闪充智行手机号未配置")
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 3 * time.Minute
+	}
+	gatePath := opts.GatePath
+	if gatePath == "" {
+		gatePath = smsgate.DefaultPath()
+	}
+	savePath := opts.SavePath
+	if savePath == "" {
+		savePath = config.DefaultPath()
+	}
+	beforeSeq, err := src.CurrentSeq(ctx)
+	if err != nil {
+		return fmt.Errorf("连接收码服务失败: %w", err)
+	}
+	if !opts.Force {
+		if ok, left := smsgate.AllowAt(gatePath, mobile, time.Now()); !ok {
+			return fmt.Errorf("发码闸门限流保护：还需等 %d 分 %d 秒（防止短信轰炸）", left/60, left%60)
+		}
+	}
+	if err := sczxSendSMS(ctx, mobile); err != nil {
+		return fmt.Errorf("闪充智行发验证码失败: %w", err)
+	}
+	smsgate.RecordAt(gatePath, mobile, time.Now())
+	it, err := waitMatchingCode(ctx, src, beforeSeq, timeout, "闪充", "闪充智行", "闪充电动之家")
+	if err != nil {
+		return err
+	}
+	res, err := sczxLoginWithSMS(ctx, mobile, it.Code)
+	if err != nil {
+		return fmt.Errorf("闪充智行短信登录失败: %w", err)
+	}
+	m := c.Src("sczx")
+	m["token"] = res.Token
+	m["mobile"] = mobile
+	if res.UID != 0 {
+		m["uid"] = res.UID
+	}
+	m["obtained_at"] = time.Now().Format("2006-01-02 15:04:05")
+	if err := c.Save(savePath); err != nil {
+		return fmt.Errorf("保存闪充智行重登结果失败: %w", err)
 	}
 	return nil
 }

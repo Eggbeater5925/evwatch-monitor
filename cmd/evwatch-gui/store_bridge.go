@@ -20,18 +20,46 @@ func saveSnapshotDB(sn snapshot) {
 	b, _ := json.Marshal(sn)
 	_ = st.SaveLatest("gui_snapshot", time.Now().Unix(), b)
 	if sn.XVolt > 0 {
-		_ = st.AddBatterySample(store.Sample{TS: time.Now().Unix(), Volt: sn.XVolt, SOC: sn.XSOC, Current: sn.XCurrent,
+		ts := time.Now().Unix()
+		if sn.XUploadUnix > 0 {
+			ts = sn.XUploadUnix // cloud snapshot time; same uploadtime upserts one history point
+		}
+		_ = st.AddBatterySample(store.Sample{TS: ts, Volt: sn.XVolt, SOC: sn.XSOC, Current: sn.XCurrent,
 			ChargeStatus: sn.XChargeStat, BatteryNo: sn.XBatteryNo, Report: sn.XReport, Remain: sn.XRemain, Endurance: sn.XEndurance})
 	}
 }
 
-func loadSnapshotFromDB() (snapshot, bool) {
+// saveSourceSnapshot stores the latest snapshot under gui_snapshot_<source>
+// even when that battery is not the currently viewed one, so the tray's
+// "我的电池" list can show SOC/voltage for every configured battery.
+func saveSourceSnapshot(sn snapshot) {
+	if sn.XSource != "xiaoha" && sn.XSource != "sczx" {
+		return
+	}
+	st, err := store.Open("")
+	if err != nil {
+		return
+	}
+	defer st.Close()
+	b, err := json.Marshal(sn)
+	if err != nil {
+		return
+	}
+	_ = st.SaveLatest("gui_snapshot_"+sn.XSource, time.Now().Unix(), b)
+}
+
+func loadSnapshotFromDB() (snapshot, bool) { return loadSnapshotFromKey("gui_snapshot") }
+
+// loadSnapshotFromKey reads a source-specific snapshot written by the daemon
+// (gui_snapshot_xiaoha / gui_snapshot_sczx), so switching the selected BMS
+// battery never shows the other source's snapshot.
+func loadSnapshotFromKey(key string) (snapshot, bool) {
 	st, err := store.Open("")
 	if err != nil {
 		return snapshot{}, false
 	}
 	defer st.Close()
-	b, _, ok, err := st.LoadLatest("gui_snapshot")
+	b, _, ok, err := st.LoadLatest(key)
 	if err != nil || !ok {
 		return snapshot{}, false
 	}

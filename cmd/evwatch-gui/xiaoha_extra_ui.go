@@ -31,7 +31,7 @@ func (a *app) xiaohaExtraView() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 		ui.Column().Style(s.Gap(14), s.MaxWidth(720)).Children(func() {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text("小哈扩展").Style(cardTitle)
+				ui.Text("电池扩展 · 小哈智电").Style(cardTitle)
 				ui.Spacer()
 				ui.Text(func() string { return a.xNote.Get() }).Style(small)
 			})
@@ -128,6 +128,7 @@ func (a *app) xiaohaGpsPanel() {
 			ui.Text("最近定位").Style(s.FontWeight(s.Bold))
 			ui.Spacer()
 			ui.Button("读取定位").Disabled(func() bool { return a.extraBusy.Get() }).OnClick(a.loadXiaohaGPS)
+			ui.Button("在地图中打开").OnClick(a.xiaohaOpenGPSMap)
 		})
 		ui.Text(func() string {
 			g := a.gps.Get()
@@ -287,4 +288,18 @@ func (a *app) importHbCred() {
 			a.logf("信息", msg)
 		})
 	}()
+}
+
+func (a *app) xiaohaOpenGPSMap() {
+	g := a.gps.Get()
+	if !g.Loaded || (g.Lat == 0 && g.Lng == 0) {
+		a.extraNote.Set("请先点「读取定位」")
+		return
+	}
+	label := "小哈电池"
+	if b, ok := a.selectedDashBattery(); ok && b.Source == "xiaoha" && strings.TrimSpace(b.Name) != "" {
+		label = strings.TrimSpace(b.Name)
+	}
+	ui.Current().OpenURL(mapURLFor(runtime.GOOS, g.Lat, g.Lng, label))
+	a.extraNote.Set("已用系统默认地图/浏览器打开位置")
 }

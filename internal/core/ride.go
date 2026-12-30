@@ -1,6 +1,8 @@
 package core
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -47,6 +49,18 @@ func RideConfigFromConfig(c *config.Config) RideConfig {
 		}
 	}
 	return RideConfig{Enabled: enabled, RideCurrent: cur, Silence: sil, ChargeEndHold: 180}
+}
+
+// RideStatePathFor scopes the in-progress ride state to one battery SN so
+// switching the dashboard between 小哈/闪充 never feeds a 85%->70% SOC jump
+// from another battery into the same ride. Empty SN keeps the legacy path.
+func RideStatePathFor(configDir, batteryNo string) string {
+	no := strings.TrimSpace(batteryNo)
+	if no == "" {
+		return filepath.Join(configDir, "ride_state.json")
+	}
+	sum := sha1.Sum([]byte(no))
+	return filepath.Join(configDir, "ride_state_"+hex.EncodeToString(sum[:6])+".json")
 }
 
 type RideState struct {

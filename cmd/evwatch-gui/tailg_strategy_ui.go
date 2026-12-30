@@ -86,9 +86,11 @@ func (a *app) refreshTgStrategyState() {
 	r, prof, _, ok := core.LastTailgStrategyState(a.tgConfigDir(), sc)
 	if !ok || prof == nil {
 		a.tgDash.Set(tgDashSummary{})
+		a.pushAndroidBatteryWidget()
 		return
 	}
 	a.tgDash.Set(tgDashSummary{Has: true, R: r, PeakHist: prof.PeakHist(), CurPeak: prof.CurPeak, Suggest: prof.Suggest, SuggestConf: prof.SuggestConf, Samples: prof.Samples})
+	a.pushAndroidBatteryWidget()
 }
 
 // seedTailgHistoryOnce 首次启用时用本地历史 CSV 电压序列暖启动跟踪器（已有持久化样本则自动跳过）。

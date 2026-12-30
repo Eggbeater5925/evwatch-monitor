@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>evwatch 灵动岛</string>
+	<string>evwatch 小组件</string>
 	<key>CFBundleExecutable</key>
 	<string>EvwatchLiveActivity</string>
 	<key>CFBundleIdentifier</key>

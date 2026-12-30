@@ -13,6 +13,7 @@ import (
 
 	"evwatch/internal/config"
 	"evwatch/internal/core"
+	"evwatch/internal/source/sczx"
 )
 
 // 仪表盘按所选电池来源彻底分开：小哈只显示 BMS SOC / 小哈充电状态与桩侧 / 小哈历史，
@@ -68,6 +69,70 @@ func chargeStatusColor(st int) s.Color {
 	}
 }
 
+// sczxStatusLabel is the user-facing status for 闪充智行. The API's status=2
+// with essentially zero current is a resting/discharge-MOS-on state, not real
+// riding current; show it as standby instead of the mini program's 放电中.
+func sczxStatusLabel(status int, current float64, raw string) string {
+	if status == 2 && math.Abs(current) < 0.05 {
+		return "待机中"
+	}
+	if raw != "" {
+		return raw
+	}
+	return sczx.StatusText(status)
+}
+
+// bmsStatusTitle / bmsStatusColor / bmsChargeLabel present the current BMS
+// snapshot. xiaoha keeps its historical chargeStatus text; sczx uses the
+// 0/1/2/-1 enum from 闪充智行 (which has a real 放电中/空闲中/离线中 state).
+func bmsStatusTitle(sn snapshot) string {
+	if sn.XSource == "sczx" {
+		return sczxStatusLabel(sn.XStatusRaw, sn.XCurrent, sn.XStatusText)
+	}
+	return chargeStatusTitle(sn.XChargeStat)
+}
+
+func bmsChargeLabel(sn snapshot) string {
+	if sn.XSource == "sczx" {
+		return sczxStatusLabel(sn.XStatusRaw, sn.XCurrent, sn.XStatusText)
+	}
+	return chargeLabel(sn.XChargeStat)
+}
+
+func bmsStatusColor(sn snapshot) s.Color {
+	if sn.XSource == "sczx" {
+		switch sn.XStatusRaw {
+		case 1:
+			return s.Palette.Success
+		case 2:
+			if math.Abs(sn.XCurrent) < 0.05 {
+				return s.Palette.TextMuted
+			}
+			return s.Palette.Warning
+		case -1:
+			return s.Palette.Danger
+		default:
+			return s.Palette.TextMuted
+		}
+	}
+	return chargeStatusColor(sn.XChargeStat)
+}
+
+// topStatusText is the status pill in the top toolbar. It must follow the
+// selected battery: tailg has its own voltage-stage state, not the BMS status
+// left over from xiaoha/sczx (e.g. sczx's 放电中 while viewing 台铃).
+func (a *app) topStatusText() string {
+	if b, ok := a.selectedDashBattery(); ok && b.Source == "tailg" {
+		if a.tgDash != nil {
+			if td := a.tgDash.Peek(); td.Has && td.R.State != "" {
+				return td.R.Label()
+			}
+		}
+		return "台铃"
+	}
+	return bmsStatusTitle(a.snap.Get())
+}
+
 func chargePowerW(v snapshot) float64 {
 	cur := math.Abs(v.XCurrent)
 	return v.XVolt * cur
@@ -106,15 +171,35 @@ func (a *app) selectedDashBattery() (config.Battery, bool) {
 	return c.Batteries[0], true
 }
 
+func (a *app) viewingBattery(source, batteryNo string) bool {
+	b, ok := a.selectedDashBattery()
+	if !ok {
+		return true
+	}
+	if b.Source != source {
+		return false
+	}
+	if strings.TrimSpace(b.BatteryNo) != "" && strings.TrimSpace(batteryNo) != "" && strings.TrimSpace(b.BatteryNo) != strings.TrimSpace(batteryNo) {
+		return false
+	}
+	return true
+}
+
 func (a *app) selectDashBattery(b config.Battery) {
 	a.dashBattID.Set(b.ID)
 	c := loadSourcesConfig()
 	c.Src("ui")["dash_battery_id"] = b.ID
 	_ = c.Save(effectiveConfigPath())
+	a.pileMultiResults.Set(nil)
+	a.pileMultiNote.Set("")
+	a.pushAndroidBatteryWidget()
 	a.xNote.Set("")
 	a.liveNote.Set("")
+	a.loadRideActiveForCurrent()
 	if b.Source == "tailg" {
 		a.refreshTailgOnline()
+	} else if b.Source == "sczx" {
+		a.refreshScxzOnline()
 	} else {
 		a.refreshXiaohaOnline()
 	}
@@ -176,7 +261,7 @@ func (a *app) dashBatterySwitcher() {
 			ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 				for _, b := range c.Batteries {
 					bb := b
-					srcTag := map[string]string{"xiaoha": "小哈", "tailg": "台铃"}[bb.Source]
+					srcTag := map[string]string{"xiaoha": "小哈", "tailg": "台铃", "sczx": "闪充智行"}[bb.Source]
 					label := bb.Name + "（" + srcTag + "）"
 					on := bb.ID == id
 					if on {
@@ -235,8 +320,8 @@ func (a *app) xiaohaDashboardBody() {
 				ui.Text("充电状态").Style(cardTitle)
 				ui.Spacer()
 				ui.Dynamic(func() {
-					st := a.snap.Get().XChargeStat
-					ui.Text(chargeLabel(st)).Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(chargeStatusColor(st))))
+					sn := a.snap.Get()
+					ui.Text(bmsChargeLabel(sn)).Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(bmsStatusColor(sn))))
 				})
 			})
 			ui.Dynamic(func() {
@@ -272,14 +357,14 @@ func (a *app) xiaohaDashboardBody() {
 					}
 				})
 			})
-			ui.Text("自动停桩判据（全端轮询/后台服务均生效）：BMS SOC 达到 100% 或 chargeStatus 1→0 → 结束桩侧订单").Style(small)
+			ui.Text("自动停桩判据（全端轮询/后台服务均生效）：BMS SOC 达到 100% 或充电状态退出充电 → 结束桩侧订单").Style(small)
 		})
 
 		a.historyCard()
 
 		ui.Column().Style(cardStyle).Children(func() {
 			ui.Text("参考信息").Style(cardTitle)
-			ui.Text("数据存 SQLite evwatch.db；「小哈扩展」可看单体电压、限流和 GPS，「充电桩」可按账号查单。").Style(small)
+			ui.Text("数据存 SQLite evwatch.db；「电池扩展」可看单体电压、限流、GPS，以及闪充的蜂鸣器/MOS/低电量提醒/定位；「充电桩」可按账号查单。").Style(small)
 		})
 	})
 }
@@ -306,8 +391,8 @@ func (a *app) xiaohaBatteryCard() {
 			}).Style(cardTitle)
 			ui.Spacer()
 			ui.Dynamic(func() {
-				st := a.snap.Get().XChargeStat
-				ui.Text(chargeStatusTitle(st)).Style(s.Of(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(chargeStatusColor(st))))
+				sn := a.snap.Get()
+				ui.Text(bmsStatusTitle(sn)).Style(s.Of(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(bmsStatusColor(sn))))
 			})
 		})
 
@@ -351,12 +436,15 @@ func (a *app) xiaohaBatteryCard() {
 		ui.Text(func() string {
 			v := a.snap.Get()
 			if !v.OK {
+				if v.XSource == "sczx" {
+					return "还没有电池数据，点下方「在线刷新」获取闪充智行电池 SOC"
+				}
 				return "还没有电池数据，点下方「在线刷新」获取小哈电池 SOC"
 			}
 			return fmt.Sprintf("电压 %.2f V · 电池 %s", v.XVolt, a.batteryAliasFor(v.XBatteryNo))
 		}).Style(s.FontSize(14))
 		ui.Row().Style(s.Gap(10)).Children(func() {
-			ui.PrimaryButton("在线刷新电量/充电").Style(s.Grow(1)).OnClick(a.refreshXiaohaOnline)
+			ui.PrimaryButton("在线刷新电量/充电").Style(s.Grow(1)).OnClick(a.refreshSelectedBMSOnline)
 			ui.Button("查询桩侧订单").Style(s.Grow(1)).OnClick(a.queryDashPileOrders)
 		})
 		ui.Show(func() bool { return a.xNote.Get() != "" }, func() {
@@ -490,7 +578,8 @@ func orDash(s string) string {
 	return s
 }
 
-// queryDashPileOrders 查询与仪表盘相关的充电账号：优先查主电池绑定的账号，没绑则查全部已保存账号。
+// queryDashPileOrders 只查询当前查看电池显式绑定的充电平台账号。
+// 不再回退到其他电池的绑定或全部已保存账号，避免闪充电池串到小哈的铁塔主号。
 func (a *app) queryDashPileOrders() {
 	c := loadSourcesConfig()
 	var targets []config.Account
@@ -498,19 +587,8 @@ func (a *app) queryDashPileOrders() {
 		targets = targetAccountsForQuery(c, b.ID)
 	}
 	if len(targets) == 0 {
-		for _, b := range c.Batteries {
-			if t := targetAccountsForQuery(c, b.ID); len(t) > 0 {
-				targets = t
-				break
-			}
-		}
-	}
-	if len(targets) == 0 {
-		targets = targetAccountsForQuery(c, "")
-	}
-	if len(targets) == 0 {
-		a.pileMultiNote.Set("未配置充电平台账号（去「登录中心」登录）")
 		a.pileMultiResults.Set(nil)
+		a.pileMultiNote.Set("当前电池未绑定充电平台账号（去「数据源」给这块电池勾选账号）")
 		return
 	}
 	if a.pileQueryBusy.Peek() {

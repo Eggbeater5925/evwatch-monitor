@@ -34,7 +34,7 @@ func (a *app) syncChargingLive(sn snapshot) {
 			pct = 100
 		}
 		power := math.Abs(sn.XVolt * sn.XCurrent)
-		title := fmt.Sprintf("小哈智电 · 充电中 %d%%", pct)
+		title := fmt.Sprintf("%s · 充电中 %d%%", a.batteryAliasFor(sn.XBatteryNo), pct)
 		body := fmt.Sprintf("%.2fV · %.1fA · %.0fW", sn.XVolt, math.Abs(sn.XCurrent), power)
 		if sn.XRemain != "" {
 			body += " · " + sn.XRemain
@@ -57,7 +57,7 @@ func (a *app) syncChargingLive(sn snapshot) {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				_, _ = charginglive.Update(ctx, "小哈智电 · 已充满 100%", body, "已充满", 100)
+				_, _ = charginglive.Update(ctx, a.batteryAliasFor(sn.XBatteryNo)+" · 已充满 100%", body, "已充满", 100)
 			}()
 			time.AfterFunc(2*time.Minute, func() {
 				a.liveMu.Lock()

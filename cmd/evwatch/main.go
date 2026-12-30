@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -38,6 +39,7 @@ Usage:
   evwatch config import-legacy [--root dir] [--out file]
   evwatch status [--json]
   evwatch xiaoha status|limit [--set N]|gps|login-send|login|relogin --code|--code-file|--code-cmd
+  evwatch sczx status [--sn SN] [--json]|list|gps [--sn SN]|login-send [--phone P]|login --code CODE
   evwatch tailg
   evwatch tower status|list|watch|stop|start|login-send|login|relogin|whoami
   evwatch pile [login --phone]|watch [--once]
@@ -94,6 +96,8 @@ func main() {
 		os.Exit(cmdDB(os.Args[2:]))
 	case "xiaoha":
 		os.Exit(cmdXiaoha(os.Args[2:]))
+	case "sczx":
+		os.Exit(cmdScxz(os.Args[2:]))
 	case "tailg":
 		os.Exit(cmdTailg(os.Args[2:]))
 	case "tower":
@@ -213,6 +217,20 @@ func cmdStatus(args []string) int {
 			xsn = map[string]any{"batteryNo": no, "volt": sn.Volt, "current": sn.Current, "soc": sn.SOC, "chargeStatus": sn.ChargeStat, "report": sn.Report, "cells": len(sn.Cells)}
 		}
 	}
+	var ssn any
+	var serr string
+	if app.SczxConfigured() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		s, no, e := app.SczxSnapshot(ctx)
+		cancel()
+		if e != nil {
+			serr = e.Error()
+		} else {
+			ssn = map[string]any{"batteryNo": no, "volt": s.Voltage, "current": s.Current, "soc": s.SOC,
+				"status": s.Status, "statusText": s.StatusText, "charging": s.Charging, "online": s.Online,
+				"remain": s.Remain, "rangeKm": s.RangeKm, "soh": s.SOH, "cycles": s.Cycles, "uploadtime": s.UploadTimeRaw}
+		}
+	}
 	var tv float64
 	var terr string
 	if app.TailgConfigured() {
@@ -232,6 +250,12 @@ func cmdStatus(args []string) int {
 		if xerr != "" {
 			out["xiaoha_error"] = xerr
 		}
+		if ssn != nil {
+			out["sczx"] = ssn
+		}
+		if serr != "" {
+			out["sczx_error"] = serr
+		}
 		if terr != "" {
 			out["tailg_error"] = terr
 		} else if tv > 0 {
@@ -249,6 +273,12 @@ func cmdStatus(args []string) int {
 		fmt.Printf("  xiaoha: ERROR %s\n", xerr)
 	} else if m, ok := xsn.(map[string]any); ok {
 		fmt.Printf("  xiaoha: %s  %.2fV  %.1fA  SOC %.0f%%  chargeStatus=%v  cells=%v  %v\n", m["batteryNo"], m["volt"], m["current"], m["soc"], m["chargeStatus"], m["cells"], m["report"])
+	}
+	if serr != "" {
+		fmt.Printf("  闪充智行: ERROR %s\n", serr)
+	} else if m, ok := ssn.(map[string]any); ok {
+		fmt.Printf("  闪充智行: %s  %.2fV  %.2fA  SOC %.0f%%  status=%v(%v)  range=%.0fkm  SOH=%.0f%%  uploadtime=%v\n",
+			m["batteryNo"], m["volt"], m["current"], m["soc"], m["status"], m["statusText"], m["rangeKm"], m["soh"], m["uploadtime"])
 	}
 	if terr != "" {
 		fmt.Printf("  tailg: ERROR %s\n", terr)
@@ -499,6 +529,9 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 	}
 	eng := core.NewAlertEngine(filepath.Join(alertDir, "alerts_state.json"), c.Watch.Milestones, c.Watch.LowPercent)
 	var xsBatt *tower.BattSample
+	var xsBattNo string
+	var sczxBatt *tower.BattSample
+	var sczxBattNo string
 
 	if app.XiaohaConfigured() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -512,8 +545,19 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 			charging := sn.ChargeStat == 1
 			active = charging || sn.Current > 0.05 || sn.Current < -0.05
 			xsBatt = xiaohaBattSample(int(sn.SOC), sn.ChargeStat, sn.Current)
+			xsBattNo = no
 			fmt.Printf("%s xiaoha %.2fV %.1fA SOC %.0f%% charging=%v\n", time.Now().Format("15:04:05"), sn.Volt, sn.Current, sn.SOC, charging)
 			daemonLog("遥测状态", fmt.Sprintf("小哈 %s SOC %.0f%% %.2fV %.1fA %d串", no, sn.SOC, sn.Volt, sn.Current, len(sn.Cells)))
+			if b, e := json.Marshal(map[string]any{
+				"OK": true, "XVolt": sn.Volt, "XSOC": sn.SOC, "XCurrent": sn.Current,
+				"XChargeStat": sn.ChargeStat, "XRemain": sn.Remain, "XEndurance": sn.Endurance,
+				"XBatteryNo": no, "XReport": sn.Report, "XSource": "xiaoha",
+			}); e == nil {
+				if st, e := store.Open(""); e == nil {
+					_ = st.SaveLatest("gui_snapshot_xiaoha", time.Now().Unix(), b)
+					st.Close()
+				}
+			}
 			if st, e := store.Open(""); e == nil {
 				_ = st.AddBatterySample(store.Sample{TS: time.Now().Unix(), Volt: sn.Volt, SOC: sn.SOC, Current: sn.Current, ChargeStatus: sn.ChargeStat, BatteryNo: no, Report: sn.Report, Remain: sn.Remain, Endurance: sn.Endurance})
 				st.Close()
@@ -534,7 +578,7 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 				HasTemp:    sn.EnvTemp != 0 || sn.MosTemp != 0,
 			}
 			msgs := eng.EvaluateWith(sample, rules, filepath.Join(alertDir, "alerts_state.json"))
-			rt := core.NewRideTracker(filepath.Join(alertDir, "ride_state.json"), core.RideConfigFromConfig(c))
+			rt := core.NewRideTracker(core.RideStatePathFor(alertDir, no), core.RideConfigFromConfig(c))
 			rideMsgs, rideRec := rt.FeedResult(core.RideSample{TS: time.Now().Unix(), Current: sn.Current, SOC: sn.SOC, Cap: core.ParseAh(sn.Remain), Volt: sn.Volt}, charging)
 			if rideRec != nil {
 				if st, err := store.Open(""); err == nil {
@@ -562,6 +606,108 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 					}
 				}
 				fmt.Printf("%s 推送告警: %s → %s\n", time.Now().Format("15:04:05"), m, strings.Join(parts, " · "))
+			}
+		}
+	}
+	if app.SczxConfigured() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ss, _, e := app.SczxSnapshot(ctx)
+		cancel()
+		if e != nil {
+			fmt.Printf("%s sczx ERROR %v\n", time.Now().Format("15:04:05"), e)
+			daemonLog("错误", "闪充智行在线刷新失败: "+e.Error())
+			xErr = true
+		} else {
+			charging := ss.Charging
+			if charging || ss.Current > 0.05 || ss.Current < -0.05 {
+				active = true
+			}
+			if ss.Online {
+				status := "0"
+				if charging {
+					status = "1"
+				}
+				sczxBatt = &tower.BattSample{SOC: int(math.Round(ss.SOC)), HasSOC: true, Status: status, Current: ss.Current, HasCurrent: true}
+				sczxBattNo = ss.SN
+			}
+			ts := time.Now().Unix()
+			if !ss.UploadedAt.IsZero() {
+				ts = ss.UploadedAt.Unix()
+			}
+			norm := 0
+			if charging {
+				norm = 1
+			}
+			fmt.Printf("%s sczx %.2fV %.2fA SOC %.0f%% charging=%v status=%s\n", time.Now().Format("15:04:05"), ss.Voltage, ss.Current, ss.SOC, charging, ss.StatusText)
+			daemonLog("遥测状态", fmt.Sprintf("闪充智行 %s SOC %.0f%% %.2fV %.2fA %s", ss.SN, ss.SOC, ss.Voltage, ss.Current, ss.StatusText))
+			// GUI 后台服务模式通过 latest.gui_snapshot 读取当前快照。
+			if b, e := json.Marshal(map[string]any{
+				"OK": true, "XVolt": ss.Voltage, "XSOC": ss.SOC, "XCurrent": ss.Current,
+				"XChargeStat": norm, "XRemain": ss.Remain, "XEndurance": fmt.Sprintf("%.0fkm", ss.RangeKm),
+				"XBatteryNo": ss.SN, "XReport": ss.UploadTimeRaw, "XSource": "sczx",
+				"XStatusRaw": ss.Status, "XStatusText": ss.StatusText, "XOnline": ss.Online, "XUploadUnix": ts,
+				"XBatteryID": ss.BatteryID, "XBmsSn": ss.BMSSN, "XProviderID": ss.ProviderID, "XBmsType": ss.BMSType,
+			}); e == nil {
+				if st, e := store.Open(""); e == nil {
+					_ = st.SaveLatest("gui_snapshot_sczx", time.Now().Unix(), b)
+					st.Close()
+				}
+			}
+			if st, e := store.Open(""); e == nil {
+				_ = st.AddBatterySample(store.Sample{TS: ts, Volt: ss.Voltage, SOC: ss.SOC, Current: ss.Current, ChargeStatus: norm, BatteryNo: ss.SN, Report: ss.UploadTimeRaw, Remain: ss.Remain, Endurance: fmt.Sprintf("%.0fkm", ss.RangeKm)})
+				st.Close()
+			}
+			// 离线不是「充电结束」：不喂告警/骑行/自动停桩状态机。
+			if ss.Online {
+				capAh := 0.0
+				if ss.SOC >= 5 && ss.SOC <= 100 && ss.RemainingAh > 0 {
+					capAh = ss.RemainingAh / (ss.SOC / 100)
+				}
+				rules := core.ResolveAlertRules(c)
+				sample := core.AlertSample{
+					BatteryNo:  ss.SN,
+					Volt:       ss.Voltage,
+					Current:    ss.Current,
+					SOC:        ss.SOC,
+					ChargeStat: norm,
+					Charging:   charging,
+					Remain:     ss.Remain,
+					Endurance:  fmt.Sprintf("%.0fkm", ss.RangeKm),
+					CapacityAh: capAh,
+					EnvTemp:    ss.EnvTempC,
+					MosTemp:    ss.MosTempC,
+					HasTemp:    true,
+				}
+				msgs := eng.EvaluateWith(sample, rules, filepath.Join(alertDir, "alerts_state.json"))
+				rt := core.NewRideTracker(core.RideStatePathFor(alertDir, ss.SN), core.RideConfigFromConfig(c))
+				rideMsgs, rideRec := rt.FeedResult(core.RideSample{TS: time.Now().Unix(), Current: ss.Current, SOC: ss.SOC, Cap: ss.RemainingAh, Volt: ss.Voltage}, charging)
+				if rideRec != nil {
+					if st, err := store.Open(""); err == nil {
+						_ = st.AddRideRecord(store.RideRecord{
+							StartTS: rideRec.StartTS, EndTS: rideRec.EndTS, Duration: rideRec.Duration,
+							StartSOC: rideRec.StartSOC, EndSOC: rideRec.EndSOC,
+							StartCap: rideRec.StartCap, EndCap: rideRec.EndCap,
+							StartVolt: rideRec.StartVolt, EndVolt: rideRec.EndVolt,
+							UsedAh: rideRec.UsedAh, UsedKWh: rideRec.UsedKWh,
+						})
+						_ = st.Close()
+					}
+				}
+				msgs = append(msgs, rideMsgs...)
+				for _, m := range msgs {
+					parts := []string{}
+					for _, r := range notify.PushResults(c.Notify, m) {
+						if !r.Configured {
+							continue
+						}
+						if r.Err == nil {
+							parts = append(parts, r.Channel+" ✓")
+						} else {
+							parts = append(parts, r.Channel+" ✗")
+						}
+					}
+					fmt.Printf("%s 推送告警: %s → %s\n", time.Now().Format("15:04:05"), m, strings.Join(parts, " · "))
+				}
 			}
 		}
 	}
@@ -611,7 +757,11 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 		} else {
 			sn := tower.SnapshotFromData(d)
 			fmt.Printf("%s tower %s\n", time.Now().Format("15:04:05"), sn.Text())
-			if v := daemonTowerGuard.feed(sn, xsBatt); v != nil {
+			bmsBatt := xsBatt
+			if bmsBatt == nil {
+				bmsBatt = sczxBatt
+			}
+			if v := daemonTowerGuard.feed(sn, bmsBatt); v != nil {
 				fmt.Printf("%s tower STOP [%s] %s\n", time.Now().Format("15:04:05"), v.Source, v.Reason)
 				ctx2, c2 := context.WithTimeout(context.Background(), 20*time.Second)
 				e := app.TowerClient().EndCharge(ctx2, sn.PlugID, sn.OrderNum, true)
@@ -627,8 +777,15 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 			}
 		}
 	}
-	if xsBatt != nil && daemonXiaohaAutoStop.ShouldCheck(xsBatt.Status == "1", float64(xsBatt.SOC)) {
-		for _, ev := range daemonXiaohaAutoStop.Step(context.Background(), c, xsBatt, "tower") {
+	for _, bt := range []struct {
+		source string
+		no     string
+		batt   *tower.BattSample
+	}{{"xiaoha", xsBattNo, xsBatt}, {"sczx", sczxBattNo, sczxBatt}} {
+		if bt.batt == nil || !daemonXiaohaAutoStop.ShouldCheck(bt.batt.Status == "1", float64(bt.batt.SOC)) {
+			continue
+		}
+		for _, ev := range daemonXiaohaAutoStop.StepForBattery(context.Background(), c, bt.source, bt.no, bt.batt, "tower") {
 			if ev.OK {
 				fmt.Printf("%s %s 已结束桩侧订单 %s（%s）\n", time.Now().Format("15:04:05"), ev.Platform, ev.OrderID, ev.AccName)
 				daemonLog("提醒", fmt.Sprintf("已自动结束桩侧订单 %s（%s · %s）：%s", ev.OrderID, ev.Label, ev.AccName, ev.Reason))

@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"evwatch/internal/config"
 	"evwatch/internal/source/pile"
+	"evwatch/internal/source/sczx"
 	"evwatch/internal/source/tower"
 	"evwatch/internal/source/xiaoha"
 )
@@ -18,6 +20,7 @@ type loginCenterState struct {
 	xPhone, xCode, xSSID *ui.Signal[string]
 	tPhone, tCode        *ui.Signal[string]
 	tgPhone              *ui.Signal[string]
+	scPhone, scCode      *ui.Signal[string]
 	pPhone, hToken       *ui.Signal[string]
 	clToken              *ui.Signal[string]
 	lfUserID, lfOpenID   *ui.Signal[string]
@@ -32,6 +35,7 @@ type loginCenterState struct {
 var loginCenter = &loginCenterState{
 	xPhone: ui.NewSignal(""), xCode: ui.NewSignal(""), xSSID: ui.NewSignal(""),
 	tPhone: ui.NewSignal(""), tCode: ui.NewSignal(""), tgPhone: ui.NewSignal(""),
+	scPhone: ui.NewSignal(""), scCode: ui.NewSignal(""),
 	pPhone: ui.NewSignal(""), hToken: ui.NewSignal(""),
 	clToken: ui.NewSignal(""), lfUserID: ui.NewSignal(""), lfOpenID: ui.NewSignal(""),
 	note: ui.NewSignal(""), asNew: ui.NewSignal(false), targetNote: ui.NewSignal(""),
@@ -54,6 +58,8 @@ func loginFormLabel(v string) string {
 		return "雷风（充电平台）"
 	case "tailg":
 		return "台铃 TAILG（整车电压）"
+	case "sczx":
+		return "闪充智行（电池 BMS）"
 	default:
 		return v
 	}
@@ -93,7 +99,7 @@ func (a *app) loginCenterView() {
 			// 1. 登录表单卡：选平台 → 只看一张表单
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.Text("登录 / 添加账号").Style(s.FontWeight(s.Bold))
-				ui.SelectNamed(loginCenter.formTab, []string{"xiaoha", "tower", "pile", "huiming", "chargeland", "lfcharge", "tailg"}, loginFormLabel).Label("选择平台").Style(s.Width(s.Fill), s.MaxWidth(360))
+				ui.SelectNamed(loginCenter.formTab, []string{"xiaoha", "sczx", "tower", "pile", "huiming", "chargeland", "lfcharge", "tailg"}, loginFormLabel).Label("选择平台").Style(s.Width(s.Fill), s.MaxWidth(360))
 				ui.Show(func() bool { return prepareNeedsAsNew(loginCenter.formTab.Get()) }, func() {
 					ui.Switch(loginCenter.asNew, "作为新账号添加（不覆盖已登录的其他号）")
 				})
@@ -115,6 +121,8 @@ func (a *app) loginCenterView() {
 						a.loginLfchargeForm()
 					case "tailg":
 						a.loginTailgForm()
+					case "sczx":
+						a.loginScxzForm()
 					default:
 						a.loginXiaohaForm()
 					}
@@ -218,6 +226,101 @@ func (a *app) loginXiaohaForm() {
 		ui.PrimaryButton("小哈登录").OnClick(func() { loginCenter.loginXiaoh(a) })
 	})
 	ui.Text("登录成功自动保存 token/ticket，仪表盘就能拉电量了。").Style(small)
+}
+
+func (a *app) loginScxzForm() {
+	ui.Text("闪充智行 · 短信登录").Style(s.FontWeight(s.Bold))
+	ui.Text(func() string {
+		_ = loginCenter.note.Get()
+		c := loadSourcesConfig()
+		status := "状态：未登录"
+		if c.Str("sczx", "token") != "" {
+			status = "状态：已配置凭证"
+		}
+		phone := c.Str("sczx", "mobile")
+		if phone != "" {
+			status += " · 手机号 " + a.dispMobile(phone)
+		}
+		return status
+	}).Style(muted)
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.scPhone).Label("手机号").Placeholder("闪充智行登录手机号").Style(s.Width(200))
+		ui.Button("发验证码").OnClick(func() { loginCenter.sendSczx(a) })
+	})
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.TextInput(loginCenter.scCode).Label("验证码").Placeholder("6 位验证码").Style(s.Width(200))
+		ui.PrimaryButton("闪充智行登录").OnClick(func() { loginCenter.loginSczx(a) })
+	})
+	ui.Text("登录成功自动保存闪充智行 token / 手机号；token 失效且开启「自动续签」时，会用已保存手机号发码并等收码后自动重登。").Style(small)
+}
+
+func (l *loginCenterState) sendSczx(a *app) {
+	uctx := ui.Current()
+	c := loadSourcesConfig()
+	phone := strings.TrimSpace(l.scPhone.Get())
+	if phone == "" {
+		phone = strings.TrimSpace(c.Str("sczx", "mobile"))
+	}
+	if phone == "" {
+		l.noteLater(uctx, "请先填写闪充智行手机号")
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := sczx.New(c).SendCode(ctx, phone); err != nil {
+			l.noteLater(uctx, "闪充智行发码失败: "+err.Error())
+			return
+		}
+		// 记下手机号供自动续签使用（发码成功才保存，避免误填）。
+		c2 := loadSourcesConfig()
+		c2.Src("sczx")["mobile"] = phone
+		_ = c2.Save(effectiveConfigPath())
+		l.noteLater(uctx, "闪充智行验证码已发送，请查收短信后填验证码")
+	}()
+}
+
+func (l *loginCenterState) loginSczx(a *app) {
+	uctx := ui.Current()
+	c := loadSourcesConfig()
+	phone := strings.TrimSpace(l.scPhone.Get())
+	if phone == "" {
+		phone = strings.TrimSpace(c.Str("sczx", "mobile"))
+	}
+	code := strings.TrimSpace(l.scCode.Get())
+	if phone == "" || code == "" {
+		l.noteLater(uctx, "请填写闪充智行手机号和 6 位验证码")
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		res, err := sczx.New(c).LoginSMS(ctx, phone, code)
+		if err != nil {
+			l.noteLater(uctx, "闪充智行登录失败: "+err.Error())
+			return
+		}
+		c2 := loadSourcesConfig()
+		m := c2.Src("sczx")
+		m["token"] = res.Token
+		m["mobile"] = phone
+		if res.UID != 0 {
+			m["uid"] = res.UID
+		}
+		m["obtained_at"] = time.Now().Format("2006-01-02 15:04:05")
+		if err := c2.Save(effectiveConfigPath()); err != nil {
+			l.noteLater(uctx, "闪充智行登录成功但保存失败: "+err.Error())
+			return
+		}
+		uctx.Post(func() {
+			l.note.Set("闪充智行登录成功，已保存 token")
+			l.scCode.Set("")
+			a.srcVersion.Set(a.srcVersion.Peek() + 1)
+			if b, ok := a.selectedDashBattery(); ok && b.Source == "sczx" {
+				a.refreshScxzOnline()
+			}
+		})
+	}()
 }
 
 func (a *app) loginTailgForm() {
@@ -343,6 +446,7 @@ func (a *app) loginPileForm() {
 		ui.TextInput(loginCenter.pPhone).Label("手机号").Placeholder("输入麦希充手机号").Style(s.Width(200))
 		ui.Button("麦希充登录").OnClick(func() { loginCenter.loginPile(a) })
 	})
+	ui.Text("说明：麦希充的 checkPhoneNumber 接口仅凭手机号直接换 token，没有短信验证码环节。").Style(small)
 }
 
 func (a *app) loginHuimingForm() {

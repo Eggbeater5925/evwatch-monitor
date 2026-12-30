@@ -41,13 +41,16 @@ type LogEntry struct {
 }
 
 type Status struct {
-	OK         bool       `json:"ok"`
-	PID        int        `json:"pid"`
-	Version    string     `json:"version"`
-	Active     bool       `json:"active"`
-	PollMode   string     `json:"poll_mode,omitempty"`
-	LastTickAt int64      `json:"last_tick_at"`
-	Logs       []LogEntry `json:"logs,omitempty"`
+	OK         bool   `json:"ok"`
+	PID        int    `json:"pid"`
+	Version    string `json:"version"`
+	Active     bool   `json:"active"`
+	PollMode   string `json:"poll_mode,omitempty"`
+	LastTickAt int64  `json:"last_tick_at"`
+	// SupportsSczx reports that this daemon can poll the 闪充智行 (sczx) BMS
+	// source and writes its snapshot for the GUI. Older daemons omit it.
+	SupportsScxz bool       `json:"supports_sczx,omitempty"`
+	Logs         []LogEntry `json:"logs,omitempty"`
 }
 
 type Server struct {
@@ -147,13 +150,14 @@ func (s *Server) snapshotStatus() Status {
 	defer s.mu.Unlock()
 	logs := append([]LogEntry(nil), s.logs...)
 	return Status{
-		OK:         true,
-		PID:        os.Getpid(),
-		Version:    s.version,
-		Active:     s.active,
-		PollMode:   s.pollMode,
-		LastTickAt: s.lastTickAt,
-		Logs:       logs,
+		OK:           true,
+		PID:          os.Getpid(),
+		Version:      s.version,
+		Active:       s.active,
+		PollMode:     s.pollMode,
+		LastTickAt:   s.lastTickAt,
+		SupportsScxz: true,
+		Logs:         logs,
 	}
 }
 

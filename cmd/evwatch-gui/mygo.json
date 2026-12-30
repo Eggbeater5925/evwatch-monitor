@@ -12,6 +12,9 @@
     "extensions": [
       {
         "path": "build/ios-ext/EvwatchLiveActivity.appex"
+      },
+      {
+        "path": "build/ios-ext/EvwatchBatteryWidgets.appex"
       }
     ]
   },

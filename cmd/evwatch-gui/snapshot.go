@@ -21,6 +21,17 @@ type snapshot struct {
 	XEndurance  string
 	XBatteryNo  string
 	XReport     string
+	// Extended fields for BMS sources whose native state differs from xiaoha
+	// (currently 闪充智行 sczx). Zero values keep old snapshots compatible.
+	XSource     string
+	XStatusRaw  int
+	XStatusText string
+	XOnline     bool
+	XUploadUnix int64
+	XBatteryID  int64
+	XBmsSn      string
+	XProviderID int
+	XBmsType    int
 
 	// 台铃 snapshot
 	TVolt  float64

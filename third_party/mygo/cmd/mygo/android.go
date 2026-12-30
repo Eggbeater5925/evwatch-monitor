@@ -749,6 +749,12 @@ func (t *androidToolchain) gradle(ctx context.Context, c, dc *Config, dir, work,
 	if err != nil {
 		return err
 	}
+	// Plugin resources live in the :mygo library module, where the plugin's
+	// Kotlin (package dev.mygo) sees its generated R class. Android's manifest
+	// merger resolves @xml/@layout references from the library in the app.
+	if err := plugins.writeResources(filepath.Join(dir, "mygo", "src", "main", "res")); err != nil {
+		return err
+	}
 	if err := plugins.writeKotlin(filepath.Join(dir, "mygo", "src", "main", "java", "dev", "mygo")); err != nil {
 		return err
 	}

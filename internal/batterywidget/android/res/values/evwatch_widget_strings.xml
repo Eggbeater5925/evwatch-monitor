@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="evwatch_widget_desc">查看电池电量、电压、电流和充电状态；点按打开 evwatch 刷新</string>
+</resources>

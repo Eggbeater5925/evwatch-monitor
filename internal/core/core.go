@@ -5,12 +5,14 @@ package core
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"evwatch/internal/config"
 	"evwatch/internal/source/chargeland"
 	"evwatch/internal/source/huiming"
 	"evwatch/internal/source/lfcharge"
 	"evwatch/internal/source/pile"
+	"evwatch/internal/source/sczx"
 	"evwatch/internal/source/tailg"
 	"evwatch/internal/source/tower"
 	"evwatch/internal/source/xiaoha"
@@ -64,6 +66,88 @@ func (a *App) XiaohaSnapshot(ctx context.Context) (xiaoha.Snapshot, string, erro
 		return xiaoha.Snapshot{}, no, err
 	}
 	return sn, no, nil
+}
+
+// SczxCredentials returns the 闪充智行 token config.
+func (a *App) SczxCredentials() sczx.Credentials { return sczx.CredentialsFromConfig(a.Cfg) }
+
+// SczxConfigured reports whether a 闪充智行 token is configured.
+func (a *App) SczxConfigured() bool { return a.SczxCredentials().Token != "" }
+
+func (a *App) SczxClient() *sczx.Client { return sczx.New(a.Cfg) }
+
+// SczxBatteryNo resolves the battery SN for the 闪充智行 source:
+//  1. Sources["sczx"].battery_sn (CLI fallback);
+//  2. the first Battery with Source=="sczx" and a non-empty BatteryNo;
+//  3. otherwise GET bind/list and accept it only if exactly one bound battery
+//     (outer status==1). Multiple candidates are an error, never guess.
+func (a *App) SczxBatteryNo(ctx context.Context) (string, error) {
+	cred := a.SczxCredentials()
+	if cred.BatterySN != "" {
+		return cred.BatterySN, nil
+	}
+	if a.Cfg != nil {
+		for _, b := range a.Cfg.Batteries {
+			if b.Source == "sczx" && strings.TrimSpace(b.BatteryNo) != "" {
+				return strings.TrimSpace(b.BatteryNo), nil
+			}
+		}
+	}
+	if cred.Token == "" {
+		return "", fmt.Errorf("sczx: token 未配置")
+	}
+	list, err := a.SczxClient().BindList(ctx)
+	if err != nil {
+		return "", err
+	}
+	var bound []sczx.Battery
+	for _, b := range list {
+		if b.Status == 1 && strings.TrimSpace(b.SN) != "" {
+			bound = append(bound, b)
+		}
+	}
+	if len(bound) == 1 {
+		return bound[0].SN, nil
+	}
+	if len(bound) == 0 {
+		return "", fmt.Errorf("sczx: 没有已绑定电池")
+	}
+	var names []string
+	for _, b := range bound {
+		names = append(names, maskSN(b.SN))
+	}
+	return "", fmt.Errorf("sczx: 有多块已绑定电池（%s），请在电池配置中填写 BatteryNo/SN", strings.Join(names, "、"))
+}
+
+func maskSN(s string) string {
+	if len(s) <= 8 {
+		return s
+	}
+	return s[:4] + "…" + s[len(s)-4:]
+}
+
+// SczxSnapshot fetches the 闪充智行 snapshot using the resolved battery SN.
+func (a *App) SczxSnapshot(ctx context.Context) (sczx.Snapshot, string, error) {
+	sn, err := a.SczxBatteryNo(ctx)
+	if err != nil {
+		return sczx.Snapshot{}, "", err
+	}
+	snapshot, err := a.SczxClient().Snapshot(ctx, sn)
+	if err != nil {
+		return sczx.Snapshot{}, sn, err
+	}
+	return snapshot, sn, nil
+}
+
+// SczxSnapshotFor fetches one explicitly named battery (GUI has one Battery
+// per row; a blank sn falls back to SczxSnapshot's resolution).
+func (a *App) SczxSnapshotFor(ctx context.Context, sn string) (sczx.Snapshot, error) {
+	sn = strings.TrimSpace(sn)
+	if sn == "" {
+		s, _, err := a.SczxSnapshot(ctx)
+		return s, err
+	}
+	return a.SczxClient().Snapshot(ctx, sn)
 }
 
 func (a *App) TailgCredentials() tailg.Credentials { return tailg.CredentialsFromConfig(a.Cfg) }

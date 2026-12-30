@@ -52,7 +52,7 @@ type ChargeCfg struct {
 }
 
 func DefaultChargeCfg() *ChargeCfg {
-	return &ChargeCfg{SlopeWindowMin: 15, RiseWindowMin: 45, SlopeMinSpan: 5, SlopeMinSamples: 4, Rising: 1.5e-4, FlatConfirmMin: 8, HoldMinutes: 25, HoldMinutesUnknown: 90, FullDropUnknown: 0.05, DropTol: 0.8, FullHoldMaxH: 6, SessionGapMin: 30, AtPeakK: 0.985, AtPeakMaxMin: 30, KeepPeaks: 30}
+	return &ChargeCfg{SlopeWindowMin: 15, RiseWindowMin: 45, SlopeMinSpan: 5, SlopeMinSamples: 4, Rising: 1.5e-4, FlatConfirmMin: 8, HoldMinutes: 25, HoldMinutesUnknown: 90, FullDropUnknown: 0.05, DropTol: 0.8, FullHoldMaxH: 0.5, SessionGapMin: 30, AtPeakK: 0.985, AtPeakMaxMin: 30, KeepPeaks: 30}
 }
 
 type PackProfile struct {

@@ -13,6 +13,7 @@ import (
 	"evwatch/internal/core"
 	tg "evwatch/internal/source/tailg"
 	xs "evwatch/internal/source/xiaoha"
+	"evwatch/internal/store"
 )
 
 // bridge from the (still old-shaped) GUI to internal/core + internal/source.
@@ -141,7 +142,12 @@ func (a *app) evaluateAlerts(sn snapshot) []string {
 }
 
 func sharedRideStatePath() string {
-	return filepath.Join(filepath.Dir(effectiveConfigPath()), "ride_state.json")
+	return core.RideStatePathFor(filepath.Dir(effectiveConfigPath()), "")
+}
+
+// rideStatePathFor scopes in-progress ride state by the BMS battery SN.
+func rideStatePathFor(no string) string {
+	return core.RideStatePathFor(filepath.Dir(effectiveConfigPath()), no)
 }
 
 // evaluateRide 骑行记录（移植贡献提交 497a539）：车启动/关闭时返回「本次行驶」汇总文案，并将结束的行程写入 SQLite。
@@ -150,7 +156,8 @@ func (a *app) evaluateRide(sn snapshot) []string {
 	if !cfg.Enabled {
 		return nil
 	}
-	tr := core.NewRideTracker(sharedRideStatePath(), cfg)
+	path := rideStatePathFor(sn.XBatteryNo)
+	tr := core.NewRideTracker(path, cfg)
 	msgs, rec := tr.FeedResult(core.RideSample{
 		TS:      time.Now().Unix(),
 		Current: sn.XCurrent,
@@ -162,37 +169,76 @@ func (a *app) evaluateRide(sn snapshot) []string {
 		saveRideRecordDB(*rec)
 		a.rideRecords.Set(loadRideRecordsDB(200))
 	}
-	a.rideActive.Set(core.LoadRideState(sharedRideStatePath()))
+	if a.viewingBattery(sn.XSource, sn.XBatteryNo) {
+		a.rideActive.Set(core.LoadRideState(path))
+	}
 	return msgs
 }
 
-// settleIdleRide 当电池离线/休眠导致长期无新采样时，按最后观测时间检查是否已超过静默阈值并自动结算。
+// settleIdleRide settles idle in-progress rides for every configured BMS
+// battery independently (state files are keyed by battery SN).
 func (a *app) settleIdleRide() []string {
 	cfg := core.RideConfigFromConfig(loadSourcesConfig())
 	if !cfg.Enabled {
 		return nil
 	}
-	tr := core.NewRideTracker(sharedRideStatePath(), cfg)
+	c := loadSourcesConfig()
+	seen := map[string]bool{}
+	var msgs []string
+	for _, b := range c.Batteries {
+		if b.Source != "xiaoha" && b.Source != "sczx" {
+			continue
+		}
+		no := strings.TrimSpace(b.BatteryNo)
+		if no == "" || seen[no] {
+			continue
+		}
+		seen[no] = true
+		msgs = append(msgs, a.settleIdleRideFor(no)...)
+	}
+	a.loadRideActiveForCurrent()
+	return msgs
+}
+
+func (a *app) settleIdleRideFor(no string) []string {
+	cfg := core.RideConfigFromConfig(loadSourcesConfig())
+	if !cfg.Enabled {
+		return nil
+	}
+	tr := core.NewRideTracker(rideStatePathFor(no), cfg)
 	msgs, rec := tr.FinishIfIdle(time.Now().Unix())
 	if rec != nil {
 		saveRideRecordDB(*rec)
-		a.rideActive.Set(core.LoadRideState(sharedRideStatePath()))
 		a.rideRecords.Set(loadRideRecordsDB(200))
 	}
 	return msgs
 }
 
-// finishRideNow 手动立即结算当前进行中的骑行记录。
+func (a *app) loadRideActiveForCurrent() {
+	b, ok := a.selectedDashBattery()
+	if !ok || (b.Source != "xiaoha" && b.Source != "sczx") {
+		a.rideActive.Set(core.RideState{})
+		return
+	}
+	a.rideActive.Set(core.LoadRideState(rideStatePathFor(b.BatteryNo)))
+}
+
+// finishRideNow 手动立即结算当前查看电池正在进行的骑行记录。
 func (a *app) finishRideNow() ([]string, *core.RideRecord) {
 	cfg := core.RideConfigFromConfig(loadSourcesConfig())
 	if !cfg.Enabled {
 		cfg.Enabled = true
 	}
-	tr := core.NewRideTracker(sharedRideStatePath(), cfg)
+	no := ""
+	if b, ok := a.selectedDashBattery(); ok && (b.Source == "xiaoha" || b.Source == "sczx") {
+		no = b.BatteryNo
+	}
+	path := rideStatePathFor(no)
+	tr := core.NewRideTracker(path, cfg)
 	msgs, rec := tr.FinishNow()
 	if rec != nil {
 		saveRideRecordDB(*rec)
-		a.rideActive.Set(core.LoadRideState(sharedRideStatePath()))
+		a.rideActive.Set(core.LoadRideState(path))
 		a.rideRecords.Set(loadRideRecordsDB(200))
 	}
 	return msgs, rec
@@ -212,6 +258,28 @@ type historyPoint = core.HistoryPoint
 
 func loadHistory(root string, window time.Duration, maxPoints int) []historyPoint {
 	return loadHistoryDB(window, maxPoints)
+}
+
+// loadHistoryForBattery restricts the voltage history to one battery SN so
+// 闪充智行 (sczx) values never mix with a 小哈/台铃 battery's history.
+func loadHistoryForBattery(root string, window time.Duration, maxPoints int, batteryNo string) []historyPoint {
+	if strings.TrimSpace(batteryNo) == "" {
+		return loadHistory(root, window, maxPoints)
+	}
+	st, err := store.Open("")
+	if err != nil {
+		return nil
+	}
+	defer st.Close()
+	xs, err := st.BatteryHistoryFor(time.Now().Add(-window).Unix(), maxPoints, strings.TrimSpace(batteryNo))
+	if err != nil {
+		return nil
+	}
+	out := make([]historyPoint, 0, len(xs))
+	for _, x := range xs {
+		out = append(out, historyPoint{TS: x.TS, Volt: x.Volt})
+	}
+	return out
 }
 
 func isTailgOfflineErr(err error) bool {

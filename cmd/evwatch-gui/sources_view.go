@@ -31,7 +31,7 @@ func effectiveConfigPath() string {
 }
 
 var (
-	bmsSources    = []string{"xiaoha", "tailg"}
+	bmsSources    = []string{"xiaoha", "tailg", "sczx"}
 	platformOrder = []string{"tower", "pile", "huiming", "chargeland", "lfcharge"}
 )
 
@@ -53,6 +53,8 @@ func bmsSourceLabel(v string) string {
 		return "小哈智电（BMS 电量/电流）"
 	case "tailg":
 		return "台铃 TAILG（整车电压）"
+	case "sczx":
+		return "闪充智行（BMS 电量/电流/状态）"
 	default:
 		return v
 	}
@@ -97,6 +99,7 @@ type batteryDraft struct {
 	name      *ui.Signal[string]
 	source    *ui.Signal[string]
 	batteryNo *ui.Signal[string]
+	sczxToken *ui.Signal[string]
 	accs      map[string]*ui.Signal[bool] // account.ID -> 是否绑定这块电池
 	status    *ui.Signal[string]
 }
@@ -115,6 +118,7 @@ func newBatteryDraft(b config.Battery, c *config.Config) *batteryDraft {
 		name:      ui.NewSignal(name),
 		source:    ui.NewSignal(src),
 		batteryNo: ui.NewSignal(b.BatteryNo),
+		sczxToken: ui.NewSignal(strings.TrimSpace(c.Str("sczx", "token"))),
 		accs:      map[string]*ui.Signal[bool]{},
 		status:    ui.NewSignal(""),
 	}
@@ -322,12 +326,20 @@ func (a *app) sourcesView() {
 					ui.Text("BMS 来源（从哪读电量）").Style(fieldLabel)
 					ui.SelectNamed(d.source, bmsSources, bmsSourceLabel).Style(s.Width(s.Fill), s.MaxWidth(380))
 					ui.Text(func() string {
-						if d.source.Get() == "tailg" {
+						switch d.source.Get() {
+						case "tailg":
 							return "备注编号（台铃按账号自动识别电池，可留空）"
+						case "sczx":
+							return "电池编号 / SN（闪充智行必填；可留空仅在账号仅 1 块绑定时自动识别）"
 						}
 						return "电池编号 / SN（小哈多电池指定用，可留空自动读；脱敏时圆点显示）"
 					}).Style(fieldLabel)
 					ui.TextInput(d.batteryNo).Password(func() bool { return a.privacyOn.Get() }).Label("电池编号SN").Placeholder("可留空").Style(s.Width(s.Fill), s.MaxWidth(380))
+					ui.Show(func() bool { return d.source.Get() == "sczx" }, func() {
+						ui.Text("闪充智行 token（粘贴抓包请求头 Authori-zation 去掉 TOKEN_USER: 前缀后的值）").Style(fieldLabel)
+						ui.TextInput(d.sczxToken).Password(func() bool { return a.privacyOn.Get() }).Label("闪充智行 token").Placeholder("32 位十六进制 token").Style(s.Width(s.Fill), s.MaxWidth(380))
+						ui.Text("保存这块电池时会一并保存闪充智行 token；token 过期后重新抓包替换。").Style(small)
+					})
 
 					ui.Divider()
 					ui.Show(func() bool { return d.source.Get() == "tailg" }, a.tailgStrategyPanel)
@@ -442,11 +454,12 @@ func (a *app) saveSourceBattery(id string) {
 		}
 	}
 	batNo := strings.TrimSpace(d.batteryNo.Peek())
+	src := d.source.Peek()
 	found := false
 	for i := range c.Batteries {
 		if c.Batteries[i].ID == id {
 			c.Batteries[i].Name = name
-			c.Batteries[i].Source = d.source.Peek()
+			c.Batteries[i].Source = src
 			c.Batteries[i].BatteryNo = batNo
 			c.Batteries[i].AccountIDs = ids
 			c.Batteries[i].Platforms = plats
@@ -456,9 +469,12 @@ func (a *app) saveSourceBattery(id string) {
 	}
 	if !found {
 		c.Batteries = append(c.Batteries, config.Battery{
-			ID: id, Name: name, Source: d.source.Peek(), BatteryNo: batNo,
+			ID: id, Name: name, Source: src, BatteryNo: batNo,
 			AccountIDs: ids, Platforms: plats,
 		})
+	}
+	if src == "sczx" {
+		c.Src("sczx")["token"] = strings.TrimSpace(d.sczxToken.Peek())
 	}
 	if err := c.Save(effectiveConfigPath()); err != nil {
 		d.status.Set("保存失败: " + err.Error())

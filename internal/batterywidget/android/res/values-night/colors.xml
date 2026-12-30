@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="evwatch_widget_bg">#0B1220</color>
+    <color name="evwatch_widget_stroke">#1E3A5F</color>
+    <color name="evwatch_widget_text">#F8FAFC</color>
+    <color name="evwatch_widget_muted">#94A3B8</color>
+    <color name="evwatch_widget_volt">#E2E8F0</color>
+    <color name="evwatch_widget_detail">#CBD5E1</color>
+    <color name="evwatch_widget_time">#94A3B8</color>
+    <color name="evwatch_widget_source">#93C5FD</color>
+    <color name="evwatch_widget_accent">#60A5FA</color>
+    <color name="evwatch_widget_green">#34D399</color>
+    <color name="evwatch_widget_icon_bg">#2563EB</color>
+    <color name="evwatch_widget_icon_fg">#FFFFFF</color>
+</resources>

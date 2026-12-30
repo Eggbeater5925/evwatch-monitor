@@ -188,10 +188,10 @@ func TestMobileNavDrawer(t *testing.T) {
 			t.Errorf("drawer missing %q: %q", name, tt.Texts())
 		}
 	}
-	if err := tt.Click("小哈扩展"); err != nil {
+	if err := tt.Click("电池扩展"); err != nil {
 		t.Fatal(err)
 	}
-	if a.tab.Peek() != tabIndex("小哈扩展") || a.drawerOpen.Peek() {
+	if a.tab.Peek() != tabIndex("电池扩展") || a.drawerOpen.Peek() {
 		t.Fatalf("drawer nav did not switch and close: tab=%d open=%v", a.tab.Peek(), a.drawerOpen.Peek())
 	}
 	tt.Frame()

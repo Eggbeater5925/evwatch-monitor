@@ -60,3 +60,33 @@ func TestXiaohaAutoStopEngineStopsOrderOnFull(t *testing.T) {
 		t.Fatal("tracker should be cleared after stop")
 	}
 }
+
+func TestAutoStopTargetsIncludeSczxBattery(t *testing.T) {
+	c := config.Default()
+	acc := c.UpsertAccount("tower", "铁塔", "13800000001", map[string]any{"authorization": "tok"}, true)
+	c.Batteries = []config.Battery{{ID: "b-sc", Name: "闪充智行电池", Source: "sczx", BatteryNo: "SN", AccountIDs: []string{acc.ID}}}
+	targets := XiaohaAutoStopTargets(c)
+	if len(targets) != 1 || targets[0].ID != acc.ID {
+		t.Fatalf("sczx battery should use its bound account, got %+v", targets)
+	}
+}
+
+func TestAutoStopTargetsForBatteryNeverBorrowAnotherBatteryAccount(t *testing.T) {
+	c := config.Default()
+	acc := c.UpsertAccount("tower", "铁塔主号", "13800000001", map[string]any{"authorization": "tok"}, true)
+	c.Batteries = []config.Battery{
+		{ID: "b-xh", Name: "小哈", Source: "xiaoha", BatteryNo: "XH", AccountIDs: []string{acc.ID}},
+		{ID: "b-sc", Name: "闪充", Source: "sczx", BatteryNo: "SC"},
+	}
+	if got := AutoStopTargetsForBattery(c, "sczx", "SC"); len(got) != 0 {
+		t.Fatalf("unbound sczx battery must not borrow xiaoha tower account, got %+v", got)
+	}
+	if got := AutoStopTargetsForBattery(c, "xiaoha", "XH"); len(got) != 1 || got[0].ID != acc.ID {
+		t.Fatalf("bound xiaoha battery should keep its account, got %+v", got)
+	}
+	// StepForBattery on unbound sczx is a no-op.
+	eng := NewXiaohaAutoStopEngine()
+	if ev := eng.StepForBattery(context.Background(), c, "sczx", "SC", &tower.BattSample{SOC: 100, HasSOC: true, Status: "0"}); len(ev) != 0 {
+		t.Fatalf("unbound sczx should produce no events: %+v", ev)
+	}
+}

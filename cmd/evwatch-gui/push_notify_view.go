@@ -319,11 +319,11 @@ func (a *app) pushOverviewCard() {
 							uc.Post(func() { a.pnAllNote.Set(fmt.Sprintf("iOS 通知与锁屏展示已授权 ✓（iOS %d · 活动 %d 个）", st.SDK, st.LiveCount)) })
 						case st.Granted:
 							uc.Post(func() {
-								a.pnAllNote.Set(fmt.Sprintf("iOS 通知已授权（iOS %d · 建议在通知设置中开启「锁定屏幕」）", st.SDK))
+								a.pnAllNote.Set(fmt.Sprintf("iOS 通知已授权（iOS %d · 活动 %d 个 · 建议在通知设置中开启「锁定屏幕」）", st.SDK, st.LiveCount))
 							})
 						default:
 							uc.Post(func() {
-								a.pnAllNote.Set(fmt.Sprintf("iOS 通知未授权（iOS %d · 请点「去开启通知权限」手动打开）", st.SDK))
+								a.pnAllNote.Set(fmt.Sprintf("iOS 通知未授权（iOS %d · 活动 %d 个 · 请点「去开启通知权限」手动打开）", st.SDK, st.LiveCount))
 							})
 						}
 					}()

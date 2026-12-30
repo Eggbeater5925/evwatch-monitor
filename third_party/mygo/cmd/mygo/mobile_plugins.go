@@ -62,6 +62,11 @@ type pluginAndroid struct {
 	Class        string   `json:"class"`
 	Permissions  []string `json:"permissions"`
 	Dependencies []string `json:"dependencies"`
+	// Resources are directories of Android res/ (layouts, drawables, xml,
+	// values) merged into the app's generated res directory, so a plugin's
+	// manifest receivers (for example home-screen widgets) can reference its
+	// own layouts and provider info.
+	Resources []string `json:"resources"`
 	// Application are XML fragments the manifest's <application> takes.
 	Application []string `json:"application"`
 }
@@ -303,4 +308,61 @@ func (ps mobilePlugins) manifestApplication() []string {
 		}
 	}
 	return out
+}
+
+// writeResources copies the Android res directories of plugins into the
+// app's generated res directory. Directories keep their res-relative layout
+// (for example android/res/layout/widget.xml -> res/layout/widget.xml).
+func (ps mobilePlugins) writeResources(res string) error {
+	for _, p := range ps {
+		if p.Android == nil {
+			continue
+		}
+		for _, pat := range p.Android.Resources {
+			if strings.Contains(pat, "..") || filepath.IsAbs(pat) {
+				return fmt.Errorf("plugin %s: resource %q is outside its package", p.ID, pat)
+			}
+			matches, err := filepath.Glob(filepath.Join(p.dir, filepath.FromSlash(pat)))
+			if err != nil {
+				return err
+			}
+			for _, src := range matches {
+				info, err := os.Stat(src)
+				if err != nil {
+					return err
+				}
+				if !info.IsDir() {
+					return fmt.Errorf("plugin %s: resource %q must be a directory", p.ID, pat)
+				}
+				err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+					if err != nil {
+						return err
+					}
+					rel, err := filepath.Rel(src, path)
+					if err != nil {
+						return err
+					}
+					if rel == "." {
+						return nil
+					}
+					dst := filepath.Join(res, rel)
+					if d.IsDir() {
+						return os.MkdirAll(dst, 0o755)
+					}
+					data, err := os.ReadFile(path)
+					if err != nil {
+						return err
+					}
+					if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+						return err
+					}
+					return os.WriteFile(dst, data, 0o644)
+				})
+				if err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }

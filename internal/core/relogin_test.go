@@ -8,6 +8,7 @@ import (
 
 	"evwatch/internal/config"
 	"evwatch/internal/smscode"
+	"evwatch/internal/source/sczx"
 )
 
 func TestReloginTowerUsesFreshCodeAndWritesMultiAccount(t *testing.T) {
@@ -120,5 +121,55 @@ func TestReloginXiaohaUsesSameSSIDAndFiltersKeywords(t *testing.T) {
 	loaded, _ := config.Load(savePath)
 	if loaded.Str("xiaoha", "token") != "xh-tok-new" || loaded.Str("xiaoha", "ticket") != "xh-tkt-new" || loaded.Str("xiaoha", "city_code") != "0755" {
 		t.Fatalf("unexpected xiaoha config saved: %+v", loaded.Src("xiaoha"))
+	}
+}
+
+func TestReloginSczxUsesFreshFlashChargeCode(t *testing.T) {
+	c := config.Default()
+	c.Src("sczx")["mobile"] = "13800138000"
+	c.Src("sczx")["token"] = "old-token"
+	c.Src("sczx")["battery_sn"] = "BT-KEEP-ME"
+	savePath := filepath.Join(t.TempDir(), "config.json")
+	_ = c.Save(savePath)
+	gatePath := filepath.Join(t.TempDir(), "gate.json")
+
+	broker := smscode.NewBroker()
+	broker.Push("【闪充智行】旧验证码 000111")
+
+	oldSend, oldLogin := sczxSendSMS, sczxLoginWithSMS
+	defer func() { sczxSendSMS, sczxLoginWithSMS = oldSend, oldLogin }()
+	sczxSendSMS = func(ctx context.Context, phone string) error {
+		if phone != "13800138000" {
+			t.Errorf("send phone = %q", phone)
+		}
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			broker.Push("【中国铁塔】您的验证码是 123456") // other services must be skipped
+			time.Sleep(20 * time.Millisecond)
+			broker.Push("【闪充智行】验证码 654321 五分钟内有效")
+		}()
+		return nil
+	}
+	sczxLoginWithSMS = func(ctx context.Context, phone, code string) (sczx.LoginResult, error) {
+		if code != "654321" {
+			t.Fatalf("want fresh sczx code 654321, got %q", code)
+		}
+		return sczx.LoginResult{Token: "sczx-tok-new", UID: 100001, Phone: phone}, nil
+	}
+
+	if err := ReloginSczx(context.Background(), c, smscode.LocalSource{Broker: broker}, ReloginOpts{
+		GatePath: gatePath, SavePath: savePath, Timeout: 3 * time.Second,
+	}); err != nil {
+		t.Fatalf("ReloginSczx: %v", err)
+	}
+	loaded, err := config.Load(savePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Str("sczx", "token") != "sczx-tok-new" || loaded.Str("sczx", "mobile") != "13800138000" {
+		t.Fatalf("unexpected sczx config saved: %+v", loaded.Src("sczx"))
+	}
+	if loaded.Str("sczx", "battery_sn") != "BT-KEEP-ME" || loaded.Str("sczx", "obtained_at") == "" {
+		t.Fatalf("battery_sn/obtained_at not preserved: %+v", loaded.Src("sczx"))
 	}
 }

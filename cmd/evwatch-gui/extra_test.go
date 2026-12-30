@@ -14,11 +14,11 @@ func TestXiaohaExtraTab(t *testing.T) {
 	a.snap.Set(testSnapshot())
 	a.cells.Set([]float64{3.28, 3.29, 3.27, 3.30})
 	tt := ui.NewTester(a.view, 980, 900)
-	if err := tt.Click("小哈扩展"); err != nil {
+	if err := tt.Click("电池扩展"); err != nil {
 		t.Fatal(err)
 	}
 	// 默认显示单体电压面板，不显示限流/GPS 面板（避免一坨）
-	for _, want := range []string{"小哈扩展", "单体电压", "充电限流", "定位与工具", "共 4 串", "刷新小哈电池数据"} {
+	for _, want := range []string{"电池扩展 · 小哈智电", "单体电压", "充电限流", "定位与工具", "共 4 串", "刷新小哈电池数据"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q in %q", want, tt.Texts())
 		}
@@ -46,7 +46,7 @@ func TestXiaohaExtraTab(t *testing.T) {
 		t.Error("exact coordinates leaked while privacy on")
 	}
 	if u := tt.Untracked(); len(u) > 0 {
-		t.Errorf("untracked on 小哈扩展: %v", u)
+		t.Errorf("untracked on 电池扩展: %v", u)
 	}
 }
 

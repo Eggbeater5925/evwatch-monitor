@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"evwatch/internal/config"
 	"evwatch/internal/core"
 	"evwatch/internal/smscode"
+	"evwatch/internal/source/sczx"
 )
 
 // 验证码收码与自动续签（跨平台共用部分）：
@@ -24,6 +26,7 @@ import (
 var (
 	reloginTowerFn  = core.ReloginTower
 	reloginXiaohaFn = core.ReloginXiaoha
+	reloginSczxFn   = core.ReloginSczx
 )
 
 var towerAutoReloginGate = struct {
@@ -33,6 +36,12 @@ var towerAutoReloginGate = struct {
 }{lastTry: map[string]time.Time{}, running: map[string]bool{}}
 
 var xiaohaAutoReloginGate = struct {
+	sync.Mutex
+	lastTry time.Time
+	running bool
+}{}
+
+var sczxAutoReloginGate = struct {
 	sync.Mutex
 	lastTry time.Time
 	running bool
@@ -240,6 +249,56 @@ func (a *app) maybeAutoReloginXiaoha(err error) {
 				a.xNote.Set(msg)
 				if err == nil {
 					a.refreshXiaohaOnline()
+				}
+			})
+		}
+	}(c)
+}
+
+// maybeAutoReloginSczx 在闪充智行接口返回 HTTP/业务 401 时，若开启了自动续签、
+// 已保存手机号且有收码源，自动发短信并等含「闪充」关键词的新码重登刷新 token。
+func (a *app) maybeAutoReloginSczx(err error) {
+	if !errors.Is(err, sczx.ErrTokenInvalid) {
+		return
+	}
+	c := loadSourcesConfig()
+	if !c.CodeRelay.AutoRelogin || a.codeBroker == nil {
+		return
+	}
+	mobile := strings.TrimSpace(c.Str("sczx", "mobile"))
+	if mobile == "" {
+		a.logf("提醒", "闪充智行 token 失效，但未保存手机号；请在登录中心填写手机号并重新登录")
+		return
+	}
+	sczxAutoReloginGate.Lock()
+	if sczxAutoReloginGate.running || time.Since(sczxAutoReloginGate.lastTry) < 5*time.Minute {
+		sczxAutoReloginGate.Unlock()
+		return
+	}
+	sczxAutoReloginGate.running = true
+	sczxAutoReloginGate.lastTry = time.Now()
+	sczxAutoReloginGate.Unlock()
+
+	a.logf("提醒", "闪充智行登录失效（401），触发自动短信续签…")
+	go func(baseCfg *config.Config) {
+		e := reloginSczxFn(context.Background(), baseCfg, a.reloginCodeSource(), core.ReloginOpts{
+			Mobile:   mobile,
+			SavePath: effectiveConfigPath(),
+		})
+		sczxAutoReloginGate.Lock()
+		sczxAutoReloginGate.running = false
+		sczxAutoReloginGate.Unlock()
+		msg := "闪充智行自动续签成功，已刷新 token"
+		if e != nil {
+			msg = "闪充智行自动续签未完成: " + e.Error()
+		}
+		a.logf("信息", msg)
+		if a.win != nil {
+			a.win.Update(func() {
+				a.xNote.Set(msg)
+				if e == nil {
+					a.xFailCount.Set(0)
+					a.refreshScxzOnline()
 				}
 			})
 		}

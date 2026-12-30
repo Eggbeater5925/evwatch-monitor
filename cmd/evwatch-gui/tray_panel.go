@@ -187,7 +187,7 @@ func (a *app) trayPanelXiaohaSummary(sn snapshot, name string) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Icon(svgFor("batteryBolt")).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Accent))
 			ui.Text(title).Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1), s.MinWidth(0)))
-			ui.Text(chargeStatusTitle(sn.XChargeStat)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(chargeStatusColor(sn.XChargeStat))))
+			ui.Text(bmsStatusTitle(sn)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(bmsStatusColor(sn))))
 		})
 		ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
 			ui.Text(fmt.Sprintf("%.0f%%", sn.XSOC)).Style(s.Of(s.FontSize(34), s.FontWeight(s.Bold)))
@@ -277,6 +277,8 @@ func trayPanelSourceName(source string) string {
 		return "小哈"
 	case "tailg":
 		return "台铃"
+	case "sczx":
+		return "闪充智行"
 	}
 	return source
 }
@@ -297,10 +299,22 @@ func (a *app) trayPanelBatteries() {
 				active := b.ID == cur.ID
 				sub := trayPanelSourceName(b.Source)
 				// 非当前查看的电池也直接显示各自最近读数：不用先点一下切换才能看到。
-				if b.Source == "tailg" && sn.TVolt > 0 {
-					sub = fmt.Sprintf("%s · %.2f V", sub, sn.TVolt)
-				} else if b.Source != "tailg" && sn.XSOC > 0 && (b.BatteryNo == "" || sn.XBatteryNo == "" || b.BatteryNo == sn.XBatteryNo) {
-					sub = fmt.Sprintf("%s · SOC %.0f%% · %.2f V", sub, sn.XSOC, sn.XVolt)
+				// BMS 快照按来源(以及电池 SN 匹配)从各自的最新快照读取，避免只看当前电池。
+				switch b.Source {
+				case "tailg":
+					if td := a.tgDash.Peek(); td.Has && td.R.Volt > 0 {
+						sub = fmt.Sprintf("%s · %.2f V · %s", sub, td.R.Volt, td.R.Label())
+					} else if sn.TVolt > 0 {
+						sub = fmt.Sprintf("%s · %.2f V", sub, sn.TVolt)
+					}
+				case "xiaoha", "sczx":
+					matchSN := b.BatteryNo == "" || sn.XBatteryNo == "" || b.BatteryNo == sn.XBatteryNo
+					if sn.XSOC > 0 && matchSN && (sn.XSource == b.Source || (sn.XSource == "" && sn.XBatteryNo != "")) {
+						sub = fmt.Sprintf("%s · SOC %.0f%% · %.2f V", sub, sn.XSOC, sn.XVolt)
+					} else if bs, ok := loadSnapshotFromKey("gui_snapshot_" + b.Source); ok &&
+						(b.BatteryNo == "" || bs.XBatteryNo == "" || b.BatteryNo == bs.XBatteryNo) {
+						sub = fmt.Sprintf("%s · SOC %.0f%% · %.2f V", sub, bs.XSOC, bs.XVolt)
+					}
 				}
 				row := ui.Button("")
 				row.Label(b.Name).Style(s.Width(s.Fill), s.Padding(8, 10), s.Gap(10), s.Align(s.Center), s.Radius(8),

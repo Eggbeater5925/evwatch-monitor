@@ -233,7 +233,7 @@ func (a *app) backupCard() {
 						}
 						a.initPushRuleDrafts()
 						a.snap.Set(loadSnapshot(a.root.Peek()))
-						a.hist.Set(loadHistory(a.root.Peek(), 24*time.Hour, 500))
+						a.hist.Set(loadHistoryForBattery(a.root.Peek(), 24*time.Hour, 500, a.snap.Peek().XBatteryNo))
 						a.refreshTgStrategyState()
 						a.srcVersion.Set(a.srcVersion.Peek() + 1)
 						a.backupNote.Set(fmt.Sprintf("已导入 %d 个文件并立即生效 ✓", n))

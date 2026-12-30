@@ -45,7 +45,7 @@ func TestServerDiscoverStatusRefreshAndAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if !st.OK || !st.Active || st.PollMode != "active" || len(st.Logs) != 1 || st.Logs[0].Tag != "提醒" {
+	if !st.OK || !st.Active || st.PollMode != "active" || !st.SupportsScxz || len(st.Logs) != 1 || st.Logs[0].Tag != "提醒" {
 		t.Fatalf("unexpected status: %+v", st)
 	}
 

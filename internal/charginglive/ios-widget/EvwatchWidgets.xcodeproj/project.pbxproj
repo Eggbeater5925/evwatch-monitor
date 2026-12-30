@@ -1,0 +1,83 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		3D5E736B1344A7E0AE36119F /* EvwatchBatteryWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8330C47AD2C1594F58ED3C14; };
+		CCDA5EDE41013C1EE6C5B0E0 /* EvwatchConfigurableWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99297352C909559E81D6E482; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		D3069A15C873980D8D2E935E /* EvwatchBatteryWidgets.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = EvwatchBatteryWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		8330C47AD2C1594F58ED3C14 /* EvwatchBatteryWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvwatchBatteryWidget.swift; sourceTree = "<group>"; };
+		99297352C909559E81D6E482 /* EvwatchConfigurableWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvwatchConfigurableWidgetBundle.swift; sourceTree = "<group>"; };
+		CAF9B6B99962BF5C22648242 /* EvwatchBatteryWidgets-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "EvwatchBatteryWidgets-Info.plist"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4F6F5CC3FCCF73F75AE9CCF4 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		8D3FC6DB5D0827F168A73277 = {isa = PBXGroup; children = (BB02FE6C4678B79B215868AF, F6568D735581D9BA7B100CDF); sourceTree = "<group>"; };
+		BB02FE6C4678B79B215868AF /* Sources */ = {isa = PBXGroup; children = (8330C47AD2C1594F58ED3C14, 99297352C909559E81D6E482, CAF9B6B99962BF5C22648242); path = .; sourceTree = "<group>"; };
+		F6568D735581D9BA7B100CDF /* Products */ = {isa = PBXGroup; children = (D3069A15C873980D8D2E935E); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		42AEFBAE01D2DFD981F7DA7D /* EvwatchBatteryWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EAF116FE40D68E4ABB26094B;
+			buildPhases = (F2AB5FB218DA8B84623F4557, 4F6F5CC3FCCF73F75AE9CCF4, 55B558C7EF820E6E00E5993B);
+			buildRules = ();
+			dependencies = ();
+			name = EvwatchBatteryWidgets;
+			productName = EvwatchBatteryWidgets;
+			productReference = D3069A15C873980D8D2E935E;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		46F86FAA6BBF9AC94A7E4595 /* Project object */ = {
+			isa = PBXProject;
+			attributes = { LastUpgradeCheck = 2720; TargetAttributes = { 42AEFBAE01D2DFD981F7DA7D = { CreatedOnToolsVersion = 27.2; }; }; };
+			buildConfigurationList = 56283EBD6DD86A56CED63937;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base);
+			mainGroup = 8D3FC6DB5D0827F168A73277;
+			productRefGroup = F6568D735581D9BA7B100CDF;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (42AEFBAE01D2DFD981F7DA7D);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		55B558C7EF820E6E00E5993B /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		F2AB5FB218DA8B84623F4557 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (3D5E736B1344A7E0AE36119F, CCDA5EDE41013C1EE6C5B0E0); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		FA9139DD8B03E3F922556BF8 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; COPY_PHASE_STRIP = NO; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_STRICT_OBJC_MSGSEND = YES; GCC_C_LANGUAGE_STANDARD = gnu17; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+		FFE2104CCFAB79205AC64460 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; COPY_PHASE_STRIP = NO; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ENABLE_STRICT_OBJC_MSGSEND = YES; GCC_C_LANGUAGE_STANDARD = gnu17; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
+		D8579749783A718541606A67 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGNING_ALLOWED = NO; CURRENT_PROJECT_VERSION = 2.0.26; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "EvwatchBatteryWidgets-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"; MARKETING_VERSION = 2.0.26; PRODUCT_BUNDLE_IDENTIFIER = com.evwatch.gui.batterywidgets; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; WRAPPER_EXTENSION = appex; }; name = Debug; };
+		553194FECB7E1C4EBBAFB6CE /* Release */ = {isa = XCBuildConfiguration; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGNING_ALLOWED = NO; CURRENT_PROJECT_VERSION = 2.0.26; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = "EvwatchBatteryWidgets-Info.plist"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"; MARKETING_VERSION = 2.0.26; PRODUCT_BUNDLE_IDENTIFIER = com.evwatch.gui.batterywidgets; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; WRAPPER_EXTENSION = appex; }; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		56283EBD6DD86A56CED63937 /* Build configuration list for PBXProject "EvwatchWidgets" */ = {isa = XCConfigurationList; buildConfigurations = (FA9139DD8B03E3F922556BF8, FFE2104CCFAB79205AC64460); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		EAF116FE40D68E4ABB26094B /* Build configuration list for PBXNativeTarget "EvwatchBatteryWidgets" */ = {isa = XCConfigurationList; buildConfigurations = (D8579749783A718541606A67, 553194FECB7E1C4EBBAFB6CE); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+	};
+	rootObject = 46F86FAA6BBF9AC94A7E4595;
+}

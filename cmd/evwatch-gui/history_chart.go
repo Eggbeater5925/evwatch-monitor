@@ -15,7 +15,7 @@ func formatHistoryPoint(h historyPoint) string {
 
 func (a *app) historyCard() {
 	ui.Column().Style(cardStyle).Children(func() {
-		ui.Text("电压历史 · 近 24 小时（小哈）").Style(cardTitle)
+		ui.Text("电压历史 · 近 24 小时（" + a.historySourceLabel() + "）").Style(cardTitle)
 		// 固定读数行：悬停/按住图表时显示选中点详情，不会被手指或气泡挡住
 		ui.Dynamic(func() {
 			i := a.histSel.Get()
@@ -139,7 +139,7 @@ func (a *app) historyCard() {
 					if i := a.histSel.Get(); i >= 0 && i < len(hs) {
 						return formatHistoryPoint(hs[i])
 					}
-					return "小哈电压历史（近 24 小时）"
+					return a.historySourceLabel() + "电压历史（近 24 小时）"
 				})
 				area.Draw(func(p *ui.Painter, r ui.Rect) {
 					t := p.Theme()
@@ -179,8 +179,25 @@ func (a *app) historyCard() {
 						)
 					})
 				})
-			}).Style(s.Height(220)).Label("小哈电压历史（近 24 小时）")
+			}).Style(s.Height(220)).Label(a.historySourceLabel() + "电压历史（近 24 小时）")
 			ui.Text(fmt.Sprintf("%d 个点 · %.2f ~ %.2f V · 现在 %.2f V", len(hs), lo, hi, hs[len(hs)-1].Volt)).Style(small)
 		})
 	})
+}
+
+func (a *app) historySourceLabel() string {
+	if b, ok := a.selectedDashBattery(); ok {
+		switch b.Source {
+		case "sczx":
+			return "闪充智行"
+		case "tailg":
+			return "台铃"
+		default:
+			return "小哈"
+		}
+	}
+	if a.snap.Get().XSource == "sczx" {
+		return "闪充智行"
+	}
+	return "小哈"
 }

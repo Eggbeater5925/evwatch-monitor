@@ -155,6 +155,38 @@ func (s *Store) BatteryHistory(since int64, maxPoints int) ([]Sample, error) {
 	return out, nil
 }
 
+// BatteryHistoryFor is BatteryHistory filtered to one battery SN (e.g. sczx vs xiaoha).
+func (s *Store) BatteryHistoryFor(since int64, maxPoints int, batteryNo string) ([]Sample, error) {
+	rows, err := s.db.Query(`SELECT ts,volt,soc,current,charge_status,battery_no,report,remain,endurance FROM battery_sample WHERE ts>=? AND battery_no=? ORDER BY ts`, since, batteryNo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Sample
+	for rows.Next() {
+		var x Sample
+		if err := rows.Scan(&x.TS, &x.Volt, &x.SOC, &x.Current, &x.ChargeStatus, &x.BatteryNo, &x.Report, &x.Remain, &x.Endurance); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if maxPoints > 2 && len(out) > maxPoints {
+		step := (len(out) + maxPoints - 1) / maxPoints
+		thin := make([]Sample, 0, maxPoints+1)
+		for i := 0; i < len(out); i += step {
+			thin = append(thin, out[i])
+		}
+		if thin[len(thin)-1].TS != out[len(out)-1].TS {
+			thin = append(thin, out[len(out)-1])
+		}
+		out = thin
+	}
+	return out, nil
+}
+
 func atof(s string) float64 { v, _ := strconv.ParseFloat(strings.TrimSpace(s), 64); return v }
 
 // ImportBatteryCSV imports an evwatch data/battery.csv into battery_sample.

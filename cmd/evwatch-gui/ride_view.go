@@ -28,7 +28,7 @@ func (a *app) refreshRideRecords() {
 		a.logf("提醒", msg)
 		a.pushAlert(msg)
 	}
-	a.rideActive.Set(core.LoadRideState(sharedRideStatePath()))
+	a.loadRideActiveForCurrent()
 	a.rideRecords.Set(loadRideRecordsDB(200))
 }
 
