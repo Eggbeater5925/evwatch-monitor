@@ -305,6 +305,25 @@ func RunTailgAutoStop(ctx context.Context, cfg *config.Config, configDir string,
 	st := LoadTailgAutoStopState(configDir)
 	next, shouldStop, _ := EvaluateTailgAutoStop(st, sc, order, r, now)
 
+	// 可选「整点计费守卫」：台铃无 BMS SOC，仅在电压策略已到「已到顶 / 已充满」阶段时接入，避免快充阶段误停。
+	if !shouldStop && order != nil && (r.State == StateAtPeak || r.State == StateFull) {
+		elapsedMin := order.ElapsedMin
+		if elapsedMin <= 0 && next.OrderFirstSeen > 0 {
+			elapsedMin = now.Sub(time.Unix(next.OrderFirstSeen, 0)).Minutes()
+		}
+		pollSec := float64(cfg.Watch.IntervalActiveSec)
+		if pollSec <= 0 {
+			pollSec = float64(cfg.Watch.IntervalSec)
+		}
+		if pollSec <= 0 {
+			pollSec = 60
+		}
+		if hgStop, hgReason := EvaluateHourGuard(HourGuardFromConfig(cfg), elapsedMin*60, pollSec, 0, false); hgStop {
+			shouldStop = true
+			next.LastAction = hgReason
+		}
+	}
+
 	if !shouldStop || order == nil {
 		saveTailgAutoStopState(configDir, next)
 		return "", ""

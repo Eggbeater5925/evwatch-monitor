@@ -26,7 +26,7 @@ type Vehicle struct {
 type Battery struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
-	Source    string `json:"source"` // BMS 来源：xiaoha / tailg
+	Source    string `json:"source"` // BMS 来源：xiaoha / tailg / sczx
 	BatteryNo string `json:"battery_no,omitempty"`
 	// AccountIDs 是这块电池常用的充电平台账号 ID（指向 Config.Accounts，可多选）。
 	// 例如同一块电池既可能在铁塔主号下充，也可能在铁塔小号或麦希充账号下充。
@@ -60,6 +60,15 @@ type WatchConfig struct {
 	// iOS 后台保活（自签模式使用低功耗定位或混音静音音频维持后台轮询）
 	IOSKeepAlive     bool   `json:"ios_keepalive,omitempty"`
 	IOSKeepAliveMode string `json:"ios_keepalive_mode,omitempty"` // "location" | "audio"
+	// 整点计费守卫（默认关闭）：针对按小时整档跳价的充电桩，在当前计费小时末尾及时断电，避免为最后少量电量多花一整个小时服务费。
+	HourGuardEnabled  bool `json:"hour_guard_enabled,omitempty"`
+	HourGuardMinSOC   int  `json:"hour_guard_min_soc,omitempty"`   // 默认 90（BMS 数据源 SOC ≥ 此值才触发）
+	HourGuardPreMin   int  `json:"hour_guard_pre_min,omitempty"`   // 默认 3（距整点剩 N 分钟内断开）
+	HourGuardGraceMin int  `json:"hour_guard_grace_min,omitempty"` // 默认 2（过整点宽限分钟数，按轮询节奏用满后再断）
+	// 边际性价比停充（默认关闭）：高电量阶段每 1% 耗时超过阈值时提前断开。
+	MarginalStopEnabled  bool    `json:"marginal_stop_enabled,omitempty"`
+	MarginalStopMinSOC   int     `json:"marginal_stop_min_soc,omitempty"`    // 默认 90（SOC ≥ 此值才开始计算）
+	MarginalMaxMinPerPct float64 `json:"marginal_max_min_per_pct,omitempty"` // 默认 3.0（每 1% 超过 N 分钟即停）
 }
 
 // AutoPollEnabled reports whether GUI automatic background polling is enabled (default true).
@@ -104,7 +113,7 @@ type CodeRelayConfig struct {
 
 type Config struct {
 	Version   int                       `json:"version"`
-	Sources   map[string]map[string]any `json:"sources"`            // xiaoha / tailg / tower / pile / huiming（充电平台存主用账号凭证）
+	Sources   map[string]map[string]any `json:"sources"`            // xiaoha / tailg / sczx / tower / pile / huiming（充电平台存主用账号凭证）
 	Accounts  []Account                 `json:"accounts,omitempty"` // 充电平台多账号（铁塔/麦希充/荟铭可各有多个账号）
 	Vehicles  []Vehicle                 `json:"vehicles,omitempty"`
 	Batteries []Battery                 `json:"batteries,omitempty"`

@@ -162,6 +162,19 @@ type app struct {
 	guideOpen         *ui.Signal[bool]
 	guideReturnBanner *ui.Signal[bool]
 	guidePermOS       *ui.Signal[string]
+	hgEnabled         *ui.Signal[bool]
+	hgMinSOC          *ui.Signal[string]
+	hgPreMin          *ui.Signal[string]
+	hgGraceMin        *ui.Signal[string]
+	hgNote            *ui.Signal[string]
+	mgEnabled         *ui.Signal[bool]
+	mgMinSOC          *ui.Signal[string]
+	mgMaxMinPct       *ui.Signal[string]
+	cpVolt            *ui.Signal[string]
+	cpAh              *ui.Signal[string]
+	cpFrom            *ui.Signal[string]
+	cpTo              *ui.Signal[string]
+	cpHours           *ui.Signal[string]
 	guideNotifOK      *ui.Signal[bool]
 	guideLocAlways    *ui.Signal[bool]
 	guideBatteryOptOK *ui.Signal[bool]
@@ -956,6 +969,7 @@ func (a *app) settingsView() {
 				}).Style(small)
 			})
 
+			a.hourGuardCard()
 			a.backupCard()
 			a.relaySettingsPanel()
 		})

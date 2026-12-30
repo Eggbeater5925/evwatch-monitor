@@ -88,6 +88,14 @@ func main() {
 		os.Exit(cmdConfig(os.Args[2:]))
 	case "status":
 		os.Exit(cmdStatus(os.Args[2:]))
+	case "plan-current":
+		os.Exit(cmdPlanCurrent(os.Args[2:]))
+	case "fee":
+		os.Exit(cmdFee(os.Args[2:]))
+	case "billing-check":
+		os.Exit(cmdBillingCheck(os.Args[2:]))
+	case "sim":
+		os.Exit(cmdSim(os.Args[2:]))
 	case "autostart":
 		os.Exit(cmdAutostart(os.Args[2:]))
 	case "daemon":

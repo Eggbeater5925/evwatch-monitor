@@ -27,10 +27,14 @@ type XiaohaAutoStopEvent struct {
 type XiaohaAutoStopEngine struct {
 	mu       sync.Mutex
 	deciders map[string]*tower.StopDecider
+	marginal *MarginalStopTracker
 }
 
 func NewXiaohaAutoStopEngine() *XiaohaAutoStopEngine {
-	return &XiaohaAutoStopEngine{deciders: map[string]*tower.StopDecider{}}
+	return &XiaohaAutoStopEngine{
+		deciders: map[string]*tower.StopDecider{},
+		marginal: NewMarginalStopTracker(),
+	}
 }
 
 // XiaohaAutoStopTargets 返回 BMS 电池（小哈 / 闪充智行）绑定的充电平台账号；
@@ -160,6 +164,7 @@ func (e *XiaohaAutoStopEngine) stepTargets(ctx context.Context, c *config.Config
 			e.mu.Lock()
 			delete(e.deciders, acc.ID)
 			e.mu.Unlock()
+			e.marginal.Reset(acc.ID)
 			continue
 		}
 
@@ -175,6 +180,20 @@ func (e *XiaohaAutoStopEngine) stepTargets(ctx context.Context, c *config.Config
 			OrderNum: order.OrderID,
 			ElapsedS: order.ElapsedMin * 60,
 		}, batt)
+		if verdict == nil {
+			pollSec := float64(c.Watch.IntervalActiveSec)
+			if pollSec <= 0 {
+				pollSec = float64(c.Watch.IntervalSec)
+			}
+			if pollSec <= 0 {
+				pollSec = 60
+			}
+			if hgStop, hgReason := EvaluateHourGuard(HourGuardFromConfig(c), order.ElapsedMin*60, pollSec, float64(batt.SOC), batt.SOC > 0); hgStop {
+				verdict = &tower.StopVerdict{Source: "hour_guard", Reason: hgReason}
+			} else if mgStop, _, mgReason := e.marginal.Feed(acc.ID, order.OrderID, batt.SOC, time.Now().Unix(), MarginalStopFromConfig(c)); mgStop {
+				verdict = &tower.StopVerdict{Source: "marginal_stop", Reason: mgReason}
+			}
+		}
 		if verdict == nil {
 			continue
 		}
@@ -199,6 +218,7 @@ func (e *XiaohaAutoStopEngine) stepTargets(ctx context.Context, c *config.Config
 		e.mu.Lock()
 		delete(e.deciders, acc.ID)
 		e.mu.Unlock()
+		e.marginal.Reset(acc.ID)
 
 		bill := WaitAndQuerySettledBill(ctx, adapter, appCore, &acc, order.OrderID, order.Bill, 2*time.Second)
 		msg := fmt.Sprintf("【电池充满已自动停桩】\n%s\n平台：%s · %s\n订单：%s", verdict.Reason, adapter.Label(), acc.Name, order.OrderID)

@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.32",
+          "date": "2026-12-31",
+          "localizedDescription": "新增整点计费守卫（可选，小哈/闪充智行/台铃通用）、边际性价比停充（可选）、充电电流挡位推荐测算器、计费模型反推与分时电价统计工具（evwatch plan-current / billing-check / fee / sim）。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.32/evwatch-2.0.32-ios-arm64-unsigned.ipa",
+          "size": 9245728,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.31",
           "date": "2026-12-30",
           "localizedDescription": "新手引导升级为就地开关与权限直达（iOS 本机推送/后台保活/定位模式切换、Android 实时活动/通知使用权/电池优化白名单/自启动/后台锁定提示、macOS/Windows 本机推送与守护自启）；修复 iOS 点击「请求通知权限」闪退；移动端回前台自动刷新权限状态；新增「← 返回引导」入口。",
