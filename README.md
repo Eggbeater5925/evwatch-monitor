@@ -39,7 +39,15 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 > 截图均为演示环境截取，开启「脱敏防截图」，不含真实手机号、电池编号或密钥。
 
-### 1. 多端实时充电状态适配（免上架白名单）
+### 1. 满电主动停桩防多扣费（核心效果）
+
+> 当电池 BMS 确认已充满并停止充电，而充电桩仍在以「涓流」名义继续计时扣费时，立即主动结束桩侧订单并推送实扣账单：
+
+<p align="center">
+  <img src="docs/screenshots/autostop-bill-notice.png" width="520" alt="满电主动停桩并推送账单效果"/>
+</p>
+
+### 2. 多端实时充电状态适配（免上架白名单）
 
 <table>
   <tr>
@@ -73,7 +81,7 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
   </tr>
 </table>
 
-### 2. 移动端 & 桌面端主界面
+### 3. 移动端 & 桌面端主界面
 
 <table>
   <tr>
