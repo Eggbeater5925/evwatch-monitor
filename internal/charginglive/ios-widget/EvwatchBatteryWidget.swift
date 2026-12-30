@@ -49,20 +49,72 @@ struct WidgetPayload: Codable {
 }
 
 enum WidgetPayloadStore {
-    static let suite = "group.com.evwatch.gui"
+    static let defaultSuite = "group.com.evwatch.gui"
     static let defaultsKey = "evwatch_widget_payload"
     static let fileName = "evwatch_widget_payload.json"
+    static let fallbackURL = URL(fileURLWithPath: "/var/mobile/Library/Application Support/evwatch/\(fileName)")
+
+    private static func embeddedAppGroups() -> [String] {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let raw = try? Data(contentsOf: url),
+              let xmlStart = raw.range(of: Data("<?xml".utf8)),
+              let plistEnd = raw.range(of: Data("</plist>".utf8), in: xmlStart.lowerBound..<raw.endIndex)
+        else { return [] }
+        let plistData = raw.subdata(in: xmlStart.lowerBound..<plistEnd.upperBound)
+        guard let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+              let ent = plist["Entitlements"] as? [String: Any],
+              let groups = ent["com.apple.security.application-groups"] as? [String]
+        else { return [] }
+        return groups.filter { !$0.isEmpty }
+    }
+
+    static func candidateSuites() -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        func add(_ s: String?) {
+            guard let s, !s.isEmpty, seen.insert(s).inserted else { return }
+            out.append(s)
+        }
+        // Prefer groups actually present in the extension's provisioning profile
+        // first, so self-signed builds with rewritten App Group IDs still match.
+        for g in embeddedAppGroups() { add(g) }
+        add(defaultSuite)
+        if let bid = Bundle.main.bundleIdentifier, !bid.isEmpty {
+            let parts = bid.split(separator: ".")
+            if parts.count > 1 {
+                let hostBid = parts.dropLast().joined(separator: ".")
+                add("group." + hostBid)
+            }
+            add("group." + bid)
+        }
+        return out
+    }
+
+    private static func decode(_ data: Data) -> WidgetPayload? {
+        try? JSONDecoder().decode(WidgetPayload.self, from: data)
+    }
 
     static func load() -> WidgetPayload? {
-        guard let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suite) else {
-            return nil
+        let suites = candidateSuites()
+        for suite in suites {
+            if let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suite) {
+                let url = dir.appendingPathComponent(fileName)
+                if let data = try? Data(contentsOf: url), let payload = decode(data) {
+                    return payload
+                }
+            }
         }
-        let url = dir.appendingPathComponent(fileName)
-        guard let data = try? Data(contentsOf: url),
-              let payload = try? JSONDecoder().decode(WidgetPayload.self, from: data) else {
-            return nil
+        for suite in suites {
+            if let text = UserDefaults(suiteName: suite)?.string(forKey: defaultsKey),
+               let data = text.data(using: .utf8),
+               let payload = decode(data) {
+                return payload
+            }
         }
-        return payload
+        if let data = try? Data(contentsOf: fallbackURL), let payload = decode(data) {
+            return payload
+        }
+        return nil
     }
 }
 

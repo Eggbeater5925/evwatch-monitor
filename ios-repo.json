@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.28",
+          "date": "2026-12-30",
+          "localizedDescription": "修复 iOS 真机自签小组件「无可用选项 / 无数据」：主 App 与小组件扩展自动解析 embedded.mobileprovision 中真实的 App Group ID（兼容自签工具改写 Group ID），并补齐 UserDefaults 与 TrollStore 共享目录多路回退读取。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.28/evwatch-2.0.28-ios-arm64-unsigned.ipa",
+          "size": 9215369,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.27",
           "date": "2026-12-30",
           "localizedDescription": "全新 Android / iOS 桌面与锁屏小组件（双端统一 26dp/26pt 圆角卡片、进度条、三列独立瓷砖、浅/深色自适应）；iOS 17+ 独立配置扩展支持动态多选 1–3 块电池与手动刷新按钮，iOS 16.2+ 保留桌面/锁屏静态小组件与灵动岛；点击小组件卡片通过 evwatch:// 深链直达对应电池；新增闪充智行（sczx）数据源支持。",

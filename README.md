@@ -27,13 +27,10 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 > - **实测**：小哈 6445 电池在不同充电桩充电，**每次最少省 1～4 元服务费**。
 
 > [!NOTE]
-> **v2.0.27 更新亮点**
-> - **全新 Android / iOS 桌面与锁屏小组件（双端统一视觉）**：
->   - 统一 `26dp`/`26pt` 大圆角卡片、胶囊形操作按钮、圆角电量进度条与宽卡片三列独立瓷砖，自动跟随系统浅/深色模式。
->   - **iOS 17+** 独立配置扩展 `EvwatchBatteryWidgets`：支持长按编辑动态多选 1–3 块电池、右上角 `↻` 手动刷新按钮；**iOS 16.2–16.x** 自动保留桌面/锁屏静态小组件与灵动岛，图库不重复。
->   - **Android 8.0+**：宽/小卡片支持自定义绑定 1–3 块电池，补齐静态 `previewImage` 预览图并移除未上架的 `miuiWidget` 标记。
->   - **点击直达对应电池**：通过 `evwatch://battery?id=<id>` 深链，点击哪块电池卡片就打开 App 并切到哪块电池。
-> - **新增「闪充智行（sczx）」数据源支持**。
+> **v2.0.28 更新亮点**
+> - **修复 iOS 真机自签小组件「无可用选项 / 无数据」**：
+>   - 主 App 与小组件扩展自动解析 `embedded.mobileprovision` 中真实的 `com.apple.security.application-groups`（兼容全能签 / 轻松签 / LCSign / AltStore / SideStore 等自签工具改写 App Group ID），并按 Bundle ID 推导候选 Group。
+>   - 扩展端补齐 `UserDefaults(suiteName:)` 与 `/var/mobile/Library/Application Support/evwatch/`（TrollStore）多路回退读取。
 
 
 ---
@@ -134,11 +131,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.27-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.27-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.27-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.27-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.27-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.28-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.28-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.28-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.28-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.28-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 
