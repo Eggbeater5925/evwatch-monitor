@@ -265,7 +265,7 @@ func (a *app) tailgStrategyPanel() {
 	d := a.tgStrat
 	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 		ui.Text("台铃电压充电策略 · 配置与校准").Style(s.FontWeight(s.Bold))
-		ui.Text("沿用原策略：只凭电压序列判断「充电中 / 已到顶 / 已充满」，不走台铃 App 不可信的百分比。参数改完点「保存并校准策略」生效；下方开关即点即生效。").Style(small)
+		ui.Text("基于整车电压序列判断充电阶段；改完参数点「保存并校准策略」。").Style(small)
 
 		// 化学体系按钮：2×2 等宽排列，窄屏不出现 3+1 落单
 		ui.Text("化学体系").Style(fieldLabel)

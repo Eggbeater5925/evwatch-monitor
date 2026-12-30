@@ -135,7 +135,7 @@ func (a *app) loginCenterView() {
 			// 2. 充电账号管理：一张卡内分三组，账号行默认纯文本 + 按钮，改名时才弹输入框
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.Text("充电账号管理").Style(s.FontWeight(s.Bold))
-				ui.Text("主用账号 = CLI 不带 --account 时默认用的号；设主用、改名、删除都在下面直接操作。").Style(small)
+				ui.Text("管理各平台账号：设主用、改名或删除。").Style(small)
 				ui.Show(func() bool { return a.srcMsg.Get() != "" }, func() {
 					ui.Text(a.srcMsg).Style(s.TextColor(s.Palette.Success))
 				})
@@ -225,7 +225,7 @@ func (a *app) loginXiaohaForm() {
 		ui.TextInput(loginCenter.xCode).Label("验证码").Placeholder("6 位验证码").Style(s.Width(200))
 		ui.PrimaryButton("小哈登录").OnClick(func() { loginCenter.loginXiaoh(a) })
 	})
-	ui.Text("登录成功自动保存 token/ticket，仪表盘就能拉电量了。").Style(small)
+	ui.Text("登录后自动保存凭证。").Style(small)
 }
 
 func (a *app) loginScxzForm() {
@@ -251,7 +251,7 @@ func (a *app) loginScxzForm() {
 		ui.TextInput(loginCenter.scCode).Label("验证码").Placeholder("6 位验证码").Style(s.Width(200))
 		ui.PrimaryButton("闪充智行登录").OnClick(func() { loginCenter.loginSczx(a) })
 	})
-	ui.Text("登录成功自动保存闪充智行 token / 手机号；token 失效且开启「自动续签」时，会用已保存手机号发码并等收码后自动重登。").Style(small)
+	ui.Text("登录后自动保存凭证，支持失效自动续签。").Style(small)
 }
 
 func (l *loginCenterState) sendSczx(a *app) {
@@ -335,7 +335,7 @@ func (a *app) loginTailgForm() {
 		}
 		return status + " · 当前绑定手机号：" + a.dispMobile(m)
 	}).Style(muted)
-	ui.Text("台铃接口登录时必须带手机号：先在台铃 App 里用手机号获取短信验证码（需滑块），再把同一手机号与收到的 6 位验证码填到下面登录。修改手机号会自动保存到 config.json。").Style(small)
+	ui.Text("先在台铃 App 获取短信验证码，再填入同一手机号与验证码。").Style(small)
 	ui.Text("登录手机号（可修改保存）").Style(fieldLabel)
 	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 		ui.TextInput(loginCenter.tgPhone).Password(func() bool { return a.privacyOn.Get() }).Label("台铃手机号").Placeholder("输入台铃账号手机号").Style(s.Width(200))
@@ -350,7 +350,7 @@ func (a *app) loginTailgForm() {
 	ui.Show(func() bool { return a.loginNote.Get() != "" }, func() {
 		ui.Text(a.loginNote).Style(small)
 	})
-	ui.Text("脱敏开启时手机号输入框显示圆点（防截图泄露），顶栏关脱敏可查看/核对明文。").Style(small)
+	ui.Text("脱敏开启时隐藏手机号明文。").Style(small)
 }
 
 func (a *app) saveTailgPhone() {
@@ -446,7 +446,7 @@ func (a *app) loginPileForm() {
 		ui.TextInput(loginCenter.pPhone).Label("手机号").Placeholder("输入麦希充手机号").Style(s.Width(200))
 		ui.Button("麦希充登录").OnClick(func() { loginCenter.loginPile(a) })
 	})
-	ui.Text("说明：麦希充的 checkPhoneNumber 接口仅凭手机号直接换 token，没有短信验证码环节。").Style(small)
+	ui.Text("输入手机号直接登录（无短信验证码）。").Style(small)
 }
 
 func (a *app) loginHuimingForm() {

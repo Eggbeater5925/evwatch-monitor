@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,6 +145,7 @@ type RideRecord struct {
 	EndVolt   float64 `json:"end_volt"`
 	UsedAh    float64 `json:"used_ah"`
 	UsedKWh   float64 `json:"used_kwh"`
+	BatteryNo string  `json:"battery_no,omitempty"`
 }
 
 // RideRecordFromState 由结束时的 RideState 计算一条 RideRecord。
@@ -438,11 +440,12 @@ func (t *RideTracker) FinishNow() ([]string, *RideRecord) {
 
 // RideHistorySample 历史采样与充电状态（供 ExtractRidesFromSamples 批量提取骑行记录）。
 type RideHistorySample struct {
-	Sample   RideSample
-	Charging bool
+	Sample    RideSample
+	Charging  bool
+	BatteryNo string
 }
 
-// ExtractRidesFromSamples 从按时间升序排列的历史采样中提取已完成的骑行记录。
+// ExtractRidesFromSamples 从按时间升序排列的历史采样中按电池分组提取已完成的骑行记录。
 func ExtractRidesFromSamples(samples []RideHistorySample, cfg RideConfig) []RideRecord {
 	if cfg.RideCurrent <= 0 {
 		cfg.RideCurrent = 2.0
@@ -450,15 +453,25 @@ func ExtractRidesFromSamples(samples []RideHistorySample, cfg RideConfig) []Ride
 	if cfg.Silence <= 0 {
 		cfg.Silence = 600
 	}
-	var st RideState
+	states := map[string]*RideState{}
 	var out []RideRecord
 	for _, item := range samples {
 		if item.Sample.TS == 0 {
 			continue
 		}
-		if ended, r := stepRideState(&st, item.Sample, item.Charging, cfg); ended {
+		no := strings.TrimSpace(item.BatteryNo)
+		st := states[no]
+		if st == nil {
+			st = &RideState{}
+			states[no] = st
+		}
+		if ended, r := stepRideState(st, item.Sample, item.Charging, cfg); ended {
+			r.BatteryNo = no
 			out = append(out, r)
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].StartTS < out[j].StartTS
+	})
 	return out
 }

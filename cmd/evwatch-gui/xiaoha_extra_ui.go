@@ -74,7 +74,7 @@ func (a *app) xiaohaCellsPanel() {
 			cs := a.cells.Get()
 			lo, hi, ok := cellStats(cs)
 			if !ok {
-				ui.Text("还没读到单体电压，点上方「刷新小哈电池数据」获取。").Style(muted)
+				ui.Text("暂无单体电压，点击刷新获取。").Style(muted)
 				return
 			}
 			ui.Text(fmt.Sprintf("共 %d 串 · 最高 %.3fV · 最低 %.3fV · 压差 %.0fmV", len(cs), hi, lo, (hi-lo)*1000)).Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold)))
@@ -115,7 +115,7 @@ func (a *app) xiaohaLimitPanel() {
 			ui.PrimaryButton("保存限流").Disabled(func() bool { return a.extraBusy.Get() }).OnClick(a.applyChargeLimit)
 			ui.Button("读取").Disabled(func() bool { return a.extraBusy.Get() }).OnClick(a.loadXiaohaLimit)
 		})
-		ui.Text("写操作会下发到小哈 BMS；允许范围见「当前限流」。").Style(small)
+		ui.Text("将写入 BMS 限流参数。").Style(small)
 		ui.Show(func() bool { return a.extraNote.Get() != "" }, func() {
 			ui.Text(a.extraNote).Style(small)
 		})

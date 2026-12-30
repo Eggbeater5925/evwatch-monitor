@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -10,6 +11,50 @@ import (
 
 	"evwatch/internal/core"
 )
+
+func rideBatteryShortSN(no string) string {
+	no = strings.TrimSpace(no)
+	if len(no) > 4 {
+		return no[len(no)-4:]
+	}
+	return no
+}
+
+func rideBatteryLabel(no string) string {
+	no = strings.TrimSpace(no)
+	if no == "" {
+		return "未知电池"
+	}
+	for _, b := range loadSourcesConfig().Batteries {
+		if strings.TrimSpace(b.BatteryNo) == no {
+			if name := strings.TrimSpace(b.Name); name != "" {
+				return name
+			}
+			switch b.Source {
+			case "xiaoha":
+				return "小哈 · " + rideBatteryShortSN(no)
+			case "sczx":
+				return "闪充智行 · " + rideBatteryShortSN(no)
+			case "tailg":
+				return "台铃 · " + rideBatteryShortSN(no)
+			}
+		}
+	}
+	return "电池 " + rideBatteryShortSN(no)
+}
+
+func (a *app) rideBatteryOptions() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range a.rideRecords.Get() {
+		no := strings.TrimSpace(r.BatteryNo)
+		if no != "" && !seen[no] {
+			seen[no] = true
+			out = append(out, no)
+		}
+	}
+	return out
+}
 
 func equalRideRecords(a, b []core.RideRecord) bool {
 	if len(a) != len(b) {
@@ -50,19 +95,25 @@ func (a *app) importRideHistory() {
 func (a *app) filteredRideRecords() []core.RideRecord {
 	all := a.rideRecords.Get()
 	f := a.rideFilter.Get()
-	if f == 0 {
+	bf := strings.TrimSpace(a.rideBatteryFilter.Get())
+	var cutoff int64
+	if f == 1 {
+		cutoff = time.Now().Add(-7 * 24 * time.Hour).Unix()
+	} else if f == 2 {
+		cutoff = time.Now().Add(-30 * 24 * time.Hour).Unix()
+	}
+	if cutoff == 0 && bf == "" {
 		return all
 	}
-	days := 7
-	if f == 2 {
-		days = 30
-	}
-	cutoff := time.Now().Add(-time.Duration(days) * 24 * time.Hour).Unix()
 	out := make([]core.RideRecord, 0, len(all))
 	for _, r := range all {
-		if r.StartTS >= cutoff {
-			out = append(out, r)
+		if cutoff > 0 && r.StartTS < cutoff {
+			continue
 		}
+		if bf != "" && strings.TrimSpace(r.BatteryNo) != bf {
+			continue
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -107,17 +158,17 @@ func (a *app) rideView() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 		ui.Column().Style(s.Gap(14), s.MaxWidth(760)).Children(func() {
 			// 顶部标题与操作栏
-			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 				ui.Text("骑行记录").Style(cardTitle)
 				ui.Spacer()
-				ui.Button("刷新").OnClick(func() {
+				ui.Button("刷新").Style(s.Height(28), s.FontSize(12), s.Padding(0, 10)).OnClick(func() {
 					a.rideNote.Set("")
 					a.refreshRideRecords()
 				})
-				ui.Button("从历史采样提取").OnClick(a.importRideHistory)
+				ui.Button("历史提取").Style(s.Height(28), s.FontSize(12), s.Padding(0, 10)).OnClick(a.importRideHistory)
 				ui.Dynamic(func() {
 					if len(a.rideRecords.Get()) > 0 {
-						ui.Button("清空记录").OnClick(func() {
+						ui.Button("清空").Style(s.Height(28), s.FontSize(12), s.Padding(0, 10)).OnClick(func() {
 							if err := clearRideRecordsDB(); err != nil {
 								a.rideNote.Set("清空失败：" + err.Error())
 								return
@@ -166,6 +217,11 @@ func (a *app) rideActiveCard() {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(s.Palette.Success))
 					ui.Text("正在骑行中").Style(s.Of(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Success)))
+					if b, ok := a.selectedDashBattery(); ok && strings.TrimSpace(b.BatteryNo) != "" {
+						ui.Box().Style(s.Padding(2, 8), s.Radius(10), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+							ui.Text(rideBatteryLabel(b.BatteryNo)).Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted)))
+						})
+					}
 					ui.Spacer()
 					ui.Text("已行驶 " + core.RideDurText(elapsed)).Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold)))
 					ui.Button("手动结束").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
@@ -203,7 +259,7 @@ func (a *app) rideActiveCard() {
 
 func (a *app) rideSummaryCard() {
 	ui.Column().Style(cardStyle).Children(func() {
-		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ui.Text("行程统计").Style(s.FontWeight(s.Bold))
 			ui.Spacer()
 			labels := []string{"全部", "近 7 天", "近 30 天"}
@@ -212,12 +268,35 @@ func (a *app) rideSummaryCard() {
 				l := lab
 				ui.Dynamic(func() {
 					if a.rideFilter.Get() == idx {
-						ui.PrimaryButton(l).OnClick(func() { a.rideFilter.Set(idx) })
+						ui.PrimaryButton(l).Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() { a.rideFilter.Set(idx) })
 					} else {
-						ui.Button(l).OnClick(func() { a.rideFilter.Set(idx) })
+						ui.Button(l).Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() { a.rideFilter.Set(idx) })
 					}
 				})
 			}
+		})
+		ui.Dynamic(func() {
+			opts := a.rideBatteryOptions()
+			if len(opts) < 2 {
+				return
+			}
+			cur := strings.TrimSpace(a.rideBatteryFilter.Get())
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				if cur == "" {
+					ui.PrimaryButton("全部电池").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() { a.rideBatteryFilter.Set("") })
+				} else {
+					ui.Button("全部电池").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() { a.rideBatteryFilter.Set("") })
+				}
+				for _, no := range opts {
+					bno := no
+					label := rideBatteryLabel(bno)
+					if cur == bno {
+						ui.PrimaryButton(label).Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() { a.rideBatteryFilter.Set(bno) })
+					} else {
+						ui.Button(label).Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() { a.rideBatteryFilter.Set(bno) })
+					}
+				}
+			})
 		})
 		ui.Dynamic(func() {
 			sum := summarizeRides(a.filteredRideRecords())
@@ -251,26 +330,33 @@ func (a *app) rideListCard() {
 			if len(recs) == 0 {
 				ui.Column().Style(s.Gap(6), s.Padding(12, 0)).Children(func() {
 					ui.Text("暂无已完成的骑行记录").Style(muted)
-					ui.Text("车辆放电达到阈值后会自动记录，也可点击上方「从历史采样提取」扫描已有电量历史。").Style(small)
+					ui.Text("放电达阈值后自动记录。").Style(small)
 				})
 				return
 			}
 			for _, rec := range recs {
 				r := rec
 				ui.Column().Style(s.Gap(6), s.Padding(10, 4)).Children(func() {
-					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 						ui.Text(formatRideTimeRange(r.StartTS, r.EndTS)).Style(s.Of(s.FontSize(14), s.FontWeight(s.Bold)))
-						ui.Box().Style(s.Padding(2, 8), s.Radius(10), s.Background(s.Palette.Accent.Alpha(0.14))).Children(func() {
-							ui.Text(core.RideDurText(r.Duration)).Style(s.Of(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)))
-						})
 						ui.Spacer()
 						if r.ID > 0 {
-							ui.Button("删除").Style(s.Height(26), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+							ui.Button("删除").Style(s.Height(24), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
 								if err := deleteRideRecordDB(r.ID); err != nil {
 									a.rideNote.Set("删除失败：" + err.Error())
 									return
 								}
 								a.refreshRideRecords()
+							})
+						}
+					})
+					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Box().Style(s.Padding(2, 8), s.Radius(10), s.Background(s.Palette.Accent.Alpha(0.14))).Children(func() {
+							ui.Text(core.RideDurText(r.Duration)).Style(s.Of(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)))
+						})
+						if strings.TrimSpace(r.BatteryNo) != "" {
+							ui.Box().Style(s.Padding(2, 8), s.Radius(10), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+								ui.Text(rideBatteryLabel(r.BatteryNo)).Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted)))
 							})
 						}
 					})

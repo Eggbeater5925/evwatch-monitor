@@ -31,7 +31,7 @@ func (a *app) tailgNoExtraView() {
 			ui.Text("电池扩展 · 台铃").Style(cardTitle)
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.Text("台铃没有 BMS 扩展控制接口").Style(s.FontWeight(s.Bold))
-				ui.Text("台铃充电策略的校准、判段与推送开关在仪表盘的台铃策略卡片中；这里不再单独占一个侧栏入口。").Style(small)
+				ui.Text("台铃充电策略请在仪表盘查看与配置。").Style(small)
 			})
 		})
 	})

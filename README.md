@@ -27,10 +27,14 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 > - **实测**：小哈 6445 电池在不同充电桩充电，**每次最少省 1～4 元服务费**。
 
 > [!NOTE]
-> **v2.0.28 更新亮点**
-> - **修复 iOS 真机自签小组件「无可用选项 / 无数据」**：
->   - 主 App 与小组件扩展自动解析 `embedded.mobileprovision` 中真实的 `com.apple.security.application-groups`（兼容全能签 / 轻松签 / LCSign / AltStore / SideStore 等自签工具改写 App Group ID），并按 Bundle ID 推导候选 Group。
->   - 扩展端补齐 `UserDefaults(suiteName:)` 与 `/var/mobile/Library/Application Support/evwatch/`（TrollStore）多路回退读取。
+> **v2.0.29 更新亮点**
+> - **骑行记录按电池区分与筛选**：
+>   - `ride_record` 表新增 `battery_no` 字段，打开旧库自动迁移并按采样时间+电压回填历史归属；历史提取改为按电池分组，避免多块电池混算。
+>   - 骑行记录页每条行程显示电池标签，多于 1 块电池时支持按电池筛选；同步收紧手机窄屏下的顶部栏、统计栏与行程卡片排版。
+> - **新手引导全平台权限清单**：
+>   - 新增 iOS / Android / macOS / Windows 分平台系统权限清单，并解绑「仅小哈」数据源判断，接入真实开机自启与服务安装状态检测。
+> - **全页面文案精简**：
+>   - 精简全部 GUI 页面冗余说明文字，详细配置与排查说明统一整理至 `docs/使用说明与排查.md`。
 
 
 ---
@@ -131,11 +135,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.28-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.28-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.28-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.28-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.28-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.29-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.29-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.29-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.29-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.29-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

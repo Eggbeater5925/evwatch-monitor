@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.29",
+          "date": "2026-12-30",
+          "localizedDescription": "骑行记录按电池区分与筛选（旧库自动迁移回填，历史提取按电池分组，优化手机窄屏排版）；新手引导新增 iOS/Android/macOS/Windows 分平台系统权限清单并解绑单数据源判断；精简全页面冗余说明文案并整理至 docs/使用说明与排查.md。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.29/evwatch-2.0.29-ios-arm64-unsigned.ipa",
+          "size": 9214650,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.28",
           "date": "2026-12-30",
           "localizedDescription": "修复 iOS 真机自签小组件「无可用选项 / 无数据」：主 App 与小组件扩展自动解析 embedded.mobileprovision 中真实的 App Group ID（兼容自签工具改写 Group ID），并补齐 UserDefaults 与 TrollStore 共享目录多路回退读取。",

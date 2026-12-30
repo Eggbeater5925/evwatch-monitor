@@ -588,6 +588,7 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 						StartCap: rideRec.StartCap, EndCap: rideRec.EndCap,
 						StartVolt: rideRec.StartVolt, EndVolt: rideRec.EndVolt,
 						UsedAh: rideRec.UsedAh, UsedKWh: rideRec.UsedKWh,
+						BatteryNo: no,
 					})
 					_ = st.Close()
 				}
@@ -689,6 +690,7 @@ func runDaemonTick(cfgPath string, secOverride int) (active bool, xErr bool, pol
 							StartCap: rideRec.StartCap, EndCap: rideRec.EndCap,
 							StartVolt: rideRec.StartVolt, EndVolt: rideRec.EndVolt,
 							UsedAh: rideRec.UsedAh, UsedKWh: rideRec.UsedKWh,
+							BatteryNo: ss.SN,
 						})
 						_ = st.Close()
 					}

@@ -63,7 +63,7 @@ func (a *app) sczxExtraView() {
 				ui.Spacer()
 				ui.Text(func() string { return sczxExtra.note.Get() }).Style(small)
 			})
-			ui.Text("只对闪充智行电池生效：单体电压、蜂鸣器/MOS 控制、低电量提醒、定位。").Style(small)
+			ui.Text("闪充智行电池扩展与控制。").Style(small)
 			ui.Row().Style(s.Gap(8)).Children(func() {
 				for i, name := range []string{"单体电压", "控制", "低电量提醒", "定位"} {
 					idx := i
@@ -96,7 +96,7 @@ func (a *app) sczxNotSelectedHint() bool {
 	if a.snap.Peek().XSource == "sczx" {
 		return false
 	}
-	ui.Text("当前仪表盘选中的不是闪充智行电池：请先在仪表盘顶部切换到「闪充智行」电池并刷新。").Style(s.TextColor(s.Palette.Warning))
+	ui.Text("请先在仪表盘切换到闪充智行电池。").Style(s.TextColor(s.Palette.Warning))
 	return true
 }
 
@@ -114,7 +114,7 @@ func (a *app) sczxCellsPanel() {
 			cs := a.cells.Get()
 			lo, hi, ok := cellStats(cs)
 			if !ok {
-				ui.Text("还没读到单体电压，点右上「刷新闪充智行电池」获取。").Style(muted)
+				ui.Text("暂无单体电压，点击刷新获取。").Style(muted)
 				return
 			}
 			ui.Text(fmt.Sprintf("共 %d 节 · 最高 %.3fV · 最低 %.3fV · 压差 %.0fmV", len(cs), hi, lo, (hi-lo)*1000)).Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold)))
@@ -147,14 +147,14 @@ func (a *app) sczxCellsPanel() {
 func (a *app) sczxControlPanel() {
 	ui.Column().Style(cardStyle).Children(func() {
 		ui.Text("蜂鸣器 / 寻车").Style(s.FontWeight(s.Bold))
-		ui.Text("调用抓包中的 buzzer/control：1=响铃，0=停止。").Style(small)
+		ui.Text("控制蜂鸣器响铃或停止。").Style(small)
 		ui.Row().Style(s.Gap(8)).Children(func() {
 			ui.Button("响铃 / 寻车").OnClick(func() { a.sczxQueueBuzzer(1) })
 			ui.Button("停止蜂鸣").OnClick(func() { a.sczxQueueBuzzer(0) })
 		})
 		ui.Divider()
 		ui.Text("MOS 控制（小程序内测功能）").Style(s.FontWeight(s.Bold))
-		ui.Text("会对真实电池下发充放电开关命令；只按小程序 providerId 对应菜单展示。").Style(small)
+		ui.Text("直接控制真实电池充放电开关，请谨慎操作。").Style(small)
 		if a.sczxNotSelectedHint() {
 			return
 		}
@@ -179,7 +179,7 @@ func (a *app) sczxControlPanel() {
 				ui.Button("取消").OnClick(a.sczxClearPending)
 			})
 		})
-		ui.Text("注意：MOS 关闭充放电可能导致车辆断电；请不要在骑行中关闭放电，并确认在空闲状态下操作。").Style(small)
+		ui.Text("切勿在骑行中关闭放电 MOS，以免车辆断电。").Style(small)
 	})
 }
 

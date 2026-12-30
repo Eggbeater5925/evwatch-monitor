@@ -128,9 +128,9 @@ func (a *app) stopRelayServer() {
 func (a *app) relaySettingsPanel() {
 	ui.Column().Style(cardStyle).Children(func() {
 		ui.Text("iPhone 验证码公网信箱（按需拉取）").Style(s.FontWeight(s.Bold))
-		ui.Text("平时完全不访问公网信箱、零后台连接。只在自动重登等码时（或手动测试窗口内）临时拉取手机 POST 到公网地址的验证码，拿到码或超时立即停止。").Style(small)
+		ui.Text("仅在自动重登等码窗口内拉取验证码。").Style(small)
 
-		ui.Text("手机快捷指令 POST 这个公网地址（正文填短信原文，不用 Header）：").Style(s.FontSize(13), s.FontWeight(s.Bold))
+		ui.Text("公网推送地址（POST 短信原文）：").Style(s.FontSize(13), s.FontWeight(s.Bold))
 		ui.Text(func() string { return a.displayNtfyPushURL(a.privacyOn.Get()) }).Style(s.FontSize(13), s.Font("monospace"))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.PrimaryButton("复制公网推送地址").OnClick(func() {
@@ -140,7 +140,7 @@ func (a *app) relaySettingsPanel() {
 		})
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ui.Button("重新生成主题").OnClick(a.regenerateNtfyTopic)
-			ui.Text("旧地址立即失效；需把 iPhone 快捷指令里的「推送地址 URL」同步换成新地址").Style(small)
+			ui.Text("重新生成后需同步更新快捷指令地址。").Style(small)
 		})
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Button("测试公网收码（60 秒窗口）").OnClick(a.testNtfyWindow)
@@ -206,10 +206,10 @@ func (a *app) relaySettingsPanel() {
 			}
 		})
 
-		ui.Text("iPhone 快捷指令配法：自动化「信息包含验证码」→「获取 URL 内容」→ 方法 POST、URL 填公网地址、请求体文本填变量「内容」。手机随时能发，电脑只在等码窗口才拉取。").Style(small)
+		ui.Text("iPhone 快捷指令自动化 POST 短信内容到上方地址即可。").Style(small)
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ui.Link("iPhone 快捷指令 · iCloud 一键添加", iphoneShortcutURL).Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
-			ui.Text("打开链接→「获取快捷指令」→ 添加到「快捷指令」App；把里边的「推送地址 URL」换成上面的公网地址。").Style(small)
+			ui.Text("添加快捷指令后将 URL 替换为上方地址。").Style(small)
 		})
 	})
 }

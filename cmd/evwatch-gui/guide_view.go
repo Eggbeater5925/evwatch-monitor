@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"evwatch/internal/autostart"
 	"evwatch/internal/config"
 )
 
@@ -27,25 +28,44 @@ func stepBadge(st guideStepStatus) (string, s.Color) {
 	return "待设置", s.Palette.Warning
 }
 
+func configuredBMSSources(c *config.Config) []string {
+	var out []string
+	if c.Str("xiaoha", "token") != "" || c.Str("xiaoha", "ticket") != "" {
+		out = append(out, "小哈")
+	}
+	if config.HasAccountCredential("sczx", c.Src("sczx")) || c.Str("sczx", "token") != "" {
+		out = append(out, "闪充智行")
+	}
+	if config.HasAccountCredential("tailg", c.Src("tailg")) || c.Str("tailg", "token") != "" {
+		out = append(out, "台铃")
+	}
+	return out
+}
+
 func (a *app) guideStepInfos() [4]guideStepStatus {
 	_ = a.srcVersion.Get() // 跳转/保存后回来刷新状态
 	c := loadSourcesConfig()
 	c.NormalizeBatteryAccounts()
 
-	// 1. 登录账号：小哈（BMS）必需，充电平台至少一个更好
-	xOK := c.Str("xiaoha", "token") != "" || c.Str("xiaoha", "ticket") != ""
+	// 1. 登录账号：任一电池来源（小哈 / 闪充智行 / 台铃）已登录即可；充电平台按需登录
+	bmsNames := configuredBMSSources(c)
+	bmsOK := len(bmsNames) > 0
 	chargeLogins := 0
 	for _, p := range []string{"tower", "pile", "huiming", "chargeland", "lfcharge"} {
 		if config.HasAccountCredential(p, c.Src(p)) {
 			chargeLogins++
 		}
 	}
-	s1 := guideStepStatus{
-		Done:   xOK && chargeLogins > 0,
-		Detail: fmt.Sprintf("小哈电池凭证：%s · 已登录的充电平台：%d 个（铁塔/麦希充/荟铭）", map[bool]string{true: "已配置", false: "未配置"}[xOK], chargeLogins),
+	bmsText := "未配置"
+	if bmsOK {
+		bmsText = strings.Join(bmsNames, "、")
 	}
-	if !xOK {
-		s1.Detail = "小哈智电还没登录（不登读不到电池电量）；充电平台已登录 " + fmt.Sprint(chargeLogins) + " 个"
+	s1 := guideStepStatus{
+		Done:   bmsOK && chargeLogins > 0,
+		Detail: fmt.Sprintf("已登录电池来源：%s · 已登录充电平台：%d 个（铁塔/麦希充/荟铭/充电啦/雷风）", bmsText, chargeLogins),
+	}
+	if !bmsOK {
+		s1.Detail = "尚未登录任何电池来源（小哈 / 闪充智行 / 台铃 任选其一即可）；充电平台已登录 " + fmt.Sprint(chargeLogins) + " 个"
 	}
 
 	// 2. 电池绑定充电账号
@@ -120,7 +140,7 @@ func (a *app) guideView() {
 				ui.Spacer()
 				ui.PrimaryButton("完成，开始使用").OnClick(func() { a.guideOpen.Set(false) })
 			})
-			ui.Text("这不是说明书——每一步都实时检查你当前的配置状态，缺哪步点右边按钮直接跳过去配。").Style(muted)
+			ui.Text("实时检查当前配置进度，缺哪步点按钮跳转。").Style(muted)
 			ui.Text(func() string {
 				st := a.guideStepInfos()
 				done := 0
@@ -138,8 +158,8 @@ func (a *app) guideView() {
 					title, desc, btn string
 					target           string
 				}{
-					{"第 1 步 · 登录平台账号", "小哈智电用来读电池电量（必须登）；铁塔/麦希充/荟铭是你充电的平台，常去哪个登哪个。同一平台还能登多个号（小号）。", "去登录中心", "登录中心"},
-					{"第 2 步 · 绑定电池与充电账号", "给电池起个好记的别名（如「主电池」），选它的 BMS 来源（小哈/台铃），并勾它会去哪些充电平台账号充电（可多选）。", "去数据源绑定", "数据源"},
+					{"第 1 步 · 登录平台账号", "从电池来源（小哈智电 / 闪充智行 / 台铃）中登录你要监测的平台；铁塔/麦希充/荟铭/充电啦/雷风是你充电的平台，常去哪个登哪个。同一平台还能登多个号（小号）。", "去登录中心", "登录中心"},
+					{"第 2 步 · 绑定电池与充电账号", "给电池起个好记的别名（如「主电池」），选它的来源（小哈/闪充智行/台铃），并勾它会去哪些充电平台账号充电（可多选）。", "去数据源绑定", "数据源"},
 					{"第 3 步 · 验证码自动续签", "", "", ""},
 					{"第 4 步 · 配置推送通知", "充电开始、充电停止、电量到 80/90/100% 或低电量时会自动推送。配好后建议点一下卡片里的「发送测试」确认能收到。", "去推送通知配置", "推送通知"},
 				}
@@ -155,12 +175,12 @@ func (a *app) guideView() {
 						})
 						if i == 2 {
 							if runtime.GOOS == "android" {
-								ui.Text("安卓手机：直接在设置里开启「本机短信/通知读取」权限即可，收到验证码完全在本机处理，不走公网、不受手机与电脑是否同一网络影响。").Style(muted)
+								ui.Text("开启「通知使用权」或短信权限，本机直读验证码。").Style(muted)
 								ui.Row().Style(s.Gap(8)).Children(func() {
 									ui.Button("去开启本机短信权限").OnClick(func() { a.guideOpen.Set(false); a.selectTab(tabIndex("设置")) })
 								})
 							} else {
-								ui.Text("iPhone 手机：把验证码通过快捷指令 POST 到公网信箱，电脑等码时才拉取（手机在外 4G/5G 也能用）。").Style(muted)
+								ui.Text("通过 iPhone 快捷指令推送到公网信箱，仅在等码时拉取。").Style(muted)
 								ui.Text(func() string { return a.displayNtfyPushURL(a.privacyOn.Get()) }).Style(small)
 								ui.Row().Style(s.Gap(8)).Children(func() {
 									ui.Button("复制公网推送地址").OnClick(func() {
@@ -187,14 +207,16 @@ func (a *app) guideView() {
 				}
 			})
 
+			// 系统权限清单（按当前平台展开，并支持查看其他平台）
+			a.guidePermissionsCard()
+
 			// 常见问题
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.Text("常见问题速查").Style(s.FontWeight(s.Bold))
 				qas := [][2]string{
-					{"为什么电量十几分钟才变一次？", "小哈电池（BMS）在静置时约 22 分钟才主动向云端上报一次数据，充电/有电流时才变密。App 里「刷新」不会让休眠电池立刻醒来，数据时间看「BMS 报告」。"},
-					{"推送没收到怎么查？", "去「推送通知」页点对应通道的「发送测试」，再去「日志 → 只看推送记录」看每个渠道 ✓ 或 ✗ 的具体原因（钉钉最常见是关键词要填「电池」或 SEC 加签不对）。"},
-					{"公网信箱平时不访问，会不会收不到验证码？", "不会漏「自动续签」：重登是 evwatch 先发短信再开始拉取的。建议用界面里的「手动测试铁塔自动重登」走完整流程，或快捷指令设好自动化收到即发。"},
-					{"截图怕泄露手机号、电池编号或 Webhook？", "顶栏「脱敏防截图」默认是开启的：手机号/编号/密钥圆点或打码显示。需要核对完整值时临时关一下即可。"},
+					{"为什么电量十几分钟才变一次？", "BMS 静置时约 22 分钟上报一次，充放电时更密。"},
+					{"推送没收到怎么查？", "点对应通道「发送测试」，再看「日志 → 只看推送记录」。"},
+					{"更多说明与排查", "详见仓库 docs/使用说明与排查.md。"},
 				}
 				for _, qa := range qas {
 					ui.Column().Style(s.Gap(2)).Children(func() {
@@ -207,11 +229,141 @@ func (a *app) guideView() {
 	})
 }
 
-// showGuideBanner 首次未配小哈凭证且用户没关过时，在仪表盘顶部显示一条可关闭的引导提示。
+// guidePermissionItem 描述一项平台权限及其跳转入口。
+type guidePermissionItem struct {
+	Name   string
+	Why    string
+	Btn    string
+	Target string
+	Done   bool
+}
+
+func guidePlatformName(goos string) string {
+	switch goos {
+	case "ios":
+		return "iOS"
+	case "android":
+		return "Android"
+	case "darwin":
+		return "macOS"
+	case "windows":
+		return "Windows"
+	default:
+		return goos
+	}
+}
+
+func (a *app) guidePlatformPermissions(goos string) []guidePermissionItem {
+	c := loadSourcesConfig()
+	switch goos {
+	case "ios":
+		return []guidePermissionItem{
+			{Name: "通知权限（提醒 & 灵动岛）", Why: "接收充满/停充/低电量提醒，并启用锁屏实时活动与灵动岛。", Btn: "去推送通知开启", Target: "推送通知", Done: c.Notify.LocalEnabled},
+			{Name: "后台定位（选「始终」）", Why: "开启后台常驻保活，系统定位选「始终」。", Btn: "去设置开启", Target: "设置", Done: c.Str("ui", "ios_keepalive") == "1"},
+			{Name: "桌面 / 锁屏小组件与 App Group", Why: "长按桌面添加「电池状态 · 自选」（支持多选 1–3 块电池）。", Btn: "查看仪表盘", Target: "仪表盘", Done: len(c.Batteries) > 0},
+		}
+	case "android":
+		return []guidePermissionItem{
+			{Name: "通知权限 & 实时活动", Why: "用于电量提醒与流体云 / 超级岛实时通知。", Btn: "去推送通知开启", Target: "推送通知", Done: c.Notify.LocalEnabled},
+			{Name: "通知使用权 / 短信读取", Why: "用于本机读取验证码自动续签。", Btn: "去设置开启", Target: "设置", Done: a.smsReady.Get()},
+			{Name: "电池优化白名单 & 自启动", Why: "避免系统杀后台影响自动停充与小组件刷新。", Btn: "去设置开启", Target: "设置"},
+			{Name: "桌面小组件", Why: "ColorOS：卡片中心 → 插件；HyperOS：安卓小部件。", Btn: "查看仪表盘", Target: "仪表盘", Done: len(c.Batteries) > 0},
+		}
+	case "darwin":
+		svcOK := runtime.GOOS == "darwin" && autostart.ServiceInstalled()
+		guiOK := runtime.GOOS == "darwin" && autostart.GUIInstalled()
+		return []guidePermissionItem{
+			{Name: "系统守护服务（LaunchDaemon）", Why: "开机后在登录界面阶段即可后台监测与推送。", Btn: "去设置管理", Target: "设置", Done: svcOK},
+			{Name: "本机通知权限", Why: "在系统设置中允许 evwatch 通知提醒。", Btn: "去推送通知测试", Target: "推送通知", Done: c.Notify.LocalEnabled},
+			{Name: "开机自启 / 登录项", Why: "可按需开启登录后自动打开界面。", Btn: "去设置查看", Target: "设置", Done: guiOK || svcOK},
+		}
+	case "windows":
+		winDaemon := runtime.GOOS == "windows" && autostart.WindowsDaemonInstalled()
+		winGUI := runtime.GOOS == "windows" && autostart.GUIInstalled()
+		return []guidePermissionItem{
+			{Name: "开机自启 / 后台守护", Why: "在「设置」中管理后台守护开机自启。", Btn: "去设置查看", Target: "设置", Done: winDaemon || winGUI},
+			{Name: "系统通知权限", Why: "在「设置 → 系统 → 通知」允许 evwatch 发送提醒。", Btn: "去推送通知测试", Target: "推送通知", Done: c.Notify.LocalEnabled},
+			{Name: "防火墙 / 局域网放行（可选）", Why: "使用局域网短信中继时需放行防火墙端口。", Btn: "去设置查看", Target: "设置"},
+		}
+	default:
+		return []guidePermissionItem{
+			{Name: "后台运行与通知", Why: "确保进程可在后台持续轮询并允许发送通知。", Btn: "去设置查看", Target: "设置"},
+		}
+	}
+}
+
+func (a *app) guidePermissionsCard() {
+	cur := runtime.GOOS
+	if cur != "ios" && cur != "android" && cur != "darwin" && cur != "windows" {
+		cur = "darwin"
+	}
+	a.guidePermOS = initStringSignal(a.guidePermOS, cur)
+	ui.Column().Style(cardStyle).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Text("系统权限清单（" + guidePlatformName(runtime.GOOS) + " 当前平台）").Style(s.FontWeight(s.Bold))
+			ui.Spacer()
+			ui.Text("切换查看各端").Style(small)
+		})
+		ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+			for _, osKey := range []string{"ios", "android", "darwin", "windows"} {
+				k := osKey
+				label := guidePlatformName(k)
+				if k == runtime.GOOS {
+					label += "（本机）"
+				}
+				ui.Dynamic(func() {
+					if a.guidePermOS.Get() == k {
+						ui.PrimaryButton(label).OnClick(func() { a.guidePermOS.Set(k) })
+					} else {
+						ui.Button(label).OnClick(func() { a.guidePermOS.Set(k) })
+					}
+				})
+			}
+		})
+		ui.Dynamic(func() {
+			sel := a.guidePermOS.Get()
+			items := a.guidePlatformPermissions(sel)
+			for _, it := range items {
+				item := it
+				ui.Column().Style(s.Gap(3), s.Padding(8, 10, 8, 10), s.Radius(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(item.Name).Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold)))
+						ui.Spacer()
+						if sel == runtime.GOOS {
+							if item.Done {
+								ui.Text("已就绪 ✓").Style(s.Of(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(s.Palette.Success), s.NoWrap(true)))
+							} else {
+								ui.Text("待检查").Style(s.Of(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(s.Palette.Warning), s.NoWrap(true)))
+							}
+						}
+					})
+					ui.Text(item.Why).Style(small)
+					if sel == runtime.GOOS && item.Btn != "" && item.Target != "" {
+						ui.Row().Style(s.Padding(2, 0, 0, 0)).Children(func() {
+							ui.Button(item.Btn).OnClick(func() {
+								a.guideOpen.Set(false)
+								a.selectTab(tabIndex(item.Target))
+							})
+						})
+					}
+				})
+			}
+		})
+	})
+}
+
+func initStringSignal(sig *ui.Signal[string], def string) *ui.Signal[string] {
+	if sig != nil {
+		return sig
+	}
+	return ui.NewSignal(def)
+}
+
+// showGuideBanner 首次未配任何电池来源且用户没关过时，在仪表盘顶部显示一条可关闭的引导提示。
 func (a *app) showGuideBanner() bool {
 	_ = a.srcVersion.Get()
 	c := loadSourcesConfig()
-	return c.Str("xiaoha", "token") == "" && c.Str("ui", "guide_dismissed") != "1"
+	return len(configuredBMSSources(c)) == 0 && c.Str("ui", "guide_dismissed") != "1"
 }
 
 func (a *app) dismissGuideBanner() {

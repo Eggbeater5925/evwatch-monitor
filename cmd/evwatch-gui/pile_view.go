@@ -37,7 +37,7 @@ func (a *app) pileView() {
 				ui.Spacer()
 				ui.Text("只读查询，不动充电状态").Style(small)
 			})
-			ui.Text("一个平台有多个号也没关系：一起查，正在充电的那个号会排在最前。").Style(muted)
+			ui.Text("充电中的账号排在最前。").Style(muted)
 
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.SelectNamed(a.pileBattFilter, a.pileFilterOptions, a.pileFilterLabel).Label("查询范围").Style(s.Width(s.Fill), s.MaxWidth(380))
@@ -55,7 +55,7 @@ func (a *app) pileView() {
 						byID[r.AccID] = r
 					}
 					if len(targets) == 0 {
-						ui.Text("范围内还没有平台账号 → 去「登录中心」登录，或在「数据源」勾选账号。").Style(muted)
+						ui.Text("尚未绑定账号，请前往「登录中心」或「数据源」。").Style(muted)
 						return
 					}
 					// 充电中的排前
@@ -83,7 +83,7 @@ func (a *app) pileView() {
 					}
 				})
 			})
-			ui.Text("指定账号 CLI：evwatch tower status --account 手机号或别名（pile/huiming 同理）。").Style(small)
+			ui.Text("支持多账号汇总查询。").Style(small)
 		})
 	})
 }

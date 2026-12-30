@@ -55,7 +55,7 @@ func (a *app) pushNotifyView() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 		ui.Column().Style(s.Gap(14), s.MaxWidth(780)).Children(func() {
 			ui.Text("推送通知 · 配置中心").Style(cardTitle)
-			ui.Text("一处配齐：推送规则、渠道地址、效果预览与最近推送记录。充电开始/结束、里程碑、低电量和台铃判充提醒会推给所有已启用渠道。").Style(muted)
+			ui.Text("配置通知渠道、提醒规则与推送记录。").Style(muted)
 
 			a.pushOverviewCard()
 			a.pushRulesCard()
@@ -93,7 +93,7 @@ func (a *app) pushNotifyView() {
 						ui.Text(func() string { return a.pnDingNote.Get() }).Style(small)
 					})
 				})
-				ui.Text("安全设置二选一：填 SEC 加签密钥，或在钉钉机器人后台把自定义关键词设为「电池」（消息会自动带「电池」关键词）。").Style(small)
+				ui.Text("填 SEC 加签密钥，或将机器人关键词设为「电池」。").Style(small)
 			})
 
 			// 企业微信
@@ -152,7 +152,7 @@ func (a *app) pushNotifyView() {
 						ui.Text(func() string { return a.pnBarkNote.Get() }).Style(small)
 					})
 				})
-				ui.Text("打开 iPhone 上的 Bark App 复制首页示例 URL 粘贴即可；通知标题会自动显示「电池已充满 / 低电量」等类别，正文分行展示电压电流与预计充满时间。").Style(small)
+				ui.Text("粘贴 Bark 推送 URL。").Style(small)
 			})
 
 			a.recentPushCard()
@@ -358,7 +358,7 @@ func (a *app) pushOverviewCard() {
 				})
 			}
 		})
-		ui.Text("开关即点即生效；输入框改完点对应卡片右上角的「保存」按钮生效。「发送模拟提醒」会走真实推送流程发给已保存渠道，结果见下方「最近推送记录」。").Style(small)
+		ui.Text("开关即点即生效，输入框改完点右上角「保存」。").Style(small)
 	})
 }
 
@@ -381,13 +381,11 @@ func (a *app) pushRulesCard() {
 			})
 		})
 		ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			ui.Text("阈值与里程碑改完点右上角「保存规则参数」；下面开关即点即生效。").Style(small)
 			ui.Spacer()
 			ui.Show(func() bool { return a.pnSaveNote.Get() != "" }, func() {
 				ui.Text(func() string { return a.pnSaveNote.Get() }).Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.Success)))
 			})
 		})
-		ui.Text("里程碑一次跨多档只推最高档（防连发）；低电提醒触发后需回升超过阈值 5% 才复位。").Style(small)
 		ui.Switch(a.pnRuleStart, "开始充电时推送（含预计还需多久/几点充满）").OnChange(func() {
 			a.autoSaveRuleSwitch("start", a.pnRuleStart.Peek())
 		})
@@ -404,7 +402,7 @@ func (a *app) pushRulesCard() {
 			a.autoSaveRuleSwitch("ride", a.pnRuleRide.Peek())
 		})
 		ui.Divider()
-		ui.Text("台铃电压充电策略推送（开关即点即生效，与台铃页同步）").Style(fieldLabel)
+		ui.Text("台铃电压充电策略推送").Style(fieldLabel)
 		ui.Switch(a.pnTgStart, "台铃进入「充电中」时推送").OnChange(func() {
 			a.autoSaveTailgSwitch(true, a.pnTgStart.Peek(), "推送页")
 		})
@@ -454,7 +452,7 @@ func (a *app) recentPushCard() {
 			}).Style(small)
 		})
 		ui.Show(func() bool { return len(a.recentPushLogs(8)) == 0 }, func() {
-			ui.Text("还没有推送记录。可点上方「发送模拟充满提醒」立即体验推送样式与投递结果。").Style(small)
+			ui.Text("暂无推送记录。").Style(small)
 		})
 		ui.For(func() []LogItem { return a.recentPushLogs(8) }, func(it LogItem) int { return it.Seq }, func(it LogItem) {
 			title, body := splitPushTitleBody(it.Msg)

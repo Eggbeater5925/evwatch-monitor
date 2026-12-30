@@ -244,6 +244,6 @@ func (a *app) backupCard() {
 		ui.Show(func() bool { return a.backupNote.Get() != "" }, func() {
 			ui.Text(func() string { return a.backupNote.Get() }).Style(small)
 		})
-		ui.Text("打包 config.json、evwatch.db 与 tailg_strategy_points.json；可在 Mac 导出后通过隔空投送 / iCloud 云盘直接导入 iPhone 或 Android。").Style(small)
+		ui.Text("导入或导出本机配置与历史数据。").Style(small)
 	})
 }

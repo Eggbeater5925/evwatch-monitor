@@ -275,7 +275,7 @@ func (a *app) sourcesView() {
 				ui.Spacer()
 				ui.Button("管理/登录账号").OnClick(func() { a.selectTab(tabIndex("登录中心")) })
 			})
-			ui.Text("选一块电池，设它的电量来源（BMS）和充电时用的账号；一个账号可同时绑多块电池。").Style(muted)
+			ui.Text("选择电池并配置来源与充电账号。").Style(muted)
 			ui.Show(func() bool { return a.srcMsg.Get() != "" }, func() {
 				ui.Text(a.srcMsg).Style(s.TextColor(s.Palette.Success))
 			})
@@ -336,15 +336,15 @@ func (a *app) sourcesView() {
 					}).Style(fieldLabel)
 					ui.TextInput(d.batteryNo).Password(func() bool { return a.privacyOn.Get() }).Label("电池编号SN").Placeholder("可留空").Style(s.Width(s.Fill), s.MaxWidth(380))
 					ui.Show(func() bool { return d.source.Get() == "sczx" }, func() {
-						ui.Text("闪充智行 token（粘贴抓包请求头 Authori-zation 去掉 TOKEN_USER: 前缀后的值）").Style(fieldLabel)
+						ui.Text("闪充智行 token").Style(fieldLabel)
 						ui.TextInput(d.sczxToken).Password(func() bool { return a.privacyOn.Get() }).Label("闪充智行 token").Placeholder("32 位十六进制 token").Style(s.Width(s.Fill), s.MaxWidth(380))
-						ui.Text("保存这块电池时会一并保存闪充智行 token；token 过期后重新抓包替换。").Style(small)
+						ui.Text("token 与电池配置同步保存。").Style(small)
 					})
 
 					ui.Divider()
 					ui.Show(func() bool { return d.source.Get() == "tailg" }, a.tailgStrategyPanel)
 					ui.Divider()
-					ui.Text("常用充电账号（勾多个：这块电池去这些账号名下充电都能查）").Style(s.FontWeight(s.Bold))
+					ui.Text("绑定充电账号（可多选）").Style(s.FontWeight(s.Bold))
 					for _, p := range platformOrder {
 						p := p
 						ui.Column().Style(s.Gap(6)).Children(func() {

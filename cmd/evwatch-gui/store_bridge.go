@@ -118,6 +118,7 @@ func toStoreRideRecord(r core.RideRecord) store.RideRecord {
 		StartCap: r.StartCap, EndCap: r.EndCap,
 		StartVolt: r.StartVolt, EndVolt: r.EndVolt,
 		UsedAh: r.UsedAh, UsedKWh: r.UsedKWh,
+		BatteryNo: r.BatteryNo,
 	}
 }
 
@@ -128,6 +129,7 @@ func fromStoreRideRecord(r store.RideRecord) core.RideRecord {
 		StartCap: r.StartCap, EndCap: r.EndCap,
 		StartVolt: r.StartVolt, EndVolt: r.EndVolt,
 		UsedAh: r.UsedAh, UsedKWh: r.UsedKWh,
+		BatteryNo: r.BatteryNo,
 	}
 }
 
@@ -195,7 +197,8 @@ func extractRidesFromHistoryDB(cfg core.RideConfig) (int, error) {
 				Cap:     core.ParseAh(x.Remain),
 				Volt:    x.Volt,
 			},
-			Charging: x.ChargeStatus == 1,
+			Charging:  x.ChargeStatus == 1,
+			BatteryNo: x.BatteryNo,
 		})
 	}
 	recs := core.ExtractRidesFromSamples(hs, cfg)

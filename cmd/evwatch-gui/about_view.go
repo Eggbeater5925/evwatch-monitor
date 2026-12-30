@@ -65,7 +65,7 @@ func (a *app) aboutView() {
 						ui.Text("电动车电池与充电桩全平台监控工具").Style(muted)
 					})
 				})
-				ui.Text("MyGo 原生跨平台界面（macOS / Windows / Android / iOS）· 无界面 CLI · 后台守护服务，配置与历史数据只保存在本机。").Style(small)
+				ui.Text("跨平台电池与充电桩监控工具。").Style(small)
 				ui.Row().Style(s.Gap(18), s.Wrap(true)).Children(func() {
 					ui.Link("GitHub 项目主页", projectRepoURL).Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
 					ui.Link("提交问题反馈 (Issues)", projectRepoURL+"/issues").Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
@@ -211,14 +211,13 @@ func (a *app) aboutView() {
 			// 数据与隐私卡
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.Text("数据存储与隐私").Style(s.FontWeight(s.Bold))
-				ui.Text("配置文件 config.json 与历史数据库 evwatch.db 存放在系统用户配置目录的 evwatch/ 文件夹下；登录态、token 与手机号只保存在你自己的设备上。").Style(small)
-				ui.Text("默认开启「脱敏防截图」，分享截图或日志时会自动打码手机号、电池编号和密钥。").Style(small)
+				ui.Text("数据与登录态仅保存在本机。").Style(small)
 			})
 
 			// 开源组件
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.Text("开源组件与许可").Style(s.FontWeight(s.Bold))
-				ui.Text("界面：MyGo native UI（GPU 原生绘制）  ·  数据库：modernc.org/sqlite（纯 Go，无 cgo）  ·  图标：Lucide Icons").Style(small)
+				ui.Text("MyGo native UI · SQLite · Lucide Icons").Style(small)
 				ui.Row().Style(s.Gap(18)).Children(func() {
 					ui.Link("MIT 许可证全文", projectRepoURL+"/blob/main/LICENSE").Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.Accent)))
 					ui.Link("Releases 历史版本", projectRelPage).Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.Accent)))

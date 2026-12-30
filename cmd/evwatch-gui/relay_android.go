@@ -234,7 +234,7 @@ func (a *app) relaySettingsPanel() {
 			ui.Spacer()
 			ui.Button("刷新状态").OnClick(a.refreshAndroidSMSStatus)
 		})
-		ui.Text("不用关闭系统的「验证码安全保护」也能用：优先开①通知读取，收系统短信 App 弹出的通知即可。").Style(small)
+		ui.Text("优先开启「通知使用权」，无需关闭验证码安全保护。").Style(small)
 		ui.Text(a.smsStatus).Style(s.Of(s.FontSize(13), s.FontWeight(s.Bold)))
 		ui.Show(func() bool { return a.relayNote.Get() != "" }, func() {
 			ui.Text(a.relayNote).Style(small)
@@ -247,7 +247,7 @@ func (a *app) relaySettingsPanel() {
 			ui.PrimaryButton("去开启通知使用权").OnClick(a.openSMSNotifSettings)
 			ui.Button("应用详情").OnClick(a.openAppDetailsForRestricted)
 		})
-		ui.Text("在列表勾选「evwatch」。若提示「受限制的设置」：点上面「应用详情」→ 右上角 ⋮ →「允许受限制的设置」。").Style(small)
+		ui.Text("在列表中勾选 evwatch（灰色时先在应用详情允许受限制的设置）。").Style(small)
 		ui.Divider()
 
 		// ② 直接读短信（可选）

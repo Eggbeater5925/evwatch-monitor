@@ -160,6 +160,7 @@ type app struct {
 	nextLogSeq        int
 	themeApplied      bool
 	guideOpen         *ui.Signal[bool]
+	guidePermOS       *ui.Signal[string]
 	iosKeepAliveOn    *ui.Signal[bool]
 	iosKeepAliveMode  *ui.Signal[string]
 	iosKeepAliveNote  *ui.Signal[string]
@@ -178,6 +179,7 @@ type app struct {
 	rideRecords       *ui.Signal[[]core.RideRecord]
 	rideActive        *ui.Signal[core.RideState]
 	rideFilter        *ui.Signal[int]
+	rideBatteryFilter *ui.Signal[string]
 	rideNote          *ui.Signal[string]
 	tray              *mygo.Tray
 	trayPanel         *mygo.Window
@@ -326,6 +328,7 @@ func newApp() *app {
 	a.rideRecords = ui.NewSignalFunc([]core.RideRecord(nil), equalRideRecords)
 	a.rideActive = ui.NewSignal(core.RideState{})
 	a.rideFilter = ui.NewSignal(0)
+	a.rideBatteryFilter = ui.NewSignal("")
 	a.rideNote = ui.NewSignal("")
 	return a
 }
@@ -820,20 +823,18 @@ func (a *app) settingsView() {
 
 			if runtime.GOOS == "android" {
 				ui.Column().Style(cardStyle).Children(func() {
-					ui.Text("Android 桌面小组件").Style(s.FontWeight(s.Bold))
-					ui.Text("在桌面长按空白处 / 双指捏合 → 卡片或小部件 → 找到「电池状态 · 宽卡片」或「电池状态 · 小卡片」。ColorOS 可在卡片中心底部「插件」里找；HyperOS 可在「安卓小部件」里找，小米小部件入口需平台审核上架。").Style(small)
-					ui.Text("小组件显示当前查看的电池：电量、电压、电流、充电状态与更新时间；点按卡片打开 evwatch 刷新数据。").Style(small)
+					ui.Text("桌面小组件").Style(s.FontWeight(s.Bold))
+					ui.Text("长按桌面添加「电池状态 · 宽卡片」或「小卡片」，点按卡片直达对应电池。").Style(small)
 				})
 			}
 
 			ui.Column().Style(cardStyle).Children(func() {
 				ui.Text("偏好设置").Style(s.FontWeight(s.Bold))
 				ui.Switch(a.privacyOn, "脱敏防截图（隐藏电池编号/手机号/token）")
-				ui.Switch(a.autoPollOn, "自动轮询总开关（关闭后本端不再定时请求接口，仅保留手动刷新）").OnChange(func() {
+				ui.Switch(a.autoPollOn, "自动轮询").OnChange(func() {
 					a.toggleAutoPoll()
 				})
 				ui.Text(a.pollNote).Style(s.FontSize(13))
-				ui.Text("下面两个数字分别控制：平时没充电多久查一次、充电时多久查一次").Style(small)
 				ui.Row().Style(s.Gap(10), s.Align(s.End), s.Wrap(true)).Children(func() {
 					ui.Column().Style(s.Gap(4), s.Width(170)).Children(func() {
 						ui.Text("平时未充电（秒）").Style(fieldLabel)
@@ -848,7 +849,6 @@ func (a *app) settingsView() {
 				ui.Show(func() bool { return a.pollSaveMsg.Get() != "" }, func() {
 					ui.Text(func() string { return a.pollSaveMsg.Get() }).Style(small)
 				})
-				ui.Text("参考实测：BMS 静置时约 22 分钟才主动上报一次，太快只会拿云端缓存；桩侧订单空闲 120s / 充电 60s 查询，连续失败退避 15 分钟。").Style(small)
 				if runtime.GOOS == "darwin" {
 					ui.Divider()
 					ui.Text("后台自启与服务模式").Style(s.FontWeight(s.Bold))
@@ -862,7 +862,6 @@ func (a *app) settingsView() {
 						}).OnClick(a.toggleAutostart)
 						ui.Text(a.note).Style(small)
 					})
-					ui.Text("登录后自启 = 在你输入密码进入桌面后才弹出窗口；GUI 有单实例锁，不会开出第二个窗口。").Style(small)
 					ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 						ui.Button(func() string {
 							_ = a.svcNote.Get()
@@ -874,7 +873,6 @@ func (a *app) settingsView() {
 					})
 					ui.Text(a.svcNote).Style(small)
 					ui.Text(a.svcMsg).Style(small)
-					ui.Text("服务模式 = 装系统级 LaunchDaemon 跑无界面 evwatch daemon，开机后在登录界面阶段就后台监测与推送（需一次系统管理员授权）。界面程序本身无法在登录前显示窗口，所以服务用无界面监听。").Style(small)
 				} else if runtime.GOOS == "windows" {
 					ui.Divider()
 					ui.Text("开机/登录自启（Windows）").Style(s.FontWeight(s.Bold))
@@ -888,7 +886,6 @@ func (a *app) settingsView() {
 						}).OnClick(a.toggleAutostart)
 						ui.Text(func() string { return a.note.Get() }).Style(small)
 					})
-					ui.Text("界面自启写入当前用户注册表 Run 键，普通权限即可设置、无需管理员。登录后自动打开窗口（程序本身有单实例锁，不会开出第二个窗口）。").Style(small)
 					ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
 						ui.Button(func() string {
 							if a.svcIsOn.Get() {
@@ -898,7 +895,6 @@ func (a *app) settingsView() {
 						}).OnClick(func() { a.toggleSystemService(ui.Current()) })
 						ui.Text(func() string { return a.svcNote.Get() }).Style(small)
 					})
-					ui.Text("后台守护自启通过 Windows 任务计划程序注册随包的 evwatch-daemon.exe（无控制台窗口），用户登录后自动在后台跑监控、充电策略和推送。Windows 未登录桌面阶段不会运行此用户任务。").Style(small)
 				} else if runtime.GOOS == "ios" {
 					ui.Divider()
 					ui.Text("后台常驻保活（iOS 自签）").Style(s.FontWeight(s.Bold))
@@ -944,7 +940,6 @@ func (a *app) settingsView() {
 					ui.Show(func() bool { return a.iosKeepAliveNote.Get() != "" }, func() {
 						ui.Text(func() string { return a.iosKeepAliveNote.Get() }).Style(small)
 					})
-					ui.Text("• 静音音频：混音模式不打断听歌，状态栏/灵动岛零图标占用（通话结束后自动续播）。\n• 低功耗定位：3km 粗略定位且已隐藏后台蓝标，系统定位设为「始终」后不占灵动岛。").Style(small)
 				}
 
 				ui.Text(func() string {

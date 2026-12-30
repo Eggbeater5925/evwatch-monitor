@@ -15,9 +15,15 @@ func TestGuideOpenNavigateAndProgress(t *testing.T) {
 	if err := tt.Click("新手引导"); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"新手引导 · 四步上手", "第 1 步 · 登录平台账号", "第 2 步 · 绑定电池与充电账号", "第 3 步 · 验证码自动续签", "第 4 步 · 配置推送通知", "常见问题速查"} {
+	for _, want := range []string{"新手引导 · 四步上手", "第 1 步 · 登录平台账号", "第 2 步 · 绑定电池与充电账号", "第 3 步 · 验证码自动续签", "第 4 步 · 配置推送通知", "系统权限清单", "常见问题速查"} {
 		if !tt.HasText(want) {
 			t.Errorf("guide missing %q: %q", want, tt.Texts())
+		}
+	}
+	// 切换查看各平台权限清单
+	for _, tab := range []string{"iOS", "Android", "Windows"} {
+		if err := tt.Click(tab); err != nil {
+			t.Errorf("click %s tab: %v", tab, err)
 		}
 	}
 	// 点「去登录中心」自动关闭引导并跳到登录中心

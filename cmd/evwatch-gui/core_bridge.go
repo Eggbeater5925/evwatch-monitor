@@ -166,6 +166,7 @@ func (a *app) evaluateRide(sn snapshot) []string {
 		Volt:    sn.XVolt,
 	}, sn.XChargeStat == 1)
 	if rec != nil {
+		rec.BatteryNo = strings.TrimSpace(sn.XBatteryNo)
 		saveRideRecordDB(*rec)
 		a.rideRecords.Set(loadRideRecordsDB(200))
 	}
@@ -208,6 +209,7 @@ func (a *app) settleIdleRideFor(no string) []string {
 	tr := core.NewRideTracker(rideStatePathFor(no), cfg)
 	msgs, rec := tr.FinishIfIdle(time.Now().Unix())
 	if rec != nil {
+		rec.BatteryNo = strings.TrimSpace(no)
 		saveRideRecordDB(*rec)
 		a.rideRecords.Set(loadRideRecordsDB(200))
 	}
@@ -237,6 +239,7 @@ func (a *app) finishRideNow() ([]string, *core.RideRecord) {
 	tr := core.NewRideTracker(path, cfg)
 	msgs, rec := tr.FinishNow()
 	if rec != nil {
+		rec.BatteryNo = strings.TrimSpace(no)
 		saveRideRecordDB(*rec)
 		a.rideActive.Set(core.LoadRideState(path))
 		a.rideRecords.Set(loadRideRecordsDB(200))

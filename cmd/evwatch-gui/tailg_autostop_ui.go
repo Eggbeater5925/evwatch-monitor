@@ -30,7 +30,7 @@ func (a *app) tailgAutoStopPanel() {
 				ui.Spacer()
 				ui.PrimaryButton("保存自动停参数").OnClick(a.saveTailgAutoStopParams)
 			})
-			ui.Text("只在下方开关开启后执行（默认关闭）。开启后，当前台铃电池绑定的充电平台账号若有在充订单，台铃策略判「已充满」并连续确认达到次数后自动结束订单（支持铁塔 / 麦希充 / 荟铭）。开启期间电压采样自动加密到 60 秒；同一订单只自动停一次，停失败最多重试 3 次并推送提醒。").Style(small)
+			ui.Text("默认关闭。判「已充满」并连续确认后自动结束绑定账号的在充订单。").Style(small)
 			ui.Row().Style(s.Gap(12), s.Wrap(true)).Children(func() {
 				ui.Column().Style(s.Gap(4), s.Grow(1), s.Shrink(1)).Children(func() {
 					ui.Text("最少充电分钟（1~120）").Style(fieldLabel)

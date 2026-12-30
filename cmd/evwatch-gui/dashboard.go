@@ -257,7 +257,7 @@ func (a *app) dashBatterySwitcher() {
 		}
 		id := a.dashBattID.Get()
 		ui.Column().Style(s.Gap(6)).Children(func() {
-			ui.Text("当前查看电池（点按钮切换；BMS 来源在「数据源」设置）").Style(fieldLabel)
+			ui.Text("当前电池").Style(fieldLabel)
 			ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 				for _, b := range c.Batteries {
 					bb := b
@@ -357,14 +357,14 @@ func (a *app) xiaohaDashboardBody() {
 					}
 				})
 			})
-			ui.Text("自动停桩判据（全端轮询/后台服务均生效）：BMS SOC 达到 100% 或充电状态退出充电 → 结束桩侧订单").Style(small)
+			ui.Text("BMS 满电或退出充电时自动结束绑定订单。").Style(small)
 		})
 
 		a.historyCard()
 
 		ui.Column().Style(cardStyle).Children(func() {
 			ui.Text("参考信息").Style(cardTitle)
-			ui.Text("数据存 SQLite evwatch.db；「电池扩展」可看单体电压、限流、GPS，以及闪充的蜂鸣器/MOS/低电量提醒/定位；「充电桩」可按账号查单。").Style(small)
+			ui.Text("单体/限流/GPS 在「电池扩展」，查单在「充电桩」。").Style(small)
 		})
 	})
 }

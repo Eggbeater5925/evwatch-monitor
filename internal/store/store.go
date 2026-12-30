@@ -94,12 +94,28 @@ CREATE TABLE IF NOT EXISTS ride_record (
   end_volt REAL NOT NULL DEFAULT 0,
   used_ah REAL NOT NULL DEFAULT 0,
   used_kwh REAL NOT NULL DEFAULT 0,
+  battery_no TEXT NOT NULL DEFAULT '',
   UNIQUE(start_ts, end_ts)
 );
 CREATE INDEX IF NOT EXISTS idx_ride_record_start_ts ON ride_record(start_ts DESC);
 `
-	_, err := s.db.Exec(q)
-	return err
+	if _, err := s.db.Exec(q); err != nil {
+		return err
+	}
+	// Existing DBs created before battery_no was added need the column migrated in place.
+	if _, err := s.db.Exec(`ALTER TABLE ride_record ADD COLUMN battery_no TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		return err
+	}
+	// Best-effort backfill of legacy ride records using nearest sample matching both time and voltage.
+	_, _ = s.db.Exec(`UPDATE ride_record SET battery_no = COALESCE((
+  SELECT s.battery_no FROM battery_sample s
+  WHERE s.battery_no != ''
+    AND s.ts BETWEEN ride_record.start_ts - 1800 AND ride_record.end_ts + 1800
+    AND (ride_record.start_volt <= 0 OR ABS(s.volt - ride_record.start_volt) < 5)
+  ORDER BY ABS(s.ts - ride_record.start_ts) ASC
+  LIMIT 1
+), '') WHERE battery_no = ''`)
+	return nil
 }
 
 func (s *Store) SaveLatest(key string, ts int64, payload []byte) error {
@@ -282,16 +298,18 @@ type RideRecord struct {
 	EndVolt   float64
 	UsedAh    float64
 	UsedKWh   float64
+	BatteryNo string
 }
 
 func (s *Store) AddRideRecord(r RideRecord) error {
-	_, err := s.db.Exec(`INSERT INTO ride_record(start_ts,end_ts,duration_sec,start_soc,end_soc,start_cap,end_cap,start_volt,end_volt,used_ah,used_kwh)
-VALUES(?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.Exec(`INSERT INTO ride_record(start_ts,end_ts,duration_sec,start_soc,end_soc,start_cap,end_cap,start_volt,end_volt,used_ah,used_kwh,battery_no)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(start_ts,end_ts) DO UPDATE SET
   duration_sec=excluded.duration_sec,start_soc=excluded.start_soc,end_soc=excluded.end_soc,
   start_cap=excluded.start_cap,end_cap=excluded.end_cap,start_volt=excluded.start_volt,end_volt=excluded.end_volt,
-  used_ah=excluded.used_ah,used_kwh=excluded.used_kwh`,
-		r.StartTS, r.EndTS, r.Duration, r.StartSOC, r.EndSOC, r.StartCap, r.EndCap, r.StartVolt, r.EndVolt, r.UsedAh, r.UsedKWh)
+  used_ah=excluded.used_ah,used_kwh=excluded.used_kwh,
+  battery_no=CASE WHEN excluded.battery_no != '' THEN excluded.battery_no ELSE ride_record.battery_no END`,
+		r.StartTS, r.EndTS, r.Duration, r.StartSOC, r.EndSOC, r.StartCap, r.EndCap, r.StartVolt, r.EndVolt, r.UsedAh, r.UsedKWh, r.BatteryNo)
 	return err
 }
 
@@ -299,7 +317,7 @@ func (s *Store) ListRideRecords(limit int) ([]RideRecord, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	rows, err := s.db.Query(`SELECT id,start_ts,end_ts,duration_sec,start_soc,end_soc,start_cap,end_cap,start_volt,end_volt,used_ah,used_kwh
+	rows, err := s.db.Query(`SELECT id,start_ts,end_ts,duration_sec,start_soc,end_soc,start_cap,end_cap,start_volt,end_volt,used_ah,used_kwh,battery_no
 FROM ride_record ORDER BY start_ts DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -308,7 +326,7 @@ FROM ride_record ORDER BY start_ts DESC LIMIT ?`, limit)
 	var out []RideRecord
 	for rows.Next() {
 		var r RideRecord
-		if err := rows.Scan(&r.ID, &r.StartTS, &r.EndTS, &r.Duration, &r.StartSOC, &r.EndSOC, &r.StartCap, &r.EndCap, &r.StartVolt, &r.EndVolt, &r.UsedAh, &r.UsedKWh); err != nil {
+		if err := rows.Scan(&r.ID, &r.StartTS, &r.EndTS, &r.Duration, &r.StartSOC, &r.EndSOC, &r.StartCap, &r.EndCap, &r.StartVolt, &r.EndVolt, &r.UsedAh, &r.UsedKWh, &r.BatteryNo); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
