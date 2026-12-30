@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.26",
+          "date": "2026-12-30",
+          "localizedDescription": "充满电/满电停充/自动停桩后自动查询并推送充电桩账单（铁塔/麦希充/荟铭/充电啦/雷风，30 分钟内同订单自动去重）；精简电量进度通知，移除多余的「达成 XX% 里程碑」后缀。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.26/evwatch-2.0.26-ios-arm64-unsigned.ipa",
+          "size": 8811249,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.25",
           "date": "2026-12-30",
           "localizedDescription": "补齐小哈（哈啰）code=103 自动短信续签（复用同次 ssid、走 10 分钟闸门并按「哈啰/小哈」关键词过滤防串码）与麦希充（北电）tokenState 失效按手机号无感自动续签。",

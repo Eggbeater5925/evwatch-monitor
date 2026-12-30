@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"strings"
 	"time"
 
 	"evwatch/internal/charginglive"
@@ -176,5 +177,57 @@ func (a *app) pushAlert(text string) {
 		}
 		allOK := attemptedCnt > 0 && failedCnt == 0
 		a.logPush(text, chans, allOK)
+	}()
+}
+
+// markOrderBillPushed 按 platform:orderID 去重（30 分钟内同一订单只推一次账单）。
+func (a *app) markOrderBillPushed(key string) bool {
+	if key == "" || key == ":" {
+		return true
+	}
+	now := time.Now().Unix()
+	a.billPushedMu.Lock()
+	defer a.billPushedMu.Unlock()
+	if a.billPushed == nil {
+		a.billPushed = map[string]int64{}
+	}
+	for k, ts := range a.billPushed {
+		if now-ts > 1800 {
+			delete(a.billPushed, k)
+		}
+	}
+	if ts, ok := a.billPushed[key]; ok && now-ts <= 1800 {
+		return false
+	}
+	a.billPushed[key] = now
+	return true
+}
+
+// pushFullChargeBillAsync 在电池充满或满电结束充电后，异步查询已启用的充电桩账单并推送（同一订单去重）。
+func (a *app) pushFullChargeBillAsync(batteryLabel string) {
+	go func() {
+		// 稍等 3 秒：若同时触发了自动停桩，让停桩逻辑先完成并标记已推送账单，避免重复推送。
+		time.Sleep(3 * time.Second)
+		c := loadSourcesConfig()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		bills := core.FetchRecentOrderBills(ctx, c, 20*time.Minute)
+		if len(bills) == 0 {
+			return
+		}
+		tgSt := core.LoadTailgAutoStopState(a.tgConfigDir())
+		tgRecentlyStopped := tgSt.StoppedOrder != "" && time.Now().Unix()-tgSt.StoppedAt <= 120
+		for _, b := range bills {
+			if tgRecentlyStopped && strings.HasSuffix(tgSt.StoppedOrder, ":"+b.OrderID) && strings.HasPrefix(tgSt.StoppedOrder, b.Platform+":") {
+				a.markOrderBillPushed(b.Platform + ":" + b.OrderID)
+				continue
+			}
+			if !a.markOrderBillPushed(b.Platform + ":" + b.OrderID) {
+				continue
+			}
+			msg := core.FormatOrderBillNotice(batteryLabel, b)
+			a.logf("提醒", msg)
+			a.pushAlert(msg)
+		}
 	}()
 }

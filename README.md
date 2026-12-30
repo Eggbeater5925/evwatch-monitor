@@ -21,10 +21,10 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 ---
 
 > [!NOTE]
-> **v2.0.25 更新亮点**
-> - **小哈（哈啰）与麦希充（北电）自动续签**：
->   - 小哈接口返回 `code=103` 时自动走 `ReloginXiaoha` 短信续签（复用同次 `ssid`、走 10 分钟发码闸门，并按「哈啰 / 小哈」关键词过滤短信防串码）。
->   - 麦希充返回 `tokenState != 200` 时自动按账号手机号调用 `LoginByPhone` 无感刷新 token（无需短信）。
+> **v2.0.26 更新亮点**
+> - **充满电自动推送充电账单**：
+>   - 触发「电池已充满」、满电结束充电（`SOC >= 98%`）或「台铃已充满」时，自动查询已启用的充电桩账号（铁塔 / 麦希充 / 荟铭 / 充电啦 / 雷风），推送包含站点、充入度数、实扣费用与用时的 `【充电账单】`（30 分钟内同订单自动去重，不重复推送）。
+>   - 自动停桩通知（`【电池充满已自动停桩】` / `【台铃充满已自动停桩】`）同步附带结算账单摘要；精简电量进度通知，移除多余的「达成 XX% 里程碑」后缀。
 
 
 ---
@@ -106,11 +106,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.25-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.25-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.25-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.25-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.25-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.26-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.26-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.26-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.26-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.26-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

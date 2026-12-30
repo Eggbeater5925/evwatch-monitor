@@ -84,6 +84,8 @@ type app struct {
 	xAutoStopMu       sync.Mutex
 	xAutoStopRun      bool
 	xAutoStop         *core.XiaohaAutoStopEngine
+	billPushedMu      sync.Mutex
+	billPushed        map[string]int64
 	daemonMu          sync.Mutex
 	daemonLastLogSeq  int
 	liveMu            sync.Mutex
@@ -547,6 +549,9 @@ func (a *app) refreshXiaohaOnline() {
 			for _, msg := range a.evaluateAlerts(sn) {
 				a.logf("提醒", msg)
 				a.pushAlert(msg)
+				if strings.HasPrefix(msg, "【电池已充满】") || (strings.HasPrefix(msg, "【电池充电结束】") && sn.XSOC >= 98) {
+					a.pushFullChargeBillAsync(a.batteryAliasFor(sn.XBatteryNo))
+				}
 			}
 			for _, msg := range a.evaluateRide(sn) {
 				a.logf("提醒", msg)

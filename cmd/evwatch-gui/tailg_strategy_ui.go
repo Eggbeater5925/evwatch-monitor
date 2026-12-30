@@ -130,6 +130,7 @@ func (a *app) stepTailgAfterFetch(v float64) {
 	}
 	if r.State == core.StateFull && prevState != core.StateFull && sc.NotifyFull {
 		a.pushAlert(core.FormatTailgFullNotice(v, r.Reason))
+		a.pushFullChargeBillAsync("台铃整车")
 	}
 	if r.State == core.StateCharging && prevState != core.StateCharging && sc.NotifyStart {
 		a.pushAlert(core.FormatTailgStartNotice(v))

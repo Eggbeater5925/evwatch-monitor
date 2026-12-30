@@ -54,6 +54,7 @@ type TailgOrderInfo struct {
 	Key           string // "platform:accountID:orderID"
 	ElapsedMin    float64
 	Ref           any // 平台私有订单句柄（ChargerAdapter 自己解释）
+	Bill          *OrderBill
 }
 
 // TailgAutoStopState 持久化的判停进度（<configDir>/tailg_autostop.json），GUI 与后台守护共享，
@@ -263,6 +264,14 @@ func executeTailgOrderStop(ctx context.Context, cfg *config.Config, o TailgOrder
 	return adapter.StopOrder(sctx, app, &o.Account, &o)
 }
 
+func queryTailgOrderBillAfterStop(ctx context.Context, cfg *config.Config, o TailgOrderInfo) *OrderBill {
+	adapter, ok := ChargerAdapterFor(o.Platform)
+	if !ok {
+		return o.Bill
+	}
+	return WaitAndQuerySettledBill(ctx, adapter, New(cfg), &o.Account, o.OrderID, o.Bill, 2*time.Second)
+}
+
 var tailgAutoStopRunMu sync.Mutex
 
 // RunTailgAutoStop 查在充订单并在跨进程锁内推进共享判停状态；只有真正发起停单调用或发生停单失败时才返回 kind 非空。
@@ -320,6 +329,9 @@ func RunTailgAutoStop(ctx context.Context, cfg *config.Config, configDir string,
 		saveTailgAutoStopState(configDir, next)
 		msg = fmt.Sprintf("【台铃充满已自动停桩】\n电池：%s\n充电平台：%s · %s\n台铃电压：%.2f V\n判据：%s\n结果：已自动结束订单 %s（结束时已充约 %s 分钟），请留意充电桩断电/开门提示",
 			battAliasForAutoStop(cfg), order.PlatformLabel, order.AccountName, r.Volt, reasonShort(r.Reason), order.OrderID, elapsedTxt)
+		if billLine := FormatOrderBillLine(queryTailgOrderBillAfterStop(ctx, cfg, *order)); billLine != "" {
+			msg += "\n" + billLine
+		}
 		return "acted", msg
 	}
 

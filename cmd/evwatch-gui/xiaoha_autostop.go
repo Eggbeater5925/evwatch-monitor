@@ -59,6 +59,7 @@ func (a *app) runXiaohaAutoStop(sn snapshot) {
 
 		for _, ev := range eng.Step(context.Background(), c, batt) {
 			if ev.OK {
+				a.markOrderBillPushed(ev.Platform + ":" + ev.OrderID)
 				a.logf("提醒", fmt.Sprintf("已自动结束桩侧订单 %s（%s · %s）：%s", ev.OrderID, ev.Label, ev.AccName, ev.Reason))
 				a.pushAlert(ev.Message)
 				a.queryDashPileOrders()

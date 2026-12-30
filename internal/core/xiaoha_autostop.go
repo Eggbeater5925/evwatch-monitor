@@ -149,6 +149,11 @@ func (e *XiaohaAutoStopEngine) Step(ctx context.Context, c *config.Config, batt 
 		delete(e.deciders, acc.ID)
 		e.mu.Unlock()
 
+		bill := WaitAndQuerySettledBill(ctx, adapter, appCore, &acc, order.OrderID, order.Bill, 2*time.Second)
+		msg := fmt.Sprintf("【电池充满已自动停桩】\n%s\n平台：%s · %s\n订单：%s", verdict.Reason, adapter.Label(), acc.Name, order.OrderID)
+		if billLine := FormatOrderBillLine(bill); billLine != "" {
+			msg += "\n" + billLine
+		}
 		events = append(events, XiaohaAutoStopEvent{
 			OK:       true,
 			Platform: acc.Platform,
@@ -156,7 +161,7 @@ func (e *XiaohaAutoStopEngine) Step(ctx context.Context, c *config.Config, batt 
 			AccName:  acc.Name,
 			OrderID:  order.OrderID,
 			Reason:   verdict.Reason,
-			Message:  fmt.Sprintf("【电池充满已自动停桩】\n%s\n平台：%s · %s\n订单：%s", verdict.Reason, adapter.Label(), acc.Name, order.OrderID),
+			Message:  msg,
 		})
 	}
 	return events

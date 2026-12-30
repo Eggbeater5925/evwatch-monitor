@@ -3,6 +3,8 @@ package pile
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -20,6 +22,7 @@ type Snapshot struct {
 	RealPrice    float64 `json:"realPrice"`
 	EndType      string  `json:"endType"`
 	EndText      string  `json:"endText"`
+	EndTime      int64   `json:"endTime,omitempty"`
 }
 
 var EndTypes = map[string]string{"00": "充电中", "06": "充满自停", "15": "充满自停", "30": "充满自停", "31": "充满自停", "40": "远程停止", "04": "金额用完", "05": "充电时长用完"}
@@ -33,6 +36,39 @@ func strval(v any) string {
 func fval(v any) float64 {
 	if f, ok := v.(float64); ok {
 		return f
+	}
+	return 0
+}
+
+func parseEndTimeUnix(v any) int64 {
+	switch x := v.(type) {
+	case float64:
+		if x > 1e12 {
+			return int64(x) / 1000
+		}
+		if x > 0 {
+			return int64(x)
+		}
+	case int64:
+		if x > 1e12 {
+			return x / 1000
+		}
+		return x
+	}
+	s := strings.TrimSpace(strval(v))
+	if s == "" || s == "<nil>" {
+		return 0
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 0 {
+		if n > 1e12 {
+			return n / 1000
+		}
+		return n
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05", time.RFC3339, "2006/01/02 15:04:05"} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t.Unix()
+		}
 	}
 	return 0
 }
@@ -71,7 +107,7 @@ func (c *Client) Snapshot(ctx context.Context) (*Snapshot, error) {
 		return &Snapshot{TS: time.Now().Unix(), Idle: true}, nil
 	}
 	oid := strval(row["orderId"])
-	s := &Snapshot{TS: time.Now().Unix(), OrderID: oid, Active: isActive(row), UsedTime: fval(row["usedTime"]), RealTime: fval(row["realTime"]), UsedElectric: fval(row["usedElectric"]), TotalPrice: fval(row["totalPrice"]), RealPrice: fval(row["realPrice"]), EndType: strval(row["endType"])}
+	s := &Snapshot{TS: time.Now().Unix(), OrderID: oid, Active: isActive(row), UsedTime: fval(row["usedTime"]), RealTime: fval(row["realTime"]), UsedElectric: fval(row["usedElectric"]), TotalPrice: fval(row["totalPrice"]), RealPrice: fval(row["realPrice"]), EndType: strval(row["endType"]), EndTime: parseEndTimeUnix(row["endTime"])}
 	if s.Active {
 		if p, e := c.PushOrder(ctx, oid); e == nil {
 			s.Power = fval(p["power"])

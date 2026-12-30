@@ -55,6 +55,10 @@ type towerOrderRef struct{ PlugID any }
 func (towerChargerAdapter) Platform() string { return "tower" }
 func (towerChargerAdapter) Label() string    { return "中国铁塔" }
 func (towerChargerAdapter) ActiveOrder(ctx context.Context, app *App, acc *config.Account) (*TailgOrderInfo, error) {
+	bill, err := (towerChargerAdapter{}).QueryBill(ctx, app, acc, "")
+	if err != nil || bill == nil {
+		return nil, err
+	}
 	data, e := app.TowerClientForAccount(acc).Charging(ctx)
 	if e != nil {
 		return nil, e
@@ -63,7 +67,40 @@ func (towerChargerAdapter) ActiveOrder(ctx context.Context, app *App, acc *confi
 	if sn == nil || sn.OrderNum == "" {
 		return nil, nil
 	}
-	return &TailgOrderInfo{OrderID: sn.OrderNum, Ref: towerOrderRef{PlugID: sn.PlugID}, ElapsedMin: sn.ElapsedS / 60}, nil
+	return &TailgOrderInfo{OrderID: sn.OrderNum, Ref: towerOrderRef{PlugID: sn.PlugID}, ElapsedMin: sn.ElapsedS / 60, Bill: bill}, nil
+}
+func (towerChargerAdapter) QueryBill(ctx context.Context, app *App, acc *config.Account, _ string) (*OrderBill, error) {
+	data, e := app.TowerClientForAccount(acc).Charging(ctx)
+	if e != nil {
+		return nil, e
+	}
+	sn := tower.SnapshotFromData(data)
+	if sn == nil || sn.OrderNum == "" {
+		return nil, nil
+	}
+	station := sn.Station
+	if sn.PlugNum != "" {
+		if station != "" {
+			station += " 插口 " + sn.PlugNum
+		} else {
+			station = "插口 " + sn.PlugNum
+		}
+	}
+	return &OrderBill{
+		Platform:      "tower",
+		PlatformLabel: "中国铁塔",
+		AccountID:     acc.ID,
+		AccountName:   acc.Name,
+		OrderID:       sn.OrderNum,
+		Station:       station,
+		Active:        true,
+		ElapsedMin:    sn.ElapsedS / 60,
+		Degree:        sn.Degree,
+		HasDegree:     sn.HasDegree,
+		Cost:          sn.Cost,
+		HasCost:       true,
+		Prepaid:       sn.Prepaid,
+	}, nil
 }
 func (towerChargerAdapter) StopOrder(ctx context.Context, app *App, acc *config.Account, o *TailgOrderInfo) error {
 	ref, _ := o.Ref.(towerOrderRef)
@@ -77,11 +114,40 @@ type pileChargerAdapter struct{}
 func (pileChargerAdapter) Platform() string { return "pile" }
 func (pileChargerAdapter) Label() string    { return "麦希充" }
 func (pileChargerAdapter) ActiveOrder(ctx context.Context, app *App, acc *config.Account) (*TailgOrderInfo, error) {
+	bill, err := (pileChargerAdapter{}).QueryBill(ctx, app, acc, "")
+	if err != nil || bill == nil || !bill.Active {
+		return nil, err
+	}
+	return &TailgOrderInfo{OrderID: bill.OrderID, ElapsedMin: bill.ElapsedMin, Bill: bill}, nil
+}
+func (pileChargerAdapter) QueryBill(ctx context.Context, app *App, acc *config.Account, _ string) (*OrderBill, error) {
 	sn, e := app.PileClientForAccount(acc).Snapshot(ctx)
-	if e != nil || sn == nil || !sn.Active || sn.OrderID == "" {
+	if e != nil || sn == nil || sn.Idle || sn.OrderID == "" {
 		return nil, e
 	}
-	return &TailgOrderInfo{OrderID: sn.OrderID}, nil
+	mins := sn.RealTime
+	if mins <= 0 && !sn.Active {
+		mins = sn.UsedTime
+	}
+	cost := sn.RealPrice
+	hasCost := !sn.Active || sn.RealPrice > 0
+	return &OrderBill{
+		Platform:      "pile",
+		PlatformLabel: "麦希充",
+		AccountID:     acc.ID,
+		AccountName:   acc.Name,
+		OrderID:       sn.OrderID,
+		Station:       sn.Region,
+		Active:        sn.Active,
+		ElapsedMin:    mins,
+		Degree:        sn.UsedElectric,
+		HasDegree:     sn.UsedElectric > 0 || !sn.Active,
+		Cost:          cost,
+		HasCost:       hasCost,
+		Prepaid:       sn.TotalPrice,
+		EndText:       sn.EndText,
+		EndedAtUnix:   sn.EndTime,
+	}, nil
 }
 func (pileChargerAdapter) StopOrder(ctx context.Context, app *App, acc *config.Account, o *TailgOrderInfo) error {
 	_, err := app.PileClientForAccount(acc).StopOrder(ctx, o.OrderID)
@@ -95,18 +161,53 @@ type huimingChargerAdapter struct{}
 func (huimingChargerAdapter) Platform() string { return "huiming" }
 func (huimingChargerAdapter) Label() string    { return "荟铭充电" }
 func (huimingChargerAdapter) ActiveOrder(ctx context.Context, app *App, acc *config.Account) (*TailgOrderInfo, error) {
+	bill, err := (huimingChargerAdapter{}).QueryBill(ctx, app, acc, "")
+	if err != nil || bill == nil || !bill.Active {
+		return nil, err
+	}
+	return &TailgOrderInfo{OrderID: bill.OrderID, ElapsedMin: bill.ElapsedMin, Bill: bill}, nil
+}
+func (huimingChargerAdapter) QueryBill(ctx context.Context, app *App, acc *config.Account, _ string) (*OrderBill, error) {
 	sn, e := app.HuimingClientForAccount(acc).Snapshot(ctx)
-	if e != nil || sn == nil || !sn.Active || sn.OrderID == "" {
+	if e != nil || sn == nil || sn.Idle || sn.OrderID == "" {
 		return nil, e
 	}
-	em := 0.0
-	if sn.StartTime > 0 {
+	var em float64
+	if !sn.Active && sn.StartTime > 0 && sn.FinishTime > sn.StartTime {
+		em = float64(sn.FinishTime-sn.StartTime) / 60
+	} else if sn.StartTime > 0 {
 		em = time.Since(time.Unix(sn.StartTime, 0)).Minutes()
 	}
 	if em < 0 {
 		em = 0
 	}
-	return &TailgOrderInfo{OrderID: sn.OrderID, ElapsedMin: em}, nil
+	if em == 0 && sn.UsedTime > 0 {
+		em = float64(sn.UsedTime) / 60
+	}
+	cost := sn.RealMoney
+	if cost <= 0 {
+		cost = sn.Money
+	}
+	endText := ""
+	if !sn.Active {
+		endText = "已结束"
+	}
+	return &OrderBill{
+		Platform:      "huiming",
+		PlatformLabel: "荟铭充电",
+		AccountID:     acc.ID,
+		AccountName:   acc.Name,
+		OrderID:       sn.OrderID,
+		Station:       sn.Title,
+		Active:        sn.Active,
+		ElapsedMin:    em,
+		Degree:        sn.Energy,
+		HasDegree:     sn.Energy > 0 || !sn.Active,
+		Cost:          cost,
+		HasCost:       true,
+		EndText:       endText,
+		EndedAtUnix:   sn.FinishTime,
+	}, nil
 }
 func (huimingChargerAdapter) StopOrder(ctx context.Context, app *App, acc *config.Account, o *TailgOrderInfo) error {
 	_, err := app.HuimingClientForAccount(acc).CloseCharge(ctx, o.OrderID)
@@ -129,11 +230,52 @@ func (chargelandChargerAdapter) ActiveOrder(ctx context.Context, app *App, acc *
 	if e != nil || sn == nil || !sn.Active || sn.OrderNo == "" {
 		return nil, e
 	}
+	bill := chargelandBillFromSnapshot(acc, sn)
+	return &TailgOrderInfo{OrderID: sn.OrderNo, Ref: chargelandOrderRef{ChargeCode: sn.ChargeCode, Gun: sn.Gun}, ElapsedMin: bill.ElapsedMin, Bill: bill}, nil
+}
+func (chargelandChargerAdapter) QueryBill(ctx context.Context, app *App, acc *config.Account, _ string) (*OrderBill, error) {
+	sn, e := app.ChargelandClientForAccount(acc).Snapshot(ctx)
+	if e != nil || sn == nil || sn.Idle || sn.OrderNo == "" {
+		return nil, e
+	}
+	return chargelandBillFromSnapshot(acc, sn), nil
+}
+func chargelandBillFromSnapshot(acc *config.Account, sn *chargeland.Snapshot) *OrderBill {
 	em := float64(chargeland.ElapsedMinutes(sn, time.Now().Unix()))
+	if em <= 0 && sn.ChargeLong > 0 {
+		em = sn.ChargeLong
+	}
 	if em < 0 {
 		em = 0
 	}
-	return &TailgOrderInfo{OrderID: sn.OrderNo, Ref: chargelandOrderRef{ChargeCode: sn.ChargeCode, Gun: sn.Gun}, ElapsedMin: em}, nil
+	cost := sn.TotalAmount
+	if cost <= 0 {
+		cost = sn.Cost
+	}
+	station := sn.Station
+	if sn.Gun > 0 {
+		if station != "" {
+			station += fmt.Sprintf(" %d号枪", sn.Gun)
+		} else {
+			station = fmt.Sprintf("%d号枪", sn.Gun)
+		}
+	}
+	return &OrderBill{
+		Platform:      "chargeland",
+		PlatformLabel: "充电啦",
+		AccountID:     acc.ID,
+		AccountName:   acc.Name,
+		OrderID:       sn.OrderNo,
+		Station:       station,
+		Active:        sn.Active,
+		ElapsedMin:    em,
+		Degree:        sn.Quantity,
+		HasDegree:     sn.Quantity > 0 || !sn.Active,
+		Cost:          cost,
+		HasCost:       true,
+		EndText:       sn.StopText,
+		EndedAtUnix:   parseFlexibleTimeUnix(sn.EndTime),
+	}
 }
 func (chargelandChargerAdapter) StopOrder(ctx context.Context, app *App, acc *config.Account, o *TailgOrderInfo) error {
 	ref, _ := o.Ref.(chargelandOrderRef)
@@ -156,11 +298,45 @@ func (lfchargeChargerAdapter) ActiveOrder(ctx context.Context, app *App, acc *co
 	if e != nil || sn == nil || !sn.Active || sn.OrderNo == "" {
 		return nil, e
 	}
+	bill := lfchargeBillFromSnapshot(acc, sn)
+	return &TailgOrderInfo{OrderID: sn.OrderNo, Ref: lfchargeOrderRef{GatewayMac: sn.GatewayMac, DeviceNo: sn.DeviceNo, DeviceNumber: sn.DeviceNum}, ElapsedMin: bill.ElapsedMin, Bill: bill}, nil
+}
+func (lfchargeChargerAdapter) QueryBill(ctx context.Context, app *App, acc *config.Account, _ string) (*OrderBill, error) {
+	sn, e := app.LfchargeClientForAccount(acc).Snapshot(ctx)
+	if e != nil || sn == nil || sn.Idle || sn.OrderNo == "" {
+		return nil, e
+	}
+	return lfchargeBillFromSnapshot(acc, sn), nil
+}
+func lfchargeBillFromSnapshot(acc *config.Account, sn *lfcharge.Snapshot) *OrderBill {
 	em := float64(lfcharge.ElapsedMinutes(sn, time.Now().Unix()))
+	if em <= 0 && sn.Minutes > 0 {
+		em = float64(sn.Minutes)
+	}
 	if em < 0 {
 		em = 0
 	}
-	return &TailgOrderInfo{OrderID: sn.OrderNo, Ref: lfchargeOrderRef{GatewayMac: sn.GatewayMac, DeviceNo: sn.DeviceNo, DeviceNumber: sn.DeviceNum}, ElapsedMin: em}, nil
+	cost := sn.Actual
+	if cost <= 0 {
+		cost = sn.PayMoney
+	}
+	return &OrderBill{
+		Platform:      "lfcharge",
+		PlatformLabel: "雷风",
+		AccountID:     acc.ID,
+		AccountName:   acc.Name,
+		OrderID:       sn.OrderNo,
+		Station:       sn.Station,
+		Active:        sn.Active,
+		ElapsedMin:    em,
+		Degree:        sn.Quantity,
+		HasDegree:     sn.Quantity > 0 || !sn.Active,
+		Cost:          cost,
+		HasCost:       true,
+		Prepaid:       sn.PayMoney,
+		EndText:       sn.StopText,
+		EndedAtUnix:   sn.EndTime / 1000,
+	}
 }
 func (lfchargeChargerAdapter) StopOrder(ctx context.Context, app *App, acc *config.Account, o *TailgOrderInfo) error {
 	ref, _ := o.Ref.(lfchargeOrderRef)

@@ -338,10 +338,7 @@ func FormatMilestoneNotice(s AlertSample, milestone, minutes int) string {
 		head = "【电池已充满】"
 	}
 	lines := []string{fmt.Sprintf("%s%s", head, s.label())}
-	row := fmt.Sprintf("当前电量：%s（达成 %d%% 里程碑）", socText(s.SOC), milestone)
-	if milestone >= 100 {
-		row = fmt.Sprintf("当前电量：%s", socText(s.SOC))
-	}
+	row := fmt.Sprintf("当前电量：%s", socText(s.SOC))
 	if minutes > 0 {
 		row += fmt.Sprintf("  ·  本次已充约 %s", durationCN(minutes))
 	}
