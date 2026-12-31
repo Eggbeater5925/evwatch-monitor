@@ -136,6 +136,22 @@ func (a *app) guideStepInfos() [4]guideStepStatus {
 var guidePermPolling atomic.Bool
 
 func (a *app) openGuide() {
+	if a.tab != nil && !a.guideOpen.Peek() && a.isCurrentTabDirty() {
+		if a.drawerOpen != nil {
+			a.drawerOpen.Set(false)
+		}
+		a.pendingTab = -1
+		a.pendingGuide = true
+		a.unsavedWarn.Set(fmt.Sprintf("当前「%s」有未保存的更改，请先「保存并应用」或「放弃」后再返回引导。", tabLabels[a.tab.Peek()]))
+		return
+	}
+	a.openGuideForce()
+}
+
+func (a *app) openGuideForce() {
+	a.pendingGuide = false
+	a.pendingTab = -1
+	a.unsavedWarn.Set("")
 	a.guideReturnBanner.Set(false)
 	a.guideOpen.Set(true)
 	a.srcVersion.Set(a.srcVersion.Peek() + 1)

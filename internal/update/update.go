@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	CurrentVersion = "2.0.35"
+	CurrentVersion = "2.0.36"
 	DefaultRepo    = "Eggbeater5925/evwatch-monitor"
 )
 

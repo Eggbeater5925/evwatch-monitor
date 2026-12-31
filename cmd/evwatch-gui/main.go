@@ -179,6 +179,9 @@ type app struct {
 	iosKeepAliveNote  *ui.Signal[string]
 	backupNote        *ui.Signal[string]
 	drawerOpen        *ui.Signal[bool]
+	unsavedWarn       *ui.Signal[string]
+	pendingTab        int
+	pendingGuide      bool
 	svcNote           *ui.Signal[string]
 	svcMsg            *ui.Signal[string]
 	svcIsOn           *ui.Signal[bool]
@@ -315,6 +318,8 @@ func newApp() *app {
 	a.guideOpen = ui.NewSignal(false)
 	a.guideReturnBanner = ui.NewSignal(false)
 	a.drawerOpen = ui.NewSignal(false)
+	a.unsavedWarn = ui.NewSignal("")
+	a.pendingTab = -1
 	a.svcNote = ui.NewSignal("")
 	a.svcIsOn = ui.NewSignal(false)
 	a.svcMsg = ui.NewSignal("")
@@ -381,11 +386,29 @@ func tabIndex(name string) int {
 	return 0
 }
 
-// selectTab switches the active page and refreshes 数据源页草稿（例如刚从登录中心加完新账号返回）。
+// selectTab switches the active page; blocks switching if the current page has unsaved changes.
 func (a *app) selectTab(idx int) {
 	if idx < 0 || idx >= len(tabLabels) {
 		return
 	}
+	if a.tab != nil && idx != a.tab.Peek() && a.isCurrentTabDirty() {
+		if a.drawerOpen != nil {
+			a.drawerOpen.Set(false)
+		}
+		a.pendingTab = idx
+		a.unsavedWarn.Set(fmt.Sprintf("当前「%s」有未保存的更改，请先「保存并应用」或「放弃」后再切换。", tabLabels[a.tab.Peek()]))
+		return
+	}
+	a.selectTabForce(idx)
+}
+
+func (a *app) selectTabForce(idx int) {
+	if idx < 0 || idx >= len(tabLabels) {
+		return
+	}
+	a.pendingTab = -1
+	a.pendingGuide = false
+	a.unsavedWarn.Set("")
 	a.guideOpen.Set(false)
 	if a.drawerOpen != nil {
 		a.drawerOpen.Set(false)
@@ -399,7 +422,10 @@ func (a *app) selectTab(idx int) {
 	} else if tabLabels[idx] == "登录中心" {
 		a.syncAccountDrafts(loadSourcesConfig())
 	} else if tabLabels[idx] == "设置" {
+		a.ensureHourGuardSignals()
 		a.refreshPlatformSettingsStatus()
+	} else if tabLabels[idx] == "电流测算" {
+		feePlanner.ensureInit()
 	}
 	a.tab.Set(idx)
 	a.tabName.Set(tabLabels[idx])
@@ -437,6 +463,7 @@ func (a *app) mobileShell() {
 			rb.Children(func() { ui.Icon(svgFor("refresh")).Style(s.Width(20), s.Height(20)) })
 		})
 		a.guideReturnBar()
+		a.unsavedBar()
 		ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.batteryExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView, a.feePlannerView).Style(s.Padding(12, 12, 0, 14))
 		// 原生侧滑抽屉（支持手势滑关、点遮罩关闭）
 		a.mobileDrawer(a.drawerOpen, 272, a.mobileDrawerContent)
@@ -488,6 +515,7 @@ func (a *app) desktopShell() {
 				ui.Button("刷新").OnClick(a.manualRefreshOnline)
 			})
 			a.guideReturnBar()
+			a.unsavedBar()
 			ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.batteryExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView, a.feePlannerView).Style(s.Padding(20, 20, 18, 28))
 		})
 	})

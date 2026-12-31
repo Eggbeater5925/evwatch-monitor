@@ -242,6 +242,60 @@ func (f *feePlannerState) currentCoreTiers() []core.PowerFeeTier {
 	return out
 }
 
+func (f *feePlannerState) saveCurrentProfile(a *app) bool {
+	c := loadSourcesConfig()
+	if len(c.FeeProfiles) == 0 {
+		c.FeeProfiles = defaultFeeProfiles()
+	}
+	curID := f.selectedID.Peek()
+	name := strings.TrimSpace(f.name.Peek())
+	if name == "" {
+		f.note.Set("请填写站点名称")
+		return false
+	}
+	elec, err := strconv.ParseFloat(strings.TrimSpace(f.elec.Peek()), 64)
+	if err != nil || elec < 0 {
+		f.note.Set("电费单价必须是 ≥ 0 的数字")
+		return false
+	}
+	tiers := make([]config.FeeTier, 0, len(f.tiers))
+	for _, td := range f.tiers {
+		minW, e1 := strconv.ParseFloat(strings.TrimSpace(td.minW.Peek()), 64)
+		maxW, e2 := strconv.ParseFloat(strings.TrimSpace(td.maxW.Peek()), 64)
+		fee, e3 := strconv.ParseFloat(strings.TrimSpace(td.feeH.Peek()), 64)
+		if e1 != nil || e2 != nil || e3 != nil || maxW <= minW || fee < 0 {
+			f.note.Set("阶梯档位填写有误：请确保 结束 W > 起始 W 且服务费 ≥ 0")
+			return false
+		}
+		tiers = append(tiers, config.FeeTier{MinW: minW, MaxW: maxW, FeePerHour: fee})
+	}
+	updated := false
+	unit := f.billingUnit.Peek()
+	if unit != "hour" && unit != "half_hour" {
+		unit = "minute"
+	}
+	for i := range c.FeeProfiles {
+		if c.FeeProfiles[i].ID == curID {
+			c.FeeProfiles[i].Name = name
+			c.FeeProfiles[i].ElecPerKWh = elec
+			c.FeeProfiles[i].BillingUnit = unit
+			c.FeeProfiles[i].Tiers = tiers
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		c.FeeProfiles = append(c.FeeProfiles, config.FeeProfile{ID: curID, Name: name, ElecPerKWh: elec, BillingUnit: unit, Tiers: tiers})
+	}
+	if err := c.Save(effectiveConfigPath()); err != nil {
+		f.note.Set("保存失败：" + err.Error())
+		return false
+	}
+	f.note.Set("价格表已保存 " + time.Now().Format("15:04:05"))
+	a.srcVersion.Set(a.srcVersion.Peek() + 1)
+	return true
+}
+
 func (a *app) currentBatterySOC() (float64, string, bool) {
 	sn := a.snap.Get()
 	if sn.XSOC > 0 {
@@ -465,56 +519,7 @@ func (a *app) feePlannerView() {
 						feePlanner.tierVersion.Set(feePlanner.tierVersion.Peek() + 1)
 					})
 					ui.PrimaryButton("保存价格表").OnClick(func() {
-						c := loadSourcesConfig()
-						if len(c.FeeProfiles) == 0 {
-							c.FeeProfiles = defaultFeeProfiles()
-						}
-						curID := feePlanner.selectedID.Peek()
-						name := strings.TrimSpace(feePlanner.name.Peek())
-						if name == "" {
-							feePlanner.note.Set("请填写站点名称")
-							return
-						}
-						elec, err := strconv.ParseFloat(strings.TrimSpace(feePlanner.elec.Peek()), 64)
-						if err != nil || elec < 0 {
-							feePlanner.note.Set("电费单价必须是 ≥ 0 的数字")
-							return
-						}
-						tiers := make([]config.FeeTier, 0, len(feePlanner.tiers))
-						for _, td := range feePlanner.tiers {
-							minW, e1 := strconv.ParseFloat(strings.TrimSpace(td.minW.Peek()), 64)
-							maxW, e2 := strconv.ParseFloat(strings.TrimSpace(td.maxW.Peek()), 64)
-							fee, e3 := strconv.ParseFloat(strings.TrimSpace(td.feeH.Peek()), 64)
-							if e1 != nil || e2 != nil || e3 != nil || maxW <= minW || fee < 0 {
-								feePlanner.note.Set("阶梯档位填写有误：请确保 结束 W > 起始 W 且服务费 ≥ 0")
-								return
-							}
-							tiers = append(tiers, config.FeeTier{MinW: minW, MaxW: maxW, FeePerHour: fee})
-						}
-						updated := false
-						unit := feePlanner.billingUnit.Peek()
-						if unit != "hour" && unit != "half_hour" {
-							unit = "minute"
-						}
-						for i := range c.FeeProfiles {
-							if c.FeeProfiles[i].ID == curID {
-								c.FeeProfiles[i].Name = name
-								c.FeeProfiles[i].ElecPerKWh = elec
-								c.FeeProfiles[i].BillingUnit = unit
-								c.FeeProfiles[i].Tiers = tiers
-								updated = true
-								break
-							}
-						}
-						if !updated {
-							c.FeeProfiles = append(c.FeeProfiles, config.FeeProfile{ID: curID, Name: name, ElecPerKWh: elec, BillingUnit: unit, Tiers: tiers})
-						}
-						if err := c.Save(effectiveConfigPath()); err != nil {
-							feePlanner.note.Set("保存失败：" + err.Error())
-							return
-						}
-						feePlanner.note.Set("价格表已保存 " + time.Now().Format("15:04:05"))
-						a.srcVersion.Set(a.srcVersion.Peek() + 1)
+						feePlanner.saveCurrentProfile(a)
 					})
 				})
 				ui.Show(func() bool { return feePlanner.note.Get() != "" }, func() {
