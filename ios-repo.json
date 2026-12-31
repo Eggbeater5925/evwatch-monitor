@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.39",
+          "date": "2026-12-31",
+          "localizedDescription": "紧急修复 v2.0.38 iOS 灵动岛/锁屏实时活动无法显示的问题（补回 EvwatchLiveActivity.appex 的 _NSExtensionMain 入口点），保留展开态全宽电池名称与预计充满时间。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.39/evwatch-2.0.39-ios-arm64-unsigned.ipa",
+          "size": 9226510,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.38",
           "date": "2026-12-31",
           "localizedDescription": "修复 iOS 灵动岛展开态电池名称被挖孔截断：左上仅保留图标与状态，将完整电池名称移至挖孔下方全宽区域，右侧展示剩余容量与预计充满时间。",
