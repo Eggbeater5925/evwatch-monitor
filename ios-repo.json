@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.38",
+          "date": "2026-12-31",
+          "localizedDescription": "修复 iOS 灵动岛展开态电池名称被挖孔截断：左上仅保留图标与状态，将完整电池名称移至挖孔下方全宽区域，右侧展示剩余容量与预计充满时间。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.38/evwatch-2.0.38-ios-arm64-unsigned.ipa",
+          "size": 9226475,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.37",
           "date": "2026-12-31",
           "localizedDescription": "恢复充电预计充满时间（ETA）显示：iOS 锁屏实时活动 / 灵动岛与 Android Live Updates 自动追加「· 约XhYm充满」，仪表盘「充电状态」卡片同步显示预计还需多久充满与预计时刻；修复 Linux CI 失败。",
