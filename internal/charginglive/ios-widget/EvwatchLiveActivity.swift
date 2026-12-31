@@ -204,19 +204,14 @@ struct EvwatchChargingLiveActivity: Widget {
 
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 8) {
-                        ChargingBadgeIcon(size: 28, cornerRadius: 8, iconSize: 13)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(context.attributes.batteryName)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            Text(parsed.statusText)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+                    HStack(spacing: 6) {
+                        ChargingBadgeIcon(size: 24, cornerRadius: 7, iconSize: 12)
+                        Text(parsed.statusText)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
+                    .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if context.state.percent >= 0 {
@@ -229,39 +224,43 @@ struct EvwatchChargingLiveActivity: Widget {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(ChargingPalette.emerald.opacity(0.85))
                         }
+                        .padding(.trailing, 4)
                     } else {
                         Text(context.state.shortText.isEmpty ? "充电中" : context.state.shortText)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(ChargingPalette.emerald)
+                            .padding(.trailing, 4)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            Text(context.attributes.batteryName)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if !parsed.detailText.isEmpty {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "clock")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    Text(parsed.detailText)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
                         if context.state.percent >= 0 {
                             ProgressView(value: Double(clamped), total: 100.0)
                                 .tint(ChargingPalette.emerald)
                         }
-                        if !parsed.metricsText.isEmpty || !parsed.detailText.isEmpty {
-                            HStack(spacing: 6) {
-                                if !parsed.metricsText.isEmpty {
-                                    Text(parsed.metricsText)
-                                        .font(.caption2.weight(.medium).monospacedDigit())
-                                        .foregroundStyle(.white.opacity(0.88))
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 4)
-                                if !parsed.detailText.isEmpty {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "clock")
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundStyle(.secondary)
-                                        Text(parsed.detailText)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                            }
+                        if !parsed.metricsText.isEmpty {
+                            Text(parsed.metricsText)
+                                .font(.caption2.weight(.medium).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.88))
+                                .lineLimit(1)
                         }
                     }
                     .padding(.horizontal, 6)
