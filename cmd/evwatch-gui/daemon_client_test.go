@@ -8,6 +8,11 @@ import (
 
 func TestSyncFromDaemonMergesLogsWithoutDuplicates(t *testing.T) {
 	dir := t.TempDir()
+	// 隔离宿主机配置目录，并在临时 SQLite 中预置 gui_snapshot，避免干净 CI 环境无快照导致返回 false
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	saveSnapshotDB(testSnapshot())
+
 	srv, err := daemonrpc.NewServer(dir, "2.0.22-test", nil)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
