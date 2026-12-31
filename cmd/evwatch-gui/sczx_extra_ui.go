@@ -453,7 +453,9 @@ func mapURLFor(goos string, lat, lng float64, label string) string {
 	case "ios":
 		return fmt.Sprintf("maps://?ll=%.6f,%.6f&q=%s", lat, lng, escaped)
 	case "android":
-		return fmt.Sprintf("geo:%.6f,%.6f?q=%.6f,%.6f(%s)", lat, lng, lat, lng, escaped)
+		// 安卓地图 App 直接读取 geo: 括号里的 UTF-8 名称；若做 QueryEscape 会显示成 %E5%B0%8F... 乱码。
+		safe := strings.NewReplacer("(", " ", ")", " ", "&", " ", "?", " ", "#", " ").Replace(strings.TrimSpace(label))
+		return fmt.Sprintf("geo:%.6f,%.6f?q=%.6f,%.6f(%s)", lat, lng, lat, lng, safe)
 	default:
 		return fmt.Sprintf("https://uri.amap.com/marker?position=%.6f,%.6f&name=%s", lng, lat, escaped)
 	}

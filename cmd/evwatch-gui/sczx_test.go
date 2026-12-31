@@ -139,4 +139,7 @@ func TestMapURLForPlatforms(t *testing.T) {
 	if got := mapURLFor("android", 22.5, 113.9, "battery"); !strings.HasPrefix(got, "geo:22.500000,113.900000?q=22.500000,113.900000(battery)") {
 		t.Errorf("android map URL = %q", got)
 	}
+	if got := mapURLFor("android", 22.5, 113.9, "小哈锂电 6445"); got != "geo:22.500000,113.900000?q=22.500000,113.900000(小哈锂电 6445)" {
+		t.Errorf("android map URL should keep UTF-8 label unescaped, got %q", got)
+	}
 }
