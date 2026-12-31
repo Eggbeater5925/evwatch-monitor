@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -9,6 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"evwatch/internal/config"
+	"evwatch/internal/source/sczx"
+	"evwatch/internal/source/tailg"
+	"evwatch/internal/source/xiaoha"
 )
 
 // 数据源页（多账号版）概念模型：
@@ -107,13 +111,17 @@ func platformShortName(src string) string {
 }
 
 type batteryDraft struct {
-	id        string
-	name      *ui.Signal[string]
-	source    *ui.Signal[string]
-	batteryNo *ui.Signal[string]
-	sczxToken *ui.Signal[string]
-	accs      map[string]*ui.Signal[bool] // account.ID -> 是否绑定这块电池
-	status    *ui.Signal[string]
+	id          string
+	name        *ui.Signal[string]
+	source      *ui.Signal[string]
+	sourceAccID *ui.Signal[string]
+	batteryNo   *ui.Signal[string]
+	fetchedNos    []string
+	fetchedLabels map[string]string
+	fetchedVer    *ui.Signal[int]
+	fetchingNos *ui.Signal[bool]
+	accs        map[string]*ui.Signal[bool] // account.ID -> 是否绑定这块电池
+	status      *ui.Signal[string]
 }
 
 func newBatteryDraft(b config.Battery, c *config.Config) *batteryDraft {
@@ -126,13 +134,15 @@ func newBatteryDraft(b config.Battery, c *config.Config) *batteryDraft {
 		name = "未命名电池"
 	}
 	d := &batteryDraft{
-		id:        b.ID,
-		name:      ui.NewSignal(name),
-		source:    ui.NewSignal(src),
-		batteryNo: ui.NewSignal(b.BatteryNo),
-		sczxToken: ui.NewSignal(strings.TrimSpace(c.Str("sczx", "token"))),
-		accs:      map[string]*ui.Signal[bool]{},
-		status:    ui.NewSignal(""),
+		id:          b.ID,
+		name:        ui.NewSignal(name),
+		source:      ui.NewSignal(src),
+		sourceAccID: ui.NewSignal(strings.TrimSpace(b.SourceAccountID)),
+		batteryNo:   ui.NewSignal(b.BatteryNo),
+		fetchedVer:  ui.NewSignal(0),
+		fetchingNos: ui.NewSignal(false),
+		accs:        map[string]*ui.Signal[bool]{},
+		status:      ui.NewSignal(""),
 	}
 	for _, acc := range c.Accounts {
 		d.accs[acc.ID] = ui.NewSignal(containsStr(b.AccountIDs, acc.ID))
@@ -347,21 +357,86 @@ func (a *app) sourcesView() {
 					ui.TextInput(d.name).Label("电池别名").Placeholder("如：小哈锂电 6445").Style(s.Width(s.Fill), s.MaxWidth(380))
 					ui.Text("BMS 来源（从哪读电量）").Style(fieldLabel)
 					ui.SelectNamed(d.source, bmsSources, bmsSourceLabel).Style(s.Width(s.Fill), s.MaxWidth(380))
-					ui.Text(func() string {
-						switch d.source.Get() {
-						case "tailg":
-							return "备注编号（台铃按账号自动识别电池，可留空）"
-						case "sczx":
-							return "电池编号 / SN（闪充智行必填；可留空仅在账号仅 1 块绑定时自动识别）"
+					ui.Dynamic(func() {
+						_ = a.srcVersion.Get()
+						src := d.source.Get()
+						c := loadSourcesConfig()
+						srcAccs := accountsOfPlatform(c, src)
+						opts := []string{""}
+						labels := map[string]string{"": "默认（该平台主用账号）"}
+						for _, acc := range srcAccs {
+							opts = append(opts, acc.ID)
+							lab := strings.TrimSpace(acc.Name)
+							if lab == "" {
+								lab = platformShortName(src) + "账号"
+							}
+							if acc.Primary {
+								lab += "（主用）"
+							}
+							labels[acc.ID] = lab
 						}
-						return "电池编号 / SN（小哈多电池指定用，可留空自动读；脱敏时圆点显示）"
-					}).Style(fieldLabel)
-					ui.TextInput(d.batteryNo).Password(func() bool { return a.privacyOn.Get() }).Label("电池编号SN").Placeholder("可留空").Style(s.Width(s.Fill), s.MaxWidth(380))
-					ui.Show(func() bool { return d.source.Get() == "sczx" }, func() {
-						ui.Text("闪充智行 token").Style(fieldLabel)
-						ui.TextInput(d.sczxToken).Password(func() bool { return a.privacyOn.Get() }).Label("闪充智行 token").Placeholder("32 位十六进制 token").Style(s.Width(s.Fill), s.MaxWidth(380))
-						ui.Text("token 与电池配置同步保存。").Style(small)
+						ui.Text("来源账号（在「登录中心」管理登录/token）").Style(fieldLabel)
+						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+							ui.SelectNamed(d.sourceAccID, opts, func(v string) string {
+								if l, ok := labels[v]; ok {
+									return l
+								}
+								return v
+							}).Style(s.Grow(1), s.MinWidth(180), s.MaxWidth(300))
+							ui.Button("去登录中心").OnClick(func() {
+								loginCenter.prepareAddNew(src, "")
+								a.selectTab(tabIndex("登录中心"))
+								loginCenter.scroll.ScrollTo(0, 0)
+							})
+						})
 					})
+					ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Text(func() string {
+							switch d.source.Get() {
+							case "tailg":
+								return "台铃车辆（拉取后下拉选择；读数时自动切车并恢复）"
+							case "sczx":
+								return "电池编号 / SN（可拉取下拉选择或手填）"
+							}
+							return "电池编号 / SN（可拉取下拉选择或留空自动读）"
+						}).Style(fieldLabel)
+						ui.Button(func() string {
+							if d.fetchingNos.Get() {
+								return "拉取中..."
+							}
+							if d.source.Get() == "tailg" {
+								return "拉取车辆列表"
+							}
+							return "拉取电池列表"
+						}).Style(s.Height(24), s.FontSize(11), s.Padding(0, 10)).OnClick(func() {
+							a.fetchBatteryNosForDraft(d)
+						})
+					})
+					ui.Show(func() bool {
+						_ = d.fetchedVer.Get()
+						return len(d.fetchedNos) > 0
+					}, func() {
+						ui.Dynamic(func() {
+							_ = d.fetchedVer.Get()
+							list := d.fetchedNos
+							opts := make([]string, 0, len(list)+1)
+							opts = append(opts, "")
+							opts = append(opts, list...)
+							ui.SelectNamed(d.batteryNo, opts, func(v string) string {
+								if v == "" {
+									return "留空（自动识别）"
+								}
+								if lab, ok := d.fetchedLabels[v]; ok && !a.privacyOn.Get() {
+									return lab
+								}
+								if a.privacyOn.Get() {
+									return maskShortSN(v)
+								}
+								return v
+							}).Style(s.Width(s.Fill), s.MaxWidth(380))
+						})
+					})
+					ui.TextInput(d.batteryNo).Password(func() bool { return a.privacyOn.Get() }).Label("电池编号SN").Placeholder("可留空或从上方下拉选择").Style(s.Width(s.Fill), s.MaxWidth(380))
 
 					ui.Divider()
 					ui.Show(func() bool { return d.source.Get() == "tailg" }, a.tailgStrategyPanel)
@@ -421,6 +496,109 @@ func accountSwitchLabel(acc config.Account) string {
 	return strings.TrimSpace(acc.Name)
 }
 
+func maskShortSN(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) <= 6 {
+		return "••••••"
+	}
+	return v[:2] + "••••" + v[len(v)-4:]
+}
+
+func (a *app) fetchBatteryNosForDraft(d *batteryDraft) {
+	if d == nil || d.fetchingNos.Peek() {
+		return
+	}
+	src := d.source.Peek()
+	accID := strings.TrimSpace(d.sourceAccID.Peek())
+	c := loadSourcesConfig()
+	// 从选中账号（或主用账号）组装临时 config
+	tmp := *c
+	tmp.Sources = map[string]map[string]any{}
+	for k, v := range c.Sources {
+		cp := map[string]any{}
+		for kk, vv := range v {
+			cp[kk] = vv
+		}
+		tmp.Sources[k] = cp
+	}
+	var picked *config.Account
+	if accID != "" {
+		for i := range c.Accounts {
+			if c.Accounts[i].ID == accID {
+				picked = &c.Accounts[i]
+				break
+			}
+		}
+	}
+	if picked == nil {
+		picked = c.PrimaryAccount(src)
+	}
+	if picked != nil {
+		dst := tmp.Src(src)
+		for k, v := range picked.Data {
+			dst[k] = v
+		}
+	}
+	d.fetchingNos.Set(true)
+	d.status.Set("正在拉取电池列表...")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var nos []string
+		labels := map[string]string{}
+		var err error
+		switch src {
+		case "xiaoha":
+			nos, err = xiaoha.CredentialsFromConfig(&tmp).List(ctx)
+		case "sczx":
+			list, e := sczx.New(&tmp).BindList(ctx)
+			err = e
+			for _, b := range list {
+				if strings.TrimSpace(b.SN) != "" {
+					nos = append(nos, strings.TrimSpace(b.SN))
+				}
+			}
+		case "tailg":
+			cars, e := tailg.ListCars(ctx, tailg.CredentialsFromConfig(&tmp))
+			err = e
+			for _, car := range cars {
+				tag := ""
+				if car.IsUsing {
+					tag = " · 使用中"
+				}
+				idStr := fmt.Sprintf("%d", car.CarID)
+				nos = append(nos, idStr)
+				labels[idStr] = fmt.Sprintf("%s%s (ID %d)", car.DisplayName(), tag, car.CarID)
+			}
+		default:
+			err = fmt.Errorf("当前来源暂不支持拉取列表")
+		}
+		updateUI := func() {
+			d.fetchingNos.Set(false)
+			if err != nil {
+				d.status.Set("拉取失败：" + err.Error())
+				return
+			}
+			d.fetchedLabels = labels
+			d.fetchedNos = nos
+			d.fetchedVer.Set(d.fetchedVer.Peek() + 1)
+			if len(nos) == 0 {
+				d.status.Set("该账号下未查到绑定电池")
+				return
+			}
+			if strings.TrimSpace(d.batteryNo.Peek()) == "" {
+				d.batteryNo.Set(nos[0])
+			}
+			d.status.Set(fmt.Sprintf("已拉取 %d 块电池，可在上方下拉框选择", len(nos)))
+		}
+		if a.win != nil {
+			a.win.Update(updateUI)
+		} else {
+			updateUI()
+		}
+	}()
+}
+
 func accountMetaLine(acc config.Account, privacy bool) string {
 	cred := "凭证缺失，需重新登录"
 	if config.HasAccountCredential(acc.Platform, acc.Data) {
@@ -432,8 +610,29 @@ func accountMetaLine(acc config.Account, privacy bool) string {
 	} else if m == "" {
 		m = "未记录手机号"
 	}
+	if containsPlatform(batteryPlatformOrder, acc.Platform) {
+		usedBy := sourceBatteryNamesForAccount(acc)
+		if usedBy != "" {
+			return "手机 " + m + " · " + cred + " · 用于：" + usedBy
+		}
+		return "手机 " + m + " · " + cred
+	}
 	usedBy := boundBatteryNamesForAccount(acc.ID)
 	return "手机 " + m + " · " + cred + " · 绑定的电池：" + usedBy
+}
+
+func sourceBatteryNamesForAccount(acc config.Account) string {
+	c := loadSourcesConfig()
+	var names []string
+	for _, b := range c.Batteries {
+		if b.Source != acc.Platform {
+			continue
+		}
+		if b.SourceAccountID == acc.ID || (strings.TrimSpace(b.SourceAccountID) == "" && acc.Primary) {
+			names = append(names, b.Name)
+		}
+	}
+	return strings.Join(names, "、")
 }
 
 func boundBatteryNamesForAccount(accID string) string {
@@ -477,11 +676,13 @@ func (a *app) saveSourceBattery(id string) {
 	}
 	batNo := strings.TrimSpace(d.batteryNo.Peek())
 	src := d.source.Peek()
+	srcAccID := strings.TrimSpace(d.sourceAccID.Peek())
 	found := false
 	for i := range c.Batteries {
 		if c.Batteries[i].ID == id {
 			c.Batteries[i].Name = name
 			c.Batteries[i].Source = src
+			c.Batteries[i].SourceAccountID = srcAccID
 			c.Batteries[i].BatteryNo = batNo
 			c.Batteries[i].AccountIDs = ids
 			c.Batteries[i].Platforms = plats
@@ -491,12 +692,9 @@ func (a *app) saveSourceBattery(id string) {
 	}
 	if !found {
 		c.Batteries = append(c.Batteries, config.Battery{
-			ID: id, Name: name, Source: src, BatteryNo: batNo,
+			ID: id, Name: name, Source: src, SourceAccountID: srcAccID, BatteryNo: batNo,
 			AccountIDs: ids, Platforms: plats,
 		})
-	}
-	if src == "sczx" {
-		c.Src("sczx")["token"] = strings.TrimSpace(d.sczxToken.Peek())
 	}
 	if err := c.Save(effectiveConfigPath()); err != nil {
 		d.status.Set("保存失败: " + err.Error())
@@ -527,8 +725,9 @@ func draftToBattery(d *batteryDraft, c *config.Config) config.Battery {
 	}
 	return config.Battery{
 		ID: d.id, Name: name, Source: d.source.Peek(),
-		BatteryNo:  strings.TrimSpace(d.batteryNo.Peek()),
-		AccountIDs: ids, Platforms: plats,
+		SourceAccountID: strings.TrimSpace(d.sourceAccID.Peek()),
+		BatteryNo:       strings.TrimSpace(d.batteryNo.Peek()),
+		AccountIDs:      ids, Platforms: plats,
 	}
 }
 

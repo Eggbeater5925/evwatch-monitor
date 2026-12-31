@@ -27,11 +27,16 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 > - **实测**：小哈 6445 电池在不同充电桩充电，**每次最少省 1～4 元服务费**。
 
 > [!NOTE]
-> **v2.0.34 更新亮点**
-> - **修复「电池账号管理」显示暂无账号**：`EnsureAccounts()` 启动时自动迁移已有 `xiaoha` / `sczx` / `tailg` 凭证为主用账号，并补齐电池账号行内改名编辑器。
-> - **独立「电流测算」页面（支持多站点自定义阶梯价格表）**：
->   - 支持为多个充电桩维护各自的电费单价与功率阶梯档位，持久化保存在 `config.json` 的 `fee_profiles`。
->   - 按 **充电器输出电压 × 电流 ÷ 转换效率** 计算桩端 AC 功率与计费度数，内置 `铅酸 85%` / `锂电 92%` 快捷预设，对比表直接标出 `桩端 xxxW` 与 `★ 推荐` 档位。
+> **v2.0.35 更新亮点**
+> - **「电流测算」小白友好重做与移动端适配**：
+>   - 新增 7 档常见电压快捷预设（`48V / 52V / 60V / 64V / 72V / 76V / 96V`）与 3 类电池化学预设（`磷酸铁锂 93%` / `三元锂 93%` / `铅酸 85%`），校准为真实恒流工作电压，高级参数默认折叠。
+>   - 自动读取当前电池电量（并附 `读电池` 按钮随时刷新）；支持 **`按分钟` / `按半小时` / `按小时`** 三种服务费计费方式。
+>   - 支持**一键复制 JSON 转换提示词**（含三种 `billing_unit` 与 `元/半小时 → ×2` 换算说明）与**从剪贴板导入**价格表。
+>   - 优化手机窄屏排版：电池类型按钮同行、档位删除改用垃圾桶图标、各档电流对比采用双行紧凑卡片避免横向裁切。
+> - **「数据源」与「登录中心」多账号 / 多车体验优化**：
+>   - 新增 **`来源账号`** 下拉选择（`config.Battery.SourceAccountID`），支持一键 **`拉取电池列表` / `拉取车辆列表`**（小哈、闪充智行、台铃）并下拉选择。
+>   - 台铃多车支持：`userCarPage` 拉取车辆列表，读数时通过 `changeUsingCar` 串行临时切车读取并自动恢复原车；切换不同台铃车时清空旧车电压缓存避免误显。
+>   - 移除「数据源」中重复的闪充智行 token 输入框（凭证统一归口「登录中心」）；修复电池账号误显「绑定的电池：暂无」。
 
 
 ---
@@ -132,11 +137,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.34-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.34-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.34-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.34-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.34-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.35-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.35-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.35-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.35-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.35-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

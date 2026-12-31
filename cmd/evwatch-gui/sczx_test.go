@@ -72,23 +72,22 @@ func TestSaveSczxBatteryPersistsSourceSNToken(t *testing.T) {
 	if d == nil {
 		t.Fatal("missing battery draft")
 	}
-	if d.sczxToken.Peek() != "old-token" {
-		t.Fatalf("draft token = %q", d.sczxToken.Peek())
-	}
 	d.source.Set("sczx")
+	d.sourceAccID.Set("sczx-primary")
 	d.batteryNo.Set("BT000000000000000000000001")
-	d.sczxToken.Set("0123456789abcdef0123456789abcdef")
 	a.saveSourceBattery("b-1")
 	saved, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(saved.Batteries) != 1 || saved.Batteries[0].Source != "sczx" ||
+		saved.Batteries[0].SourceAccountID != "sczx-primary" ||
 		saved.Batteries[0].BatteryNo != "BT000000000000000000000001" {
 		t.Fatalf("saved battery = %+v", saved.Batteries)
 	}
-	if got := saved.Str("sczx", "token"); got != "0123456789abcdef0123456789abcdef" {
-		t.Fatalf("saved token = %q", got)
+	// token 归「登录中心」管理，保存电池时不得清空或覆盖已有 token
+	if got := saved.Str("sczx", "token"); got != "old-token" {
+		t.Fatalf("saved token = %q, want old-token preserved", got)
 	}
 }
 

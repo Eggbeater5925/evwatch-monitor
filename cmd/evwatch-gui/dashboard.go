@@ -186,6 +186,7 @@ func (a *app) viewingBattery(source, batteryNo string) bool {
 }
 
 func (a *app) selectDashBattery(b config.Battery) {
+	prev, hadPrev := a.selectedDashBattery()
 	a.dashBattID.Set(b.ID)
 	c := loadSourcesConfig()
 	c.Src("ui")["dash_battery_id"] = b.ID
@@ -197,6 +198,13 @@ func (a *app) selectDashBattery(b config.Battery) {
 	a.liveNote.Set("")
 	a.loadRideActiveForCurrent()
 	if b.Source == "tailg" {
+		// 从另一辆台铃车切过来时清空缓存电压/时间，避免新车离线时仍显示旧车电压
+		if hadPrev && prev.Source == "tailg" && prev.ID != b.ID {
+			sn := a.snap.Peek()
+			sn.TVolt = 0
+			sn.TTime = ""
+			a.snap.Set(sn)
+		}
 		a.refreshTailgOnline()
 	} else if b.Source == "sczx" {
 		a.refreshScxzOnline()

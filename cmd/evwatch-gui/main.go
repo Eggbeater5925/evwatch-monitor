@@ -32,6 +32,7 @@ import (
 	"evwatch/internal/ioskeepalive"
 	"evwatch/internal/smscode"
 	"evwatch/internal/source/sczx"
+	"evwatch/internal/source/tailg"
 	"evwatch/internal/update"
 )
 
@@ -655,7 +656,7 @@ func (a *app) refreshScxzOnline() {
 				a.xFailCount.Set(a.xFailCount.Peek() + 1)
 				if viewThis {
 					if errors.Is(err, sczx.ErrTokenInvalid) {
-						a.xNote.Set("闪充智行 token 失效，请到「数据源」页重新填入")
+						a.xNote.Set("闪充智行 token 失效，请到「登录中心」重新填入")
 					} else {
 						a.xNote.Set("闪充智行在线刷新失败: " + err.Error())
 					}
@@ -741,11 +742,21 @@ func (a *app) refreshTailgOnline() {
 	a.busy.Set(true)
 	a.liveNote.Set("正在请求台铃电池接口…")
 	post := a.capturePoster()
+	var targetCarID int64
+	if b, ok := a.selectedDashBattery(); ok && b.Source == "tailg" {
+		if id, e := strconv.ParseInt(strings.TrimSpace(b.BatteryNo), 10, 64); e == nil && id > 0 {
+			targetCarID = id
+		}
+	}
 	go func() {
 		auth, err := tailgAuthorization(root)
 		var v float64
 		if err == nil {
-			v, err = fetchTailgVoltage(context.Background(), tailgBatteryURL, auth)
+			if targetCarID > 0 {
+				v, err = tailg.FetchVoltageForCar(context.Background(), tailg.Credentials{Authorization: auth}, targetCarID)
+			} else {
+				v, err = fetchTailgVoltage(context.Background(), tailgBatteryURL, auth)
+			}
 		}
 		post(func() {
 			a.busy.Set(false)

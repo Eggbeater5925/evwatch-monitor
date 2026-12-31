@@ -53,20 +53,24 @@ type CurrentPlanInput struct {
 	ElecPerKWh    float64 // 电费单价（元/度），默认 0.65
 	MinCurrentA   int     // 默认 4
 	MaxCurrentA   int     // 默认 16
+	BillingUnit   string  // "minute"=按分钟精确计费（默认） / "half_hour"=按半小时向上取整 / "hour"=按小时向上取整计费
 	Tiers         []PowerFeeTier
 }
 
 // CurrentPlanRow 是某一安培电流的测算结果。
 type CurrentPlanRow struct {
-	CurrentA      int
-	PowerW        float64
-	FeePerHour    float64
-	SvcPerKWh     float64
-	TotalPerKWh   float64
-	EstHours      float64
-	EstCost       float64
-	FitsWindow    bool
-	Recommended   bool
+	CurrentA    int
+	PowerW      float64
+	FeePerHour  float64
+	SvcPerKWh   float64
+	TotalPerKWh float64
+	EstHours    float64
+	BilledHours float64 // 按计费方式折算后的收费小时数（minute=EstHours，half_hour=Ceil(2*EstHours)/2，hour=Ceil(EstHours)）
+	ElecCost    float64
+	SvcCost     float64
+	EstCost     float64
+	FitsWindow  bool
+	Recommended bool
 }
 
 // PlanChargingCurrents 计算各档电流的桩端功率（已折算转换效率）、服务费档位、每度综合成本、充满耗时与推荐档。
@@ -111,10 +115,25 @@ func PlanChargingCurrents(in CurrentPlanInput) []CurrentPlanRow {
 		if acW > 0 {
 			svcKWh = feeH / (acW / 1000.0)
 		}
-		totalKWh := in.ElecPerKWh + svcKWh
 		estH := 0.0
 		if acW > 0 {
 			estH = pileKWh / (acW / 1000.0)
+		}
+		billedH := estH
+		if estH > 0 {
+			switch in.BillingUnit {
+			case "hour":
+				billedH = math.Ceil(estH)
+			case "half_hour":
+				billedH = math.Ceil(estH*2) / 2
+			}
+		}
+		elecCost := pileKWh * in.ElecPerKWh
+		svcCost := feeH * billedH
+		estCost := elecCost + svcCost
+		effTotalKWh := in.ElecPerKWh + svcKWh
+		if pileKWh > 0 {
+			effTotalKWh = estCost / pileKWh
 		}
 		fits := in.RemainHours <= 0 || estH <= in.RemainHours
 		row := CurrentPlanRow{
@@ -122,15 +141,21 @@ func PlanChargingCurrents(in CurrentPlanInput) []CurrentPlanRow {
 			PowerW:      acW,
 			FeePerHour:  feeH,
 			SvcPerKWh:   svcKWh,
-			TotalPerKWh: totalKWh,
+			TotalPerKWh: effTotalKWh,
 			EstHours:    estH,
-			EstCost:     pileKWh * totalKWh,
+			BilledHours: billedH,
+			ElecCost:    elecCost,
+			SvcCost:     svcCost,
+			EstCost:     estCost,
 			FitsWindow:  fits,
 		}
 		rows = append(rows, row)
 		if fits {
-			// 在能按时充满的电流里优先选每度成本最低，成本接近时选更快（更高电流）。
-			score := totalKWh - float64(a)*1e-5
+			// 在能按时充满的电流里优先选预计总花费最低（按小时取整时会避开刚跨整点的档位），接近时选更快（更高电流）。
+			score := estCost - float64(a)*1e-5
+			if pileKWh <= 0 {
+				score = effTotalKWh - float64(a)*1e-5
+			}
 			if score < bestScore {
 				bestScore = score
 				bestIdx = len(rows) - 1

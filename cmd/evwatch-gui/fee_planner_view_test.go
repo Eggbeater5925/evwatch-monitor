@@ -48,3 +48,22 @@ func TestFeePlannerDedicatedViewAndCustomTiers(t *testing.T) {
 		t.Fatalf("expected 2 saved fee profiles, got %d err=%v", len(saved.FeeProfiles), err)
 	}
 }
+
+func TestParseFeeProfilesJSON(t *testing.T) {
+	single := "```json\n{\"name\":\"小区东门\",\"elec_per_kwh\":0.62,\"tiers\":[{\"min_w\":0,\"max_w\":500,\"fee_per_hour\":0.5},{\"min_w\":500,\"max_w\":1200,\"fee_per_hour\":1.0}]}\n```"
+	profs, err := parseFeeProfilesJSON(single)
+	if err != nil || len(profs) != 1 || profs[0].Name != "小区东门" || len(profs[0].Tiers) != 2 {
+		t.Fatalf("single parse failed: profs=%+v err=%v", profs, err)
+	}
+	arr := `[{"name":"A站","elec_per_kwh":0.6,"tiers":[{"min_w":0,"max_w":1000,"fee_per_hour":1.2}]},{"name":"B站","elec_per_kwh":0.7,"tiers":[{"min_w":0,"max_w":800,"fee_per_hour":0.9}]}]`
+	profs2, err := parseFeeProfilesJSON(arr)
+	if err != nil || len(profs2) != 2 || profs2[1].Name != "B站" {
+		t.Fatalf("array parse failed: profs=%+v err=%v", profs2, err)
+	}
+	if _, err := parseFeeProfilesJSON(`{"name":"坏档位","tiers":[{"min_w":500,"max_w":200,"fee_per_hour":1}]}`); err == nil {
+		t.Fatal("expected error for invalid tier range")
+	}
+	if _, err := parseFeeProfilesJSON("not json"); err == nil {
+		t.Fatal("expected error for non-json text")
+	}
+}

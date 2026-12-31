@@ -71,3 +71,51 @@ func TestAnalyzeBillingModelAndTOU(t *testing.T) {
 		t.Fatalf("expected 3 time-of-use buckets, got %+v", tou)
 	}
 }
+
+func TestPlanChargingCurrentsBillingUnit(t *testing.T) {
+	in := CurrentPlanInput{
+		VoltageV:      67,
+		CapacityAh:    45,
+		EfficiencyPct: 93,
+		StartSOC:      85,
+		TargetSOC:     100,
+		ElecPerKWh:    0.65,
+		MinCurrentA:   8,
+		MaxCurrentA:   16,
+		Tiers: []PowerFeeTier{
+			{MinW: 0, MaxW: 700, FeePerHour: 0.70},
+			{MinW: 700, MaxW: 1500, FeePerHour: 1.50},
+		},
+	}
+	minRows := PlanChargingCurrents(func() CurrentPlanInput { c := in; c.BillingUnit = "minute"; return c }())
+	halfRows := PlanChargingCurrents(func() CurrentPlanInput { c := in; c.BillingUnit = "half_hour"; return c }())
+	hrRows := PlanChargingCurrents(func() CurrentPlanInput { c := in; c.BillingUnit = "hour"; return c }())
+	if len(minRows) != len(hrRows) || len(halfRows) != len(hrRows) || len(minRows) == 0 {
+		t.Fatalf("unexpected row lengths: min=%d half=%d hr=%d", len(minRows), len(halfRows), len(hrRows))
+	}
+	// 短时补电（85%->100%，约 0.4h-0.8h）：按分钟 <= 按半小时 <= 按小时向上取整
+	if !(minRows[0].EstCost <= halfRows[0].EstCost && halfRows[0].EstCost <= hrRows[0].EstCost) {
+		t.Fatalf("expected min (%.2f) <= half (%.2f) <= hour (%.2f)", minRows[0].EstCost, halfRows[0].EstCost, hrRows[0].EstCost)
+	}
+	if halfRows[0].BilledHours != math.Ceil(halfRows[0].EstHours*2)/2 {
+		t.Fatalf("expected half BilledHours=%.1f, got %.2f", math.Ceil(halfRows[0].EstHours*2)/2, halfRows[0].BilledHours)
+	}
+	if hrRows[0].BilledHours != math.Ceil(hrRows[0].EstHours) {
+		t.Fatalf("expected BilledHours=%.0f, got %.2f", math.Ceil(hrRows[0].EstHours), hrRows[0].BilledHours)
+	}
+	// 验证高速档在按小时取整时会被惩罚（跨整点/高单价整小时收费）
+	var minCost16, hrCost16 float64
+	for _, r := range minRows {
+		if r.CurrentA == 16 {
+			minCost16 = r.EstCost
+		}
+	}
+	for _, r := range hrRows {
+		if r.CurrentA == 16 {
+			hrCost16 = r.EstCost
+		}
+	}
+	if !(minCost16 < hrCost16) {
+		t.Fatalf("expected 16A minute cost (%.2f) < hour cost (%.2f)", minCost16, hrCost16)
+	}
+}

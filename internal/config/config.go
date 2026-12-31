@@ -24,10 +24,11 @@ type Vehicle struct {
 }
 
 type Battery struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Source    string `json:"source"` // BMS 来源：xiaoha / tailg / sczx
-	BatteryNo string `json:"battery_no,omitempty"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Source          string `json:"source"`                      // BMS 来源：xiaoha / tailg / sczx
+	SourceAccountID string `json:"source_account_id,omitempty"` // 指向 Config.Accounts 中对应电池来源账号 ID（留空用该平台主用账号）
+	BatteryNo       string `json:"battery_no,omitempty"`
 	// AccountIDs 是这块电池常用的充电平台账号 ID（指向 Config.Accounts，可多选）。
 	// 例如同一块电池既可能在铁塔主号下充，也可能在铁塔小号或麦希充账号下充。
 	AccountIDs []string `json:"account_ids,omitempty"`
@@ -120,10 +121,11 @@ type FeeTier struct {
 
 // FeeProfile 描述某个充电桩/站点的电价与功率阶梯表，支持配置多个站点。
 type FeeProfile struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	ElecPerKWh float64   `json:"elec_per_kwh"` // 电费单价（元/度）
-	Tiers      []FeeTier `json:"tiers"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	ElecPerKWh  float64   `json:"elec_per_kwh"`           // 电费单价（元/度）
+	BillingUnit string    `json:"billing_unit,omitempty"` // "minute"=按分钟（默认） / "half_hour"=按半小时向上取整 / "hour"=按小时向上取整
+	Tiers       []FeeTier `json:"tiers"`
 }
 
 type Config struct {
