@@ -65,7 +65,7 @@ func (a *app) aboutView() {
 						ui.Text("电动车电池与充电桩全平台监控工具").Style(muted)
 					})
 				})
-				ui.Text("跨平台电池与充电桩监控工具。").Style(small)
+				ui.Text("支持小哈 / 闪充智行 / 台铃多车与多平台充电桩主动停充、电流测算及桌面小组件。").Style(small)
 				ui.Row().Style(s.Gap(18), s.Wrap(true)).Children(func() {
 					ui.Link("GitHub 项目主页", projectRepoURL).Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
 					ui.Link("提交问题反馈 (Issues)", projectRepoURL+"/issues").Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.Accent)))
