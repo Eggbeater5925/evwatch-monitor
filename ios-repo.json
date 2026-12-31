@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.35",
+          "date": "2026-12-31",
+          "localizedDescription": "「电流测算」小白友好重做（7档电压/3类化学预设、恒流工作电压校准、自动读当前电池电量、按分钟/按半小时/按小时计费、一键复制 JSON 提示词与剪贴板导入、移动端双行卡片与垃圾桶图标）；「数据源」新增来源账号下拉、一键拉取小哈/闪充智行电池 SN 与台铃车辆列表、移除重复 token 框、修复电池账号误显「绑定的电池：暂无」；台铃多车支持串行临时切车读真实电压并自动恢复原车。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.35/evwatch-2.0.35-ios-arm64-unsigned.ipa",
+          "size": 9312842,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.34",
           "date": "2026-12-31",
           "localizedDescription": "修复「电池账号管理」显示暂无账号（启动时自动迁移已有 xiaoha/sczx/tailg 凭证并补齐行内改名）；新增独立「电流测算」页面，支持多站点自定义电费与功率阶梯价格表，并按充电器输出电压与转换效率（含铅酸 85% / 锂电 92% 快捷预设）计算桩端功率与推荐电流档位。",
