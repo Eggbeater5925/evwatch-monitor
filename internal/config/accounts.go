@@ -8,6 +8,9 @@ import (
 // ChargePlatforms 支持多账号的充电平台渠道（对应 CLI/GUI 的充电桩平台）。
 var ChargePlatforms = []string{"tower", "pile", "huiming", "chargeland", "lfcharge"}
 
+// BatteryPlatforms 支持多账号的电池数据来源渠道。
+var BatteryPlatforms = []string{"xiaoha", "sczx", "tailg"}
+
 // Account 是一个充电平台下的一个登录账号（手机号 + 该平台完整凭证）。
 // 同一平台可以有多个 Account；Primary=true 的那个账号会同步到 Sources[platform]，
 // 因此不带账号参数的 CLI 与旧逻辑默认使用主用账号，行为保持兼容。
@@ -90,7 +93,10 @@ func (c *Config) newAccountID(platform string) string {
 }
 
 func defaultAccountName(platform string) string {
-	m := map[string]string{"tower": "铁塔账号", "pile": "麦希充账号", "huiming": "荟铭账号", "chargeland": "充电啦账号", "lfcharge": "雷风账号"}
+	m := map[string]string{
+		"xiaoha": "小哈账号", "sczx": "闪充智行账号", "tailg": "台铃账号",
+		"tower": "铁塔账号", "pile": "麦希充账号", "huiming": "荟铭账号", "chargeland": "充电啦账号", "lfcharge": "雷风账号",
+	}
 	if s := m[platform]; s != "" {
 		return s
 	}
@@ -105,7 +111,10 @@ func (c *Config) EnsureAccounts() {
 	if c.Sources == nil {
 		c.Sources = map[string]map[string]any{}
 	}
-	for _, p := range ChargePlatforms {
+	allPlatforms := make([]string, 0, len(ChargePlatforms)+len(BatteryPlatforms))
+	allPlatforms = append(allPlatforms, ChargePlatforms...)
+	allPlatforms = append(allPlatforms, BatteryPlatforms...)
+	for _, p := range allPlatforms {
 		idx := c.platformAccountIdx(p)
 		if len(idx) == 0 {
 			if !HasAccountCredential(p, c.Src(p)) {

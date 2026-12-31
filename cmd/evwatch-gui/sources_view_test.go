@@ -250,7 +250,7 @@ func TestLoginCenterRenameProgressiveDisclosure(t *testing.T) {
 	if !tt.HasText("保存备注") {
 		t.Fatalf("rename editor did not appear after clicking 改名: %q", tt.Texts())
 	}
-	a.srcAccDrafts["acc-tower-1"].Set("主力铁塔")
+	a.srcAccDrafts["acc-xiaoha-1"].Set("主力小哈")
 	if err := tt.Click("保存备注"); err != nil {
 		t.Fatal(err)
 	}
@@ -258,10 +258,10 @@ func TestLoginCenterRenameProgressiveDisclosure(t *testing.T) {
 		t.Error("rename editor should close after saving")
 	}
 	saved, _ := config.Load(effectiveConfigPath())
-	if saved.FindAccount("acc-tower-1").Name != "主力铁塔" {
-		t.Fatalf("name not saved: %+v", saved.FindAccount("acc-tower-1"))
+	if saved.FindAccount("acc-xiaoha-1").Name != "主力小哈" {
+		t.Fatalf("name not saved: %+v", saved.FindAccount("acc-xiaoha-1"))
 	}
-	if !tt.HasText("主力铁塔") {
+	if !tt.HasText("主力小哈") {
 		t.Errorf("updated alias not displayed on list: %q", tt.Texts())
 	}
 }

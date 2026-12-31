@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -28,12 +27,6 @@ func (a *app) ensureHourGuardSignals() {
 	a.mgEnabled = ui.NewSignal(mg.Enabled)
 	a.mgMinSOC = ui.NewSignal(strconv.Itoa(mg.MinSOC))
 	a.mgMaxMinPct = ui.NewSignal(strconv.FormatFloat(mg.MaxMinPerPct, 'f', 1, 64))
-
-	a.cpVolt = ui.NewSignal("66")
-	a.cpAh = ui.NewSignal("45")
-	a.cpFrom = ui.NewSignal("30")
-	a.cpTo = ui.NewSignal("90")
-	a.cpHours = ui.NewSignal("0")
 }
 
 func (a *app) hourGuardCard() {
@@ -93,57 +86,13 @@ func (a *app) hourGuardCard() {
 
 		ui.Divider()
 
-		// 3. 充电电流挡位测算器
-		ui.Text("充电电流挡位测算").Style(s.FontSize(13), s.FontWeight(s.Bold))
-		ui.Text("按默认参考功率档位估算（非当前站点实时费率，电费默认 ¥0.65/度）：≤200W ¥0.25 · 200-400W ¥0.45 · 400-600W ¥0.70 · 600-800W ¥1.00 · 800-1000W ¥1.50 · ≥1000W ¥2.00 元/时。").Style(small)
-		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
-			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(68)).Children(func() {
-				ui.Text("电压 V").Style(fieldLabel)
-				ui.TextInput(a.cpVolt).Label("测算电压").Placeholder("66").Style(s.Width(s.Fill))
+		// 3. 充电电流挡位测算（已独立成页，支持多站点阶梯价格表）
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+				ui.Text("充电电流挡位测算（可调电流充电器用）").Style(s.FontSize(13), s.FontWeight(s.Bold))
+				ui.Text("支持维护多个充电桩的自定义功率阶梯价格表，并用自己的电池参数算最省钱电流档。").Style(small)
 			})
-			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(68)).Children(func() {
-				ui.Text("容量 Ah").Style(fieldLabel)
-				ui.TextInput(a.cpAh).Label("测算容量").Placeholder("45").Style(s.Width(s.Fill))
-			})
-			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(62)).Children(func() {
-				ui.Text("起 %").Style(fieldLabel)
-				ui.TextInput(a.cpFrom).Label("测算起始电量").Placeholder("30").Style(s.Width(s.Fill))
-			})
-			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(62)).Children(func() {
-				ui.Text("止 %").Style(fieldLabel)
-				ui.TextInput(a.cpTo).Label("测算目标电量").Placeholder("90").Style(s.Width(s.Fill))
-			})
-			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(68)).Children(func() {
-				ui.Text("时长 h").Style(fieldLabel)
-				ui.TextInput(a.cpHours).Label("测算购买时长").Placeholder("0").Style(s.Width(s.Fill))
-			})
-		})
-		ui.Dynamic(func() {
-			v, _ := strconv.ParseFloat(strings.TrimSpace(a.cpVolt.Get()), 64)
-			ah, _ := strconv.ParseFloat(strings.TrimSpace(a.cpAh.Get()), 64)
-			from, _ := strconv.ParseFloat(strings.TrimSpace(a.cpFrom.Get()), 64)
-			to, _ := strconv.ParseFloat(strings.TrimSpace(a.cpTo.Get()), 64)
-			hrs, _ := strconv.ParseFloat(strings.TrimSpace(a.cpHours.Get()), 64)
-			rows := core.PlanChargingCurrents(core.CurrentPlanInput{
-				VoltageV:    v,
-				CapacityAh:  ah,
-				StartSOC:    from,
-				TargetSOC:   to,
-				RemainHours: hrs,
-				MinCurrentA: 8,
-				MaxCurrentA: 16,
-			})
-			var rec *core.CurrentPlanRow
-			for i := range rows {
-				if rows[i].Recommended {
-					rec = &rows[i]
-					break
-				}
-			}
-			if rec != nil {
-				ui.Text(fmt.Sprintf("推荐：%d A（%.0f W · 参考服务费 ¥%.2f/时 · 综合约 ¥%.2f/度 · 约 %.2f h）",
-					rec.CurrentA, rec.PowerW, rec.FeePerHour, rec.TotalPerKWh, rec.EstHours)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)))
-			}
+			ui.Button("打开「电流测算」").OnClick(func() { a.selectTab(tabIndex("电流测算")) })
 		})
 	})
 }

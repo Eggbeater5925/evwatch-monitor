@@ -224,6 +224,20 @@ func (a *app) loginCenterView() {
 										ui.Button("删除").OnClick(func() { a.deleteSourceAccount(accID) })
 									})
 									ui.Text(func() string { return accountMetaLine(acc, a.privacyOn.Get()) }).Style(small)
+									ui.Show(func() bool { return a.editingAcc.Get() == accID }, func() {
+										ad := a.srcAccDrafts[accID]
+										if ad == nil {
+											return
+										}
+										ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+											ui.TextInput(ad).Label("备注名").Placeholder("输入账号备注名（如：主号 / 副号）").Style(s.Width(200))
+											ui.PrimaryButton("保存备注").OnClick(func() {
+												a.renameSourceAccount(accID)
+												a.editingAcc.Set("")
+											})
+											ui.Button("取消").OnClick(func() { a.editingAcc.Set("") })
+										})
+									})
 								})
 							}
 						})

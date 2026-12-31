@@ -11,8 +11,9 @@ import (
 
 func cmdPlanCurrent(args []string) int {
 	fs := flag.NewFlagSet("plan-current", flag.ContinueOnError)
-	volt := fs.Float64("volt", 66, "电池/充电电压 (V)")
+	volt := fs.Float64("volt", 71.4, "充电器输出电压 (V)")
 	capAh := fs.Float64("ah", 45, "电池容量 (Ah)")
+	eff := fs.Float64("eff", 88, "充电器转换效率 (%)")
 	startSOC := fs.Float64("from", 30, "起始电量 (%)")
 	targetSOC := fs.Float64("to", 90, "目标电量 (%)")
 	hours := fs.Float64("hours", 0, "购买/可用时长 (小时, 0=不限)")
@@ -23,17 +24,18 @@ func cmdPlanCurrent(args []string) int {
 		return 2
 	}
 	rows := core.PlanChargingCurrents(core.CurrentPlanInput{
-		VoltageV:    *volt,
-		CapacityAh:  *capAh,
-		StartSOC:    *startSOC,
-		TargetSOC:   *targetSOC,
-		RemainHours: *hours,
-		ElecPerKWh:  *elec,
-		MinCurrentA: *minA,
-		MaxCurrentA: *maxA,
+		VoltageV:      *volt,
+		CapacityAh:    *capAh,
+		EfficiencyPct: *eff,
+		StartSOC:      *startSOC,
+		TargetSOC:     *targetSOC,
+		RemainHours:   *hours,
+		ElecPerKWh:    *elec,
+		MinCurrentA:   *minA,
+		MaxCurrentA:   *maxA,
 	})
-	fmt.Printf("电压 %.1fV · 容量 %.0fAh · %.0f%% → %.0f%% · 电价 ¥%.2f/度（服务费按默认参考功率档位估算，非站点实时费率）\n", *volt, *capAh, *startSOC, *targetSOC, *elec)
-	fmt.Printf("%-6s %-8s %-10s %-10s %-10s %-8s %s\n", "电流", "功率", "服务费/时", "综合/度", "预计耗时", "预计花费", "建议")
+	fmt.Printf("充电器 %.1fV · 容量 %.0fAh · 效率 %.0f%% · %.0f%% → %.0f%% · 电价 ¥%.2f/度（服务费按默认参考功率档位估算，非站点实时费率）\n", *volt, *capAh, *eff, *startSOC, *targetSOC, *elec)
+	fmt.Printf("%-6s %-10s %-10s %-10s %-10s %-8s %s\n", "电流", "桩端功率", "服务费/时", "综合/度", "预计耗时", "预计花费", "建议")
 	for _, r := range rows {
 		tag := ""
 		if r.Recommended {

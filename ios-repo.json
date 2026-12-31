@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.34",
+          "date": "2026-12-31",
+          "localizedDescription": "修复「电池账号管理」显示暂无账号（启动时自动迁移已有 xiaoha/sczx/tailg 凭证并补齐行内改名）；新增独立「电流测算」页面，支持多站点自定义电费与功率阶梯价格表，并按充电器输出电压与转换效率（含铅酸 85% / 锂电 92% 快捷预设）计算桩端功率与推荐电流档位。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.34/evwatch-2.0.34-ios-arm64-unsigned.ipa",
+          "size": 9273353,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.33",
           "date": "2026-12-31",
           "localizedDescription": "登录中心支持电池来源（小哈/闪充智行/台铃）多账号管理，并开放「token + 手机号」与「手机号 + 验证码」双模式切换；整点守卫去掉整点后宽限仅保留整点前断开；「边际性价比停充」更名为「慢充超时自动停」；电流测算器明确标注默认参考档位。",

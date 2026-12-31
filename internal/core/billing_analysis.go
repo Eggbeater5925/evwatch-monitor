@@ -44,15 +44,16 @@ func LookupTierFee(tiers []PowerFeeTier, powerW float64) (float64, bool) {
 
 // CurrentPlanInput 是电流挡位推荐的输入参数。
 type CurrentPlanInput struct {
-	VoltageV       float64
-	CapacityAh     float64
-	StartSOC       float64
-	TargetSOC      float64
-	RemainHours    float64 // 购买/可用时长（小时），0 表示不限制
-	ElecPerKWh     float64 // 电费单价（元/度），默认 0.65
-	MinCurrentA    int     // 默认 4
-	MaxCurrentA    int     // 默认 16
-	Tiers          []PowerFeeTier
+	VoltageV      float64 // 充电器输出电压 (V)
+	CapacityAh    float64 // 电池容量 (Ah)
+	StartSOC      float64
+	TargetSOC     float64
+	EfficiencyPct float64 // 充电器 AC→DC 转换效率 (%)，默认 88
+	RemainHours   float64 // 购买/可用时长（小时），0 表示不限制
+	ElecPerKWh    float64 // 电费单价（元/度），默认 0.65
+	MinCurrentA   int     // 默认 4
+	MaxCurrentA   int     // 默认 16
+	Tiers         []PowerFeeTier
 }
 
 // CurrentPlanRow 是某一安培电流的测算结果。
@@ -68,7 +69,7 @@ type CurrentPlanRow struct {
 	Recommended   bool
 }
 
-// PlanChargingCurrents 计算各档电流的功率、服务费档位、每度综合成本、充满耗时与推荐档。
+// PlanChargingCurrents 计算各档电流的桩端功率（已折算转换效率）、服务费档位、每度综合成本、充满耗时与推荐档。
 func PlanChargingCurrents(in CurrentPlanInput) []CurrentPlanRow {
 	if in.VoltageV <= 0 {
 		in.VoltageV = 66
@@ -79,6 +80,9 @@ func PlanChargingCurrents(in CurrentPlanInput) []CurrentPlanRow {
 	if in.TargetSOC <= in.StartSOC {
 		in.TargetSOC = 100
 	}
+	if in.EfficiencyPct <= 0 || in.EfficiencyPct > 100 {
+		in.EfficiencyPct = 88
+	}
 	if in.ElecPerKWh <= 0 {
 		in.ElecPerKWh = 0.65
 	}
@@ -88,36 +92,39 @@ func PlanChargingCurrents(in CurrentPlanInput) []CurrentPlanRow {
 	if in.MaxCurrentA < in.MinCurrentA {
 		in.MaxCurrentA = in.MinCurrentA + 10
 	}
-	needKWh := in.VoltageV * in.CapacityAh * (in.TargetSOC - in.StartSOC) / 100.0 / 1000.0
-	if needKWh < 0 {
-		needKWh = 0
+	eff := in.EfficiencyPct / 100.0
+	battKWh := in.VoltageV * in.CapacityAh * (in.TargetSOC - in.StartSOC) / 100.0 / 1000.0
+	if battKWh < 0 {
+		battKWh = 0
 	}
+	pileKWh := battKWh / eff
 
 	rows := make([]CurrentPlanRow, 0, in.MaxCurrentA-in.MinCurrentA+1)
 	bestIdx := -1
 	bestScore := math.MaxFloat64
 
 	for a := in.MinCurrentA; a <= in.MaxCurrentA; a++ {
-		pw := in.VoltageV * float64(a)
-		feeH, _ := LookupTierFee(in.Tiers, pw)
+		dcW := in.VoltageV * float64(a)
+		acW := dcW / eff // 桩端 AC 输入功率（决定落入哪个服务费档位）
+		feeH, _ := LookupTierFee(in.Tiers, acW)
 		svcKWh := 0.0
-		if pw > 0 {
-			svcKWh = feeH / (pw / 1000.0)
+		if acW > 0 {
+			svcKWh = feeH / (acW / 1000.0)
 		}
 		totalKWh := in.ElecPerKWh + svcKWh
 		estH := 0.0
-		if pw > 0 {
-			estH = needKWh / (pw / 1000.0)
+		if acW > 0 {
+			estH = pileKWh / (acW / 1000.0)
 		}
 		fits := in.RemainHours <= 0 || estH <= in.RemainHours
 		row := CurrentPlanRow{
 			CurrentA:    a,
-			PowerW:      pw,
+			PowerW:      acW,
 			FeePerHour:  feeH,
 			SvcPerKWh:   svcKWh,
 			TotalPerKWh: totalKWh,
 			EstHours:    estH,
-			EstCost:     needKWh * totalKWh,
+			EstCost:     pileKWh * totalKWh,
 			FitsWindow:  fits,
 		}
 		rows = append(rows, row)

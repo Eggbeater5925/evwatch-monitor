@@ -164,9 +164,9 @@ func orderedAccounts(c *config.Config) []config.Account {
 	for _, p := range platformOrder {
 		out = append(out, accountsOfPlatform(c, p)...)
 	}
-	// 兜底：未列在 platformOrder 里的平台账号也带上
+	// 兜底：未列在 platformOrder 里的充电平台账号也带上（跳过电池来源平台）
 	for _, a := range c.Accounts {
-		if !containsPlatform(platformOrder, a.Platform) {
+		if !containsPlatform(platformOrder, a.Platform) && !containsPlatform(batteryPlatformOrder, a.Platform) {
 			out = append(out, a)
 		}
 	}
@@ -262,9 +262,19 @@ func (a *app) syncAccountDrafts(c *config.Config) {
 		a.srcAccDrafts = map[string]*ui.Signal[string]{}
 	}
 	ordered := orderedAccounts(c)
-	ids := make([]string, 0, len(ordered))
+	ids := make([]string, 0, len(c.Accounts))
 	valid := map[string]bool{}
 	for _, acc := range ordered {
+		ids = append(ids, acc.ID)
+		valid[acc.ID] = true
+		if _, ok := a.srcAccDrafts[acc.ID]; !ok {
+			a.srcAccDrafts[acc.ID] = ui.NewSignal(acc.Name)
+		}
+	}
+	for _, acc := range c.Accounts {
+		if valid[acc.ID] {
+			continue
+		}
 		ids = append(ids, acc.ID)
 		valid[acc.ID] = true
 		if _, ok := a.srcAccDrafts[acc.ID]; !ok {

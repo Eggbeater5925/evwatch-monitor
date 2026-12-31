@@ -111,18 +111,34 @@ type CodeRelayConfig struct {
 	NtfyToken   string `json:"ntfy_token,omitempty"` // 可选：自建 ntfy 开了鉴权时填
 }
 
+// FeeTier 描述某个充电桩的一个功率服务费档位（元/小时）。
+type FeeTier struct {
+	MinW       float64 `json:"min_w"`
+	MaxW       float64 `json:"max_w"`
+	FeePerHour float64 `json:"fee_per_hour"`
+}
+
+// FeeProfile 描述某个充电桩/站点的电价与功率阶梯表，支持配置多个站点。
+type FeeProfile struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	ElecPerKWh float64   `json:"elec_per_kwh"` // 电费单价（元/度）
+	Tiers      []FeeTier `json:"tiers"`
+}
+
 type Config struct {
-	Version   int                       `json:"version"`
-	Sources   map[string]map[string]any `json:"sources"`            // xiaoha / tailg / sczx / tower / pile / huiming（充电平台存主用账号凭证）
-	Accounts  []Account                 `json:"accounts,omitempty"` // 充电平台多账号（铁塔/麦希充/荟铭可各有多个账号）
-	Vehicles  []Vehicle                 `json:"vehicles,omitempty"`
-	Batteries []Battery                 `json:"batteries,omitempty"`
-	Chargers  []Charger                 `json:"chargers,omitempty"`
-	Watch     WatchConfig               `json:"watch"`
-	Notify    NotifyConfig              `json:"notify"`
-	CodeRelay CodeRelayConfig           `json:"code_relay"`
-	Autostart bool                      `json:"autostart"`
-	UpdatedAt string                    `json:"updated_at,omitempty"`
+	Version     int                       `json:"version"`
+	Sources     map[string]map[string]any `json:"sources"`                // xiaoha / tailg / sczx / tower / pile / huiming（充电平台存主用账号凭证）
+	Accounts    []Account                 `json:"accounts,omitempty"`     // 多账号（电池来源与充电平台均可有多个账号）
+	Vehicles    []Vehicle                 `json:"vehicles,omitempty"`
+	Batteries   []Battery                 `json:"batteries,omitempty"`
+	Chargers    []Charger                 `json:"chargers,omitempty"`
+	FeeProfiles []FeeProfile              `json:"fee_profiles,omitempty"` // 多站点充电桩功率阶梯价格表
+	Watch       WatchConfig               `json:"watch"`
+	Notify      NotifyConfig              `json:"notify"`
+	CodeRelay   CodeRelayConfig           `json:"code_relay"`
+	Autostart   bool                      `json:"autostart"`
+	UpdatedAt   string                    `json:"updated_at,omitempty"`
 }
 
 func DefaultPath() string {

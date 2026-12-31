@@ -12,7 +12,7 @@ type navGroup struct {
 }
 
 var navGroups = []navGroup{
-	{Title: "监控", Tabs: []int{0, 1, 2}},
+	{Title: "监控", Tabs: []int{0, 1, 2, 10}},
 	{Title: "设备与账号", Tabs: []int{3, 4, 6}},
 	{Title: "通知与系统", Tabs: []int{5, 7, 8, 9}},
 }

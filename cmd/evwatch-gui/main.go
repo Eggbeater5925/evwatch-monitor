@@ -169,11 +169,6 @@ type app struct {
 	mgEnabled         *ui.Signal[bool]
 	mgMinSOC          *ui.Signal[string]
 	mgMaxMinPct       *ui.Signal[string]
-	cpVolt            *ui.Signal[string]
-	cpAh              *ui.Signal[string]
-	cpFrom            *ui.Signal[string]
-	cpTo              *ui.Signal[string]
-	cpHours           *ui.Signal[string]
 	guideNotifOK      *ui.Signal[bool]
 	guideLocAlways    *ui.Signal[bool]
 	guideBatteryOptOK *ui.Signal[bool]
@@ -374,7 +369,7 @@ func chargeLabel(n int) string {
 	}
 }
 
-var tabLabels = []string{"仪表盘", "骑行记录", "充电桩", "数据源", "电池扩展", "推送通知", "登录中心", "日志", "设置", "关于"}
+var tabLabels = []string{"仪表盘", "骑行记录", "充电桩", "数据源", "电池扩展", "推送通知", "登录中心", "日志", "设置", "关于", "电流测算"}
 
 func tabIndex(name string) int {
 	for i, n := range tabLabels {
@@ -441,7 +436,7 @@ func (a *app) mobileShell() {
 			rb.Children(func() { ui.Icon(svgFor("refresh")).Style(s.Width(20), s.Height(20)) })
 		})
 		a.guideReturnBar()
-		ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.batteryExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(12, 12, 0, 14))
+		ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.batteryExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView, a.feePlannerView).Style(s.Padding(12, 12, 0, 14))
 		// 原生侧滑抽屉（支持手势滑关、点遮罩关闭）
 		a.mobileDrawer(a.drawerOpen, 272, a.mobileDrawerContent)
 	})
@@ -492,7 +487,7 @@ func (a *app) desktopShell() {
 				ui.Button("刷新").OnClick(a.manualRefreshOnline)
 			})
 			a.guideReturnBar()
-			ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.batteryExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView).Style(s.Padding(20, 20, 18, 28))
+			ui.TabPanels(a.tab, a.dashboardView, a.rideView, a.pileView, a.sourcesView, a.batteryExtraView, a.pushNotifyView, a.loginCenterView, a.logView, a.settingsView, a.aboutView, a.feePlannerView).Style(s.Padding(20, 20, 18, 28))
 		})
 	})
 }

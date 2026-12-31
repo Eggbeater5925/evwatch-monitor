@@ -51,4 +51,4 @@ func iconEl(key string, size float32) ui.Element {
 	return ui.Icon(svgFor(key)).Style(s.Width(size), s.Height(size))
 }
 
-var navIconKeys = []string{"dashboard", "route", "plug", "battery", "sliders", "bell", "key", "scroll", "settings", "info"}
+var navIconKeys = []string{"dashboard", "route", "plug", "battery", "sliders", "bell", "key", "scroll", "settings", "info", "sliders"}
