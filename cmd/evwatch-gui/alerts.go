@@ -39,6 +39,18 @@ func (a *app) syncChargingLive(sn snapshot) {
 		if sn.XRemain != "" {
 			body += " · " + sn.XRemain
 		}
+		capAh := estimateCapacityAh(sn.XRemain, sn.XSOC)
+		if mins, ok := core.EstimateFullMinutes(sn.XSOC, math.Abs(sn.XCurrent), capAh); ok {
+			h, m := mins/60, mins%60
+			switch {
+			case h == 0:
+				body += fmt.Sprintf(" · 约%d分充满", m)
+			case m == 0:
+				body += fmt.Sprintf(" · 约%dh充满", h)
+			default:
+				body += fmt.Sprintf(" · 约%dh%dm充满", h, m)
+			}
+		}
 		shortText := fmt.Sprintf("%d%%", pct)
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

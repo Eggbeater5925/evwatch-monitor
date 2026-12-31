@@ -27,10 +27,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 > - **实测**：小哈 6445 电池在不同充电桩充电，**每次最少省 1～4 元服务费**。
 
 > [!NOTE]
-> **v2.0.36 更新亮点**
-> - **置顶未保存更改栏 + 切页拦截**：在「数据源」「电流测算」「设置」「推送通知」修改任何字段后，桌面与手机端顶部自动置顶出现黄色提示条，支持 **`保存并应用`** 或 **`放弃`**；未保存时拦截切页，点击保存或放弃后自动跳转目标页。
-> - **修复 Android 地图打开电池名称乱码**：`geo:` URI 括号内保留 UTF-8 中文电池名，不再显示 `%E5%B0%8F...`。
-> - **文档与元信息同步**：更新 README 核心功能表、关于页简介、GitHub About 与 `ios-repo.json` 应用介绍。
+> **v2.0.37 更新亮点**
+> - **恢复充电预计充满时间（ETA）显示**：
+>   - iOS 锁屏实时活动 / 灵动岛与 Android Live Updates 充电期间自动追加 `· 约XhYm充满`（复用 `core.EstimateFullMinutes`）。
+>   - 仪表盘「充电状态」卡片在充电中同步显示 `预计还需约 X 小时 Y 分钟充满（约 HH:MM 充满）`。
+> - **修复 Linux CI 失败**：隔离 `TestSyncFromDaemonMergesLogsWithoutDuplicates` 并预置 `gui_snapshot`，GitHub Actions 全绿。
 
 
 ---
@@ -131,11 +132,11 @@ Go 核心库 · MyGo 原生跨平台 GUI（macOS / Windows / Android / iOS）· 
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `evwatch-2.0.36-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
-| **macOS (Intel)** | `evwatch-2.0.36-macos-Intel-amd64.dmg` | Intel Mac 版 |
-| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.36-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
-| **Android (ARM64)** | `evwatch-2.0.36-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
-| **iOS (未签名)** | `evwatch-2.0.36-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
+| **macOS (Apple Silicon)** | `evwatch-2.0.37-macos-AppleSilicon-arm64.dmg` | M 系列芯片原生版（含 GUI 与 CLI） |
+| **macOS (Intel)** | `evwatch-2.0.37-macos-Intel-amd64.dmg` | Intel Mac 版 |
+| **Windows (x64 / ARM64)** | `evwatch-setup-2.0.37-amd64.exe` / `-arm64.exe` | 安装向导（含无控制台后台守护） |
+| **Android (ARM64)** | `evwatch-2.0.37-android-arm64.apk` | Android 8.0+，Android 16+ 支持 Live Updates |
+| **iOS (未签名)** | `evwatch-2.0.37-ios-arm64-unsigned.ipa` | iOS 16.2+，供自签 / 巨魔商店安装 |
 
 ### iOS 软件源（全能签 / LCSign / 轻松签 / AltStore / SideStore）
 

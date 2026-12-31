@@ -348,6 +348,20 @@ func (a *app) xiaohaDashboardBody() {
 						ui.Text(fmt.Sprintf("%.0f W", chargePowerW(v))).Style(metricVal)
 					})
 				})
+				if v.XChargeStat == 1 {
+					capAh := estimateCapacityAh(v.XRemain, v.XSOC)
+					if mins, ok := core.EstimateFullMinutes(v.XSOC, math.Abs(v.XCurrent), capAh); ok {
+						h, m := mins/60, mins%60
+						dur := fmt.Sprintf("%d 分钟", m)
+						if h > 0 && m == 0 {
+							dur = fmt.Sprintf("%d 小时", h)
+						} else if h > 0 {
+							dur = fmt.Sprintf("%d 小时 %d 分钟", h, m)
+						}
+						etaAt := time.Now().Add(time.Duration(mins) * time.Minute).Format("15:04")
+						ui.Text(fmt.Sprintf("预计还需约 %s 充满（约 %s 充满）", dur, etaAt)).Style(s.Of(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)))
+					}
+				}
 			})
 			ui.Divider()
 			ui.Dynamic(func() {
