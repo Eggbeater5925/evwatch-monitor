@@ -20,6 +20,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "2.0.36",
+          "date": "2026-12-31",
+          "localizedDescription": "新增置顶未保存更改栏与切页/返回引导拦截（覆盖「数据源」「电流测算」「设置」「推送通知」四页，支持「保存并应用」或「放弃」后自动跳转）；修复首次进入配置页因懒初始化导致提示条未立即出现的问题；修复 Android 地图 geo: URI 中文电池名乱码；同步更新简介与核心功能表。",
+          "downloadURL": "https://github.com/Eggbeater5925/evwatch-monitor/releases/download/v2.0.36/evwatch-2.0.36-ios-arm64-unsigned.ipa",
+          "size": 9320570,
+          "minOSVersion": "16.2"
+        },
+        {
           "version": "2.0.35",
           "date": "2026-12-31",
           "localizedDescription": "「电流测算」小白友好重做（7档电压/3类化学预设、恒流工作电压校准、自动读当前电池电量、按分钟/按半小时/按小时计费、一键复制 JSON 提示词与剪贴板导入、移动端双行卡片与垃圾桶图标）；「数据源」新增来源账号下拉、一键拉取小哈/闪充智行电池 SN 与台铃车辆列表、移除重复 token 框、修复电池账号误显「绑定的电池：暂无」；台铃多车支持串行临时切车读真实电压并自动恢复原车。",
